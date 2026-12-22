@@ -1,6 +1,6 @@
 # PurrWatch 团队协作与代码规范
 
-本文档约定本项目的分支管理、提交信息、代码风格与本地/CI 自动检查规则。所有成员在提交代码前请先阅读并遵守。
+本文档约定本项目的分支管理、提交信息、PR 规范、代码风格与本地/CI 自动检查规则。所有成员在提交代码前请先阅读并遵守。
 
 ## 1. 分支规范
 
@@ -54,9 +54,42 @@ chore: 初始化团队协作与代码检查配置
 
 提交信息会通过 commit-msg 钩子自动校验，不符合格式的提交会被拒绝。
 
-## 3. 本地开发与检查
+## 3. PR 规范
 
-### 3.1 一次性安装
+### 3.1 PR 标题
+
+- 与提交信息保持一致，使用 Conventional Commits 格式：`<type>(<scope>): <摘要>`。
+- 示例：
+  - `feat(backend): 新增系统设置与 ROI 配置接口`
+  - `fix(frontend): 修复回放时间轴标记偏移`
+  - `ci: 补充 PR 规范与标题自动校验`
+- 标题需清晰说明本次变更目的，避免 `update`、`修改`、`临时提交` 等模糊描述。
+- 摘要避免以大写字母开头（如 `feat: add settings`），中文摘要不受限制。
+- 一个 PR 只处理一个主题，避免把无关功能、重构和格式调整混在同一个 PR。
+- PR 标题会由 CI 中的 `pr-title` 任务自动校验，不符合规范时无法合并。
+
+### 3.2 PR 内容
+
+创建 PR 时按 `.github/pull_request_template.md` 填写，至少包含：
+
+1. 变更背景/目的：说明为什么需要这次改动，关联需求或 Issue。
+2. 变更内容：按模块列出主要改动点。
+3. 变更类型：勾选 `feat`、`fix`、`docs`、`refactor`、`test` 等类型。
+4. 验证方式与结果：写明执行的检查命令与结果，前端页面改动需附截图。
+5. 影响范围：说明对接口、数据库、前端、固件、部署与兼容性的影响；无影响也需注明。
+6. 关联 Issue：使用 `Closes #编号` 关联对应需求或问题。
+7. 自检清单：确认分支、规范、检查、文档与敏感信息均已处理。
+
+### 3.3 合并要求
+
+- 必须从最新 `main` 拉取的功能分支发起 PR，禁止直接向 `main` 提交。
+- CI 全部通过（含 PR 标题校验、后端 Ruff 与 pytest、前端 ESLint/Prettier/构建）。
+- 至少 1 名其他成员 Review 通过。
+- 合并后删除已合入的功能分支。
+
+## 4. 本地开发与检查
+
+### 4.1 一次性安装
 
 在项目根目录执行（Windows PowerShell）：
 
@@ -72,7 +105,7 @@ npm --prefix frontend install
 - 提交信息会自动按 Conventional Commits 校验。
 - 不允许直接提交到 `main`。
 
-### 3.2 手动执行检查
+### 4.2 手动执行检查
 
 后端（在项目根目录）：
 
@@ -99,7 +132,7 @@ npm --prefix frontend run lint:fix
 npm --prefix frontend run format
 ```
 
-### 3.3 全量检查
+### 4.3 全量检查
 
 ```powershell
 .\.venv\Scripts\pre-commit.exe run --all-files
@@ -107,7 +140,7 @@ npm --prefix frontend run format
 
 > 注意：`no-commit-to-branch` 钩子会阻止在 `main` 上提交，因此全量检查建议在功能分支执行；若确实需要在 `main` 上做只读检查，可临时设置 `$env:SKIP='no-commit-to-branch'`。
 
-## 4. 代码风格约定
+## 5. 代码风格约定
 
 - Python：Ruff 负责 lint 与格式化，行宽 120，遵循 `.editorconfig`。
 - 前端：ESLint（vue3 推荐规则）+ Prettier，行宽 120，无分号、单引号。
@@ -115,10 +148,11 @@ npm --prefix frontend run format
 - 不提交 `data/`、`storage/` 下的运行数据，不提交密钥或 `.env`。
 - 接口改动需同步更新 `docs/contracts/` 下对应契约文档。
 
-## 5. CI 自动检查
+## 6. CI 自动检查
 
 `.github/workflows/ci.yml` 会在每次 push 与 Pull Request 时运行：
 
+- PR 标题：校验是否符合 Conventional Commits 规范。
 - 后端：Ruff lint、Ruff 格式检查、pytest。
 - 前端：ESLint、Prettier 格式检查、生产构建。
 
