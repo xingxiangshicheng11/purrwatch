@@ -1,4 +1,11 @@
+import time
+import uuid
+from datetime import datetime
 from typing import Any, Optional
+
+from sqlalchemy.orm import Session
+
+from ..models import ControlCommand, Device, DeviceLimit
 
 
 def apply_device_command(
@@ -17,10 +24,113 @@ def apply_device_command(
         if "target_temp_c" in params:
             new_state["target_temp_c"] = params["target_temp_c"]
     elif command == "feed" and device_type == "pet_feeder":
-        portions = params.get("portions", 1)
-        new_state["last_feed_portions"] = portions
+        new_state["last_feed_portions"] = params.get("portions", 1)
+    elif command in {"dispense_water", "dispense"} and device_type == "water_fountain":
+        new_state["last_dispense_ml"] = params.get("amount_ml", 0)
     elif command in {"toggle"}:
         new_state["power"] = "off" if new_state.get("power") == "on" else "on"
     else:
         new_state["last_command"] = command
     return new_state
+
+
+def current_day_bounds_ms(now_ms: int) -> tuple[int, int]:
+    dt = datetime.fromtimestamp(now_ms / 1000)
+    start = datetime(dt.year, dt.month, dt.day)
+    start_ms = int(start.timestamp() * 1000)
+    return start_ms, start_ms + 24 * 3600 * 1000
+
+
+def validate_operation_limits(
+    db: Session,
+    device: Device,
+    command: str,
+    params: Optional[dict[str, Any]],
+    now_ms: int,
+) -> tuple[bool, str]:
+    limit = db.get(DeviceLimit, device.id)
+    if limit is None:
+        return True, "ok"
+    params = params or {}
+
+    if limit.daily_operation_limit is not None:
+        start_ms, end_ms = current_day_bounds_ms(now_ms)
+        used = (
+            db.query(ControlCommand)
+            .filter(
+                ControlCommand.device_id == device.id,
+                ControlCommand.status == "success",
+                ControlCommand.issued_ts_ms >= start_ms,
+                ControlCommand.issued_ts_ms < end_ms,
+            )
+            .count()
+        )
+        if used >= limit.daily_operation_limit:
+            return False, f"daily operation limit exceeded ({limit.daily_operation_limit})"
+
+    if device.device_type == "pet_feeder" and command == "feed" and limit.single_feed_limit is not None:
+        try:
+            portions = float(params.get("portions", 1))
+        except (TypeError, ValueError):
+            portions = 1.0
+        if portions > limit.single_feed_limit:
+            return False, f"single feed limit exceeded ({limit.single_feed_limit})"
+
+    if (
+        device.device_type == "water_fountain"
+        and command in {"dispense_water", "dispense"}
+        and limit.single_feed_limit is not None
+    ):
+        try:
+            amount_ml = float(params.get("amount_ml", 0))
+        except (TypeError, ValueError):
+            amount_ml = 0.0
+        if amount_ml > limit.single_feed_limit:
+            return False, f"single water limit exceeded ({limit.single_feed_limit})"
+
+    return True, "ok"
+
+
+def execute_command(
+    db: Session,
+    device: Device,
+    command: str,
+    params: Optional[dict[str, Any]] = None,
+    source: str = "manual",
+    now_ms: Optional[int] = None,
+) -> tuple[ControlCommand, bool, str]:
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    params = params or {}
+    command_id = f"cmd-{uuid.uuid4().hex[:10]}"
+    allowed, reason = validate_operation_limits(db, device, command, params, now)
+    if not allowed:
+        record = ControlCommand(
+            command_id=command_id,
+            device_id=device.id,
+            command=command,
+            params={**params, "source": source},
+            status="failed",
+            message=reason,
+            issued_ts_ms=now,
+            acked_ts_ms=now,
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return record, False, reason
+
+    device.state = apply_device_command(device.device_type, device.state, command, params)
+    record = ControlCommand(
+        command_id=command_id,
+        device_id=device.id,
+        command=command,
+        params={**params, "source": source},
+        status="success",
+        message="demo command applied",
+        issued_ts_ms=now,
+        acked_ts_ms=now + 180,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record, True, "ok"

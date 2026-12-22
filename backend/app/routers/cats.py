@@ -1,11 +1,15 @@
+import shutil
 import time
+import uuid
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..database import get_db
 from ..models import Cat
-from ..schemas import CatCreate, CatOut
+from ..schemas import CatCreate, CatOut, CatRegisterOut, CatUpdate
 
 router = APIRouter(prefix="/api/cats", tags=["cats"])
 
@@ -37,3 +41,74 @@ def get_cat(cat_id: int, db: Session = Depends(get_db)):
     if not cat:
         raise HTTPException(status_code=404, detail="cat not found")
     return cat
+
+
+@router.put("/{cat_id}", response_model=CatOut)
+@router.patch("/{cat_id}", response_model=CatOut)
+def update_cat(cat_id: int, payload: CatUpdate, db: Session = Depends(get_db)):
+    cat = db.get(Cat, cat_id)
+    if not cat:
+        raise HTTPException(status_code=404, detail="cat not found")
+    for field in payload.model_fields_set:
+        value = getattr(payload, field)
+        if field == "name" and not value:
+            continue
+        setattr(cat, field, value)
+    db.commit()
+    db.refresh(cat)
+    return cat
+
+
+@router.delete("/{cat_id}", status_code=204)
+def delete_cat(cat_id: int, db: Session = Depends(get_db)):
+    cat = db.get(Cat, cat_id)
+    if not cat:
+        raise HTTPException(status_code=404, detail="cat not found")
+    db.delete(cat)
+    db.commit()
+    folder = settings.storage_dir / "reference_images" / str(cat_id)
+    if folder.exists():
+        shutil.rmtree(folder, ignore_errors=True)
+    return None
+
+
+@router.post("/{cat_id}/reference-images", response_model=CatOut)
+def upload_reference_images(
+    cat_id: int,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+):
+    cat = db.get(Cat, cat_id)
+    if not cat:
+        raise HTTPException(status_code=404, detail="cat not found")
+    target_dir = settings.storage_dir / "reference_images" / str(cat_id)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[str] = []
+    for upload in files:
+        original_name = Path(upload.filename or "image.jpg").name
+        suffix = Path(original_name).suffix.lower() or ".jpg"
+        stored_name = f"{uuid.uuid4().hex}{suffix}"
+        dest = target_dir / stored_name
+        with dest.open("wb") as out:
+            shutil.copyfileobj(upload.file, out)
+        upload.file.close()
+        saved.append(f"storage/reference_images/{cat_id}/{stored_name}")
+    cat.reference_images = list(cat.reference_images or []) + saved
+    db.commit()
+    db.refresh(cat)
+    return cat
+
+
+@router.post("/{cat_id}/register", response_model=CatRegisterOut)
+def register_cat_features(cat_id: int, db: Session = Depends(get_db)):
+    cat = db.get(Cat, cat_id)
+    if not cat:
+        raise HTTPException(status_code=404, detail="cat not found")
+    count = len(cat.reference_images or [])
+    status = "pending" if count == 0 else "accepted"
+    message = (
+        "no reference images uploaded yet"
+        if count == 0
+        else "feature registration queued; waiting for AI service integration"
+    )
+    return CatRegisterOut(cat_id=cat.id, status=status, reference_image_count=count, message=message)

@@ -23,7 +23,7 @@ body {
   padding: 0;
   background: var(--bg);
   color: var(--ink);
-  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  font-family: 'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif;
   font-size: 14px;
 }
 

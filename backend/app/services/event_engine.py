@@ -33,3 +33,35 @@ def should_confirm_feeding(weight_change_g: Optional[float], threshold_g: float 
     if weight_change_g is None:
         return False
     return weight_change_g <= -abs(threshold_g)
+
+
+def detect_water_bowl_tipped(
+    weight_drop_g: Optional[float],
+    zone_event: bool = False,
+    threshold_g: float = 200.0,
+) -> bool:
+    if weight_drop_g is None:
+        return False
+    if weight_drop_g <= -abs(threshold_g):
+        return True
+    return bool(zone_event and weight_drop_g <= -abs(threshold_g) * 0.5)
+
+
+def detect_inactivity(
+    last_activity_ts_ms: Optional[int],
+    now_ms: int,
+    threshold_ms: int,
+) -> bool:
+    if last_activity_ts_ms is None:
+        return False
+    return (now_ms - last_activity_ts_ms) >= threshold_ms
+
+
+def detect_activity_drop(
+    current_count: int,
+    baseline_count: int,
+    threshold_ratio: float = 0.5,
+) -> bool:
+    if baseline_count <= 0:
+        return False
+    return current_count <= baseline_count * (1.0 - threshold_ratio)

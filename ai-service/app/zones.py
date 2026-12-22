@@ -1,6 +1,5 @@
 from typing import Iterable, Sequence
 
-
 Point = tuple[float, float]
 Rect = tuple[float, float, float, float]
 

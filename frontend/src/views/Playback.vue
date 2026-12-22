@@ -47,6 +47,11 @@ async function loadCameras() {
   }
 }
 
+async function selectCamera(cameraId) {
+  selectedCameraId.value = cameraId
+  await loadPlayback()
+}
+
 async function loadPlayback() {
   loading.value = true
   const [eventData, recordingData] = await Promise.all([
@@ -76,7 +81,7 @@ onMounted(async () => {
           :key="camera.id"
           class="btn small"
           :class="{ active: camera.id === selectedCameraId }"
-          @click="selectedCameraId = camera.id; loadPlayback()"
+          @click="selectCamera(camera.id)"
         >
           {{ camera.name }}
         </button>
@@ -116,13 +121,17 @@ onMounted(async () => {
               >
                 <div class="list-item-main">
                   <div class="list-item-title">
-                    <span class="tag" :class="event.category === 'eating' ? 'ok' : event.category === 'anomaly' ? 'danger' : ''">
+                    <span
+                      class="tag"
+                      :class="event.category === 'eating' ? 'ok' : event.category === 'anomaly' ? 'danger' : ''"
+                    >
                       {{ categoryLabel(event.category) }}
                     </span>
                     {{ eventTypeLabel(event.event_type) }}
                   </div>
                   <div class="list-item-desc">
-                    {{ formatTime(event.start_ts_ms) }} - {{ formatTime(event.end_ts_ms) }} · {{ event.cat_id || 'unknown' }}
+                    {{ formatTime(event.start_ts_ms) }} - {{ formatTime(event.end_ts_ms) }} ·
+                    {{ event.cat_id || 'unknown' }}
                     <span v-if="event.identity === 'uncertain'" class="tag warn">身份不确定</span>
                   </div>
                 </div>
@@ -139,8 +148,14 @@ onMounted(async () => {
                 <strong>{{ eventTypeLabel(selectedEvent.event_type) }}</strong>
                 <span class="tag">{{ categoryLabel(selectedEvent.category) }}</span>
               </div>
-              <p class="muted">时间：{{ formatTime(selectedEvent.start_ts_ms) }} - {{ formatTime(selectedEvent.end_ts_ms) }}</p>
-              <p class="muted">摄像头：{{ selectedEvent.camera_id }} · 猫：{{ selectedEvent.cat_id || 'unknown' }} · 置信度：{{ Math.round((selectedEvent.confidence || 0) * 100) }}%</p>
+              <p class="muted">
+                时间：{{ formatTime(selectedEvent.start_ts_ms) }} - {{ formatTime(selectedEvent.end_ts_ms) }}
+              </p>
+              <p class="muted">
+                摄像头：{{ selectedEvent.camera_id }} · 猫：{{ selectedEvent.cat_id || 'unknown' }} · 置信度：{{
+                  Math.round((selectedEvent.confidence || 0) * 100)
+                }}%
+              </p>
               <p class="muted">重量变化：{{ selectedEvent.weight_change_g ?? '-' }} g</p>
               <p class="muted">片段路径：{{ selectedEvent.clip_path || '未生成' }}</p>
               <div class="video-box" style="aspect-ratio: 16 / 7; font-size: 12px">

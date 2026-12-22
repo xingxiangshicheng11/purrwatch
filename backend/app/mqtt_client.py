@@ -1,6 +1,38 @@
+import json
+
 from .config import settings
 
 _client = None
+
+
+def publish_message(topic: str, payload: dict) -> bool:
+    if _client is None:
+        return False
+    try:
+        _client.publish(topic, json.dumps(payload, ensure_ascii=False))
+        return True
+    except Exception:
+        return False
+
+
+def _dispatch(topic: str, payload: dict) -> None:
+    from .database import SessionLocal
+    from .services import ingest
+
+    with SessionLocal() as db:
+        try:
+            if topic.startswith("pet/sensor/") and topic.endswith("/telemetry"):
+                ingest.ingest_telemetry(db, payload)
+            elif topic.startswith("pet/ai/") and topic.endswith("/event"):
+                ingest.ingest_ai_event(db, payload)
+            elif topic.startswith("pet/ai/") and topic.endswith("/zone"):
+                ingest.ingest_ai_zone(db, payload)
+            elif topic.startswith("pet/device/") and topic.endswith("/state"):
+                ingest.ingest_device_state(db, payload)
+            elif topic.startswith("pet/device/") and topic.endswith("/ack"):
+                ingest.ingest_device_ack(db, payload)
+        except Exception:
+            db.rollback()
 
 
 def start_mqtt_client():
@@ -15,6 +47,19 @@ def start_mqtt_client():
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="purrwatch-backend")
         if settings.mqtt_username:
             client.username_pw_set(settings.mqtt_username, settings.mqtt_password)
+
+        def on_connect(client, userdata, flags, reason_code, properties=None):
+            client.subscribe("pet/#")
+
+        def on_message(client, userdata, message):
+            try:
+                payload = json.loads(message.payload.decode("utf-8"))
+            except Exception:
+                return
+            _dispatch(message.topic, payload)
+
+        client.on_connect = on_connect
+        client.on_message = on_message
         client.connect_async(settings.mqtt_host, settings.mqtt_port, keepalive=30)
         client.loop_start()
         _client = client

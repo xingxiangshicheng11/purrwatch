@@ -31,6 +31,14 @@ class CatCreate(BaseModel):
     reference_images: list[str] = Field(default_factory=list)
 
 
+class CatUpdate(BaseModel):
+    name: Optional[str] = None
+    breed: Optional[str] = None
+    age: Optional[int] = None
+    weight_kg: Optional[float] = None
+    reference_images: Optional[list[str]] = None
+
+
 class CatOut(ORMModel):
     id: int
     name: str
@@ -39,6 +47,13 @@ class CatOut(ORMModel):
     weight_kg: Optional[float] = None
     reference_images: list[str] = Field(default_factory=list)
     created_ts_ms: int
+
+
+class CatRegisterOut(BaseModel):
+    cat_id: int
+    status: str
+    reference_image_count: int
+    message: str
 
 
 class EventOut(ORMModel):
@@ -126,3 +141,63 @@ class AutoRuleOut(ORMModel):
     condition: dict[str, Any] = Field(default_factory=dict)
     enabled: bool
     created_ts_ms: int
+
+
+class AutoRuleCreate(BaseModel):
+    device_id: str
+    description: str
+    condition: dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = False
+
+
+class AutoRuleUpdate(BaseModel):
+    description: Optional[str] = None
+    condition: Optional[dict[str, Any]] = None
+    enabled: Optional[bool] = None
+
+
+class DeviceLimitUpdate(BaseModel):
+    daily_operation_limit: Optional[int] = Field(default=None, ge=0)
+    single_feed_limit: Optional[float] = Field(default=None, ge=0)
+
+
+class DeviceLimitOut(BaseModel):
+    device_id: str
+    daily_operation_limit: Optional[int] = None
+    single_feed_limit: Optional[float] = None
+    updated_ts_ms: int
+
+
+class SettingsOut(BaseModel):
+    temp_min_c: float
+    temp_max_c: float
+    humidity_min: float
+    humidity_max: float
+    food_low_g: float
+    water_low_g: float
+    offline_threshold_s: int
+    recording_retention_days: int
+    recording_bitrate_limit_mbps: float
+
+
+class SettingsUpdate(BaseModel):
+    temp_min_c: Optional[float] = None
+    temp_max_c: Optional[float] = None
+    humidity_min: Optional[float] = None
+    humidity_max: Optional[float] = None
+    food_low_g: Optional[float] = None
+    water_low_g: Optional[float] = None
+    offline_threshold_s: Optional[int] = Field(default=None, ge=1)
+    recording_retention_days: Optional[int] = Field(default=None, ge=1)
+    recording_bitrate_limit_mbps: Optional[float] = Field(default=None, gt=0)
+
+
+class ROIUpdate(BaseModel):
+    camera_id: str
+    zones: dict[str, Any] = Field(default_factory=dict)
+
+
+class ROIOut(BaseModel):
+    camera_id: str
+    zones: dict[str, Any] = Field(default_factory=dict)
+    updated_ts_ms: int

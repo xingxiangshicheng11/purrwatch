@@ -61,7 +61,10 @@ onMounted(load)
         <div v-for="alert in alerts" :key="alert.id" class="list-item">
           <div class="list-item-main">
             <div class="list-item-title">
-              <span class="tag" :class="alert.level === 'critical' ? 'danger' : alert.level === 'warning' ? 'warn' : ''">
+              <span
+                class="tag"
+                :class="alert.level === 'critical' ? 'danger' : alert.level === 'warning' ? 'warn' : ''"
+              >
                 {{ alert.title }}
               </span>
             </div>
@@ -78,10 +81,26 @@ onMounted(load)
       <div class="row between" style="margin-bottom: 8px">
         <h3 class="card-title">事件记录</h3>
         <div class="row">
-          <button class="btn small" :class="{ active: activeCategory === '' }" @click="activeCategory = ''">全部</button>
-          <button class="btn small" :class="{ active: activeCategory === 'eating' }" @click="activeCategory = 'eating'">进食</button>
-          <button class="btn small" :class="{ active: activeCategory === 'drinking' }" @click="activeCategory = 'drinking'">饮水</button>
-          <button class="btn small" :class="{ active: activeCategory === 'anomaly' }" @click="activeCategory = 'anomaly'">异常</button>
+          <button class="btn small" :class="{ active: activeCategory === '' }" @click="activeCategory = ''">
+            全部
+          </button>
+          <button class="btn small" :class="{ active: activeCategory === 'eating' }" @click="activeCategory = 'eating'">
+            进食
+          </button>
+          <button
+            class="btn small"
+            :class="{ active: activeCategory === 'drinking' }"
+            @click="activeCategory = 'drinking'"
+          >
+            饮水
+          </button>
+          <button
+            class="btn small"
+            :class="{ active: activeCategory === 'anomaly' }"
+            @click="activeCategory = 'anomaly'"
+          >
+            异常
+          </button>
         </div>
       </div>
 
@@ -101,7 +120,8 @@ onMounted(load)
               <span v-if="event.identity === 'uncertain'" class="tag warn">身份不确定</span>
             </div>
             <div class="list-item-desc">
-              {{ formatTime(event.start_ts_ms) }} · 摄像头 {{ event.camera_id }} · 猫 {{ event.cat_id || 'unknown' }} · 置信度 {{ Math.round((event.confidence || 0) * 100) }}%
+              {{ formatTime(event.start_ts_ms) }} · 摄像头 {{ event.camera_id }} · 猫 {{ event.cat_id || 'unknown' }} ·
+              置信度 {{ Math.round((event.confidence || 0) * 100) }}%
             </div>
           </div>
           <span class="muted">{{ event.clip_path ? '有片段' : '-' }}</span>
@@ -114,8 +134,12 @@ onMounted(load)
           <strong>事件详情：{{ eventTypeLabel(selectedEvent.event_type) }}</strong>
           <span class="tag">{{ categoryLabel(selectedEvent.category) }}</span>
         </div>
-        <p class="muted">开始：{{ formatTime(selectedEvent.start_ts_ms) }}；结束：{{ formatTime(selectedEvent.end_ts_ms) }}</p>
-        <p class="muted">重量变化：{{ selectedEvent.weight_change_g ?? '-' }} g；片段：{{ selectedEvent.clip_path || '无' }}</p>
+        <p class="muted">
+          开始：{{ formatTime(selectedEvent.start_ts_ms) }}；结束：{{ formatTime(selectedEvent.end_ts_ms) }}
+        </p>
+        <p class="muted">
+          重量变化：{{ selectedEvent.weight_change_g ?? '-' }} g；片段：{{ selectedEvent.clip_path || '无' }}
+        </p>
         <p class="muted">标记说明：疑似进食/饮水/异常自动标记仅作为关注提示，不作为疾病诊断结论。</p>
       </div>
     </div>

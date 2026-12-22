@@ -27,7 +27,8 @@ async function loadStream() {
     streamStatus.value = '没有可用摄像头'
     return
   }
-  streamStatus.value = camera.status === 'online' ? '正在连接 HLS 实时流...' : '摄像头当前离线，请先使用测试视频或模拟器验证'
+  streamStatus.value =
+    camera.status === 'online' ? '正在连接 HLS 实时流...' : '摄像头当前离线，请先使用测试视频或模拟器验证'
   if (camera.status !== 'online' || !camera.hls_url) return
   await nextTick()
   const video = videoRef.value
@@ -88,20 +89,17 @@ onBeforeUnmount(destroyHls)
       </div>
 
       <div class="video-box">
-        <video
-          v-show="selected && !useFallback"
-          ref="videoRef"
-          controls
-          muted
-          playsinline
-          autoplay
-        ></video>
+        <video v-show="selected && !useFallback" ref="videoRef" controls muted playsinline autoplay></video>
         <div v-if="useFallback || !selected || selected.status !== 'online'">
           <div style="font-size: 15px; margin-bottom: 6px">{{ selected?.name || '监控画面' }}</div>
           <div>{{ streamStatus }}</div>
           <div class="muted" style="margin-top: 8px">后续接入 MediaMTX 输出 HLS 后，此页面直接播放实时监控内容</div>
         </div>
-        <div v-else-if="streamStatus !== '实时流已加载'" class="muted" style="margin-top: 8px; position: absolute; bottom: 8px">
+        <div
+          v-else-if="streamStatus !== '实时流已加载'"
+          class="muted"
+          style="margin-top: 8px; position: absolute; bottom: 8px"
+        >
           {{ streamStatus }}
         </div>
       </div>

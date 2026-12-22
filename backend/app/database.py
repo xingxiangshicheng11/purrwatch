@@ -26,8 +26,8 @@ def get_db():
 
 def init_db() -> None:
     settings.db_path.parent.mkdir(parents=True, exist_ok=True)
-    for sub in ("recordings", "clips", "snapshots"):
+    for sub in ("recordings", "clips", "snapshots", "reference_images"):
         (settings.storage_dir / sub).mkdir(parents=True, exist_ok=True)
-    from . import models
+    from . import models  # noqa: F401  # ensure models are registered before create_all
 
     Base.metadata.create_all(bind=engine)

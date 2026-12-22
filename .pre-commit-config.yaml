@@ -1,0 +1,46 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(data|storage|frontend/dist)/
+      - id: end-of-file-fixer
+        exclude: ^(data|storage|frontend/dist)/
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=2048"]
+      - id: no-commit-to-branch
+        args: ["--branch", "main"]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.9.6
+    hooks:
+      - id: ruff
+        args: ["--fix"]
+        files: ^(backend|simulator|ai-service|scripts)/.*\.py$
+      - id: ruff-format
+        files: ^(backend|simulator|ai-service|scripts)/.*\.py$
+
+  - repo: local
+    hooks:
+      - id: frontend-eslint
+        name: frontend eslint
+        entry: npm --prefix frontend run lint
+        language: system
+        files: ^frontend/.*\.(js|mjs|cjs|vue)$
+        pass_filenames: false
+
+      - id: frontend-prettier
+        name: frontend prettier
+        entry: npm --prefix frontend run format:check
+        language: system
+        files: ^frontend/.*\.(js|mjs|cjs|vue|css|json|html)$
+        pass_filenames: false
+
+      - id: commit-msg-conventional
+        name: commit message (Conventional Commits)
+        entry: python scripts/check_commit_msg.py
+        language: python
+        stages: [commit-msg]

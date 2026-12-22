@@ -3,7 +3,9 @@ import json
 import time
 
 
-def build_payload(node_id: str, food_g: float, water_g: float, temp_c: float, humidity: float, sampling_mode: str) -> dict:
+def build_payload(
+    node_id: str, food_g: float, water_g: float, temp_c: float, humidity: float, sampling_mode: str
+) -> dict:
     return {
         "node_id": node_id,
         "ts_ms": int(time.time() * 1000),
@@ -71,7 +73,9 @@ def main() -> None:
         run_dry(args.node_id, count, args.interval)
     else:
         try:
-            run_mqtt(args.host, args.port, args.node_id, count if args.count > 0 else 10**9, args.interval, args.topic_prefix)
+            run_mqtt(
+                args.host, args.port, args.node_id, count if args.count > 0 else 10**9, args.interval, args.topic_prefix
+            )
         except Exception as exc:
             print(json.dumps({"error": str(exc), "hint": "start Mosquitto or use --dry-run"}, ensure_ascii=False))
 

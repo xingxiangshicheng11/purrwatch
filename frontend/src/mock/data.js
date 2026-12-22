@@ -143,23 +143,103 @@ export const recordings = cameras.flatMap((cam) =>
 )
 
 export const devices = [
-  { id: 'ac_living', name: '客厅空调', device_type: 'ac', online: true, state: { power: 'off', target_temp_c: 26 }, authorized: true, created_ts_ms: now },
-  { id: 'fan_living', name: '客厅风扇', device_type: 'fan', online: true, state: { power: 'off' }, authorized: false, created_ts_ms: now },
-  { id: 'humidifier_living', name: '加湿器', device_type: 'humidifier', online: false, state: { power: 'off' }, authorized: false, created_ts_ms: now },
-  { id: 'feeder_01', name: '智能出粮器', device_type: 'pet_feeder', online: true, state: { power: 'on', last_feed_portions: 0 }, authorized: false, created_ts_ms: now }
+  {
+    id: 'ac_living',
+    name: '客厅空调',
+    device_type: 'ac',
+    online: true,
+    state: { power: 'off', target_temp_c: 26 },
+    authorized: true,
+    created_ts_ms: now
+  },
+  {
+    id: 'fan_living',
+    name: '客厅风扇',
+    device_type: 'fan',
+    online: true,
+    state: { power: 'off' },
+    authorized: false,
+    created_ts_ms: now
+  },
+  {
+    id: 'humidifier_living',
+    name: '加湿器',
+    device_type: 'humidifier',
+    online: false,
+    state: { power: 'off' },
+    authorized: false,
+    created_ts_ms: now
+  },
+  {
+    id: 'feeder_01',
+    name: '智能出粮器',
+    device_type: 'pet_feeder',
+    online: true,
+    state: { power: 'on', last_feed_portions: 0 },
+    authorized: false,
+    created_ts_ms: now
+  }
 ]
 
 export const alerts = [
-  { id: 1, event_id: 'evt-demo-0004', level: 'warning', title: '室内温度过高', message: '检测到客厅温度超过设定范围，请查看现场情况', created_ts_ms: now - 40 * 60 * 1000, read: false },
-  { id: 2, event_id: 'evt-demo-0005', level: 'critical', title: '疑似水盆倾倒', message: '水盆重量突然下降，建议查看回放片段', created_ts_ms: now - 73 * 60 * 1000, read: false },
-  { id: 3, event_id: 'evt-demo-0001', level: 'info', title: '猫A疑似进食', message: '8 分钟前检测到猫A在食盆区域活动，重量减少 18g', created_ts_ms: now - 7 * 60 * 1000, read: true }
+  {
+    id: 1,
+    event_id: 'evt-demo-0004',
+    level: 'warning',
+    title: '室内温度过高',
+    message: '检测到客厅温度超过设定范围，请查看现场情况',
+    created_ts_ms: now - 40 * 60 * 1000,
+    read: false
+  },
+  {
+    id: 2,
+    event_id: 'evt-demo-0005',
+    level: 'critical',
+    title: '疑似水盆倾倒',
+    message: '水盆重量突然下降，建议查看回放片段',
+    created_ts_ms: now - 73 * 60 * 1000,
+    read: false
+  },
+  {
+    id: 3,
+    event_id: 'evt-demo-0001',
+    level: 'info',
+    title: '猫A疑似进食',
+    message: '8 分钟前检测到猫A在食盆区域活动，重量减少 18g',
+    created_ts_ms: now - 7 * 60 * 1000,
+    read: true
+  }
 ]
 
 export const autoRules = [
-  { id: 1, device_id: 'ac_living', description: '室内温度高于 30℃ 自动开启空调', condition: { metric: 'temp_c', operator: '>=', value: 30, action: 'turn_on' }, enabled: true, created_ts_ms: now },
-  { id: 2, device_id: 'fan_living', description: '室内温度高于 28℃ 自动开启风扇', condition: { metric: 'temp_c', operator: '>=', value: 28, action: 'turn_on' }, enabled: false, created_ts_ms: now }
+  {
+    id: 1,
+    device_id: 'ac_living',
+    description: '室内温度高于 30℃ 自动开启空调',
+    condition: { metric: 'temp_c', operator: '>=', value: 30, action: 'turn_on' },
+    enabled: true,
+    created_ts_ms: now
+  },
+  {
+    id: 2,
+    device_id: 'fan_living',
+    description: '室内温度高于 28℃ 自动开启风扇',
+    condition: { metric: 'temp_c', operator: '>=', value: 28, action: 'turn_on' },
+    enabled: false,
+    created_ts_ms: now
+  }
 ]
 
 export const commands = [
-  { id: 1, command_id: 'cmd-demo-0001', device_id: 'ac_living', command: 'turn_off', params: {}, status: 'success', message: 'demo command applied', issued_ts_ms: now - 20 * 60 * 1000, acked_ts_ms: now - 20 * 60 * 1000 + 350 }
+  {
+    id: 1,
+    command_id: 'cmd-demo-0001',
+    device_id: 'ac_living',
+    command: 'turn_off',
+    params: {},
+    status: 'success',
+    message: 'demo command applied',
+    issued_ts_ms: now - 20 * 60 * 1000,
+    acked_ts_ms: now - 20 * 60 * 1000 + 350
+  }
 ]

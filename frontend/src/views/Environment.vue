@@ -96,7 +96,9 @@ onBeforeUnmount(() => {
         <div class="metric">{{ latest?.water_g ?? '-' }}<span class="metric-unit">g</span></div>
       </div>
     </div>
-    <p class="muted" style="margin: 8px 0 12px">最新遥测时间：{{ formatTime(latest?.ts_ms) }} · 数据来源：模拟遥测（后续接入 ESP32-S3 与 SHT31）</p>
+    <p class="muted" style="margin: 8px 0 12px">
+      最新遥测时间：{{ formatTime(latest?.ts_ms) }} · 数据来源：模拟遥测（后续接入 ESP32-S3 与 SHT31）
+    </p>
 
     <div class="grid-2">
       <div class="card">

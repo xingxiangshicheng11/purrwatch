@@ -130,14 +130,18 @@ onMounted(load)
               远程出粮 1 份
             </button>
           </div>
-          <p class="muted">当前设备：{{ selectedDevice().name }}；手动控制不要求自动控制授权；自动控制必须经过逐设备授权。</p>
+          <p class="muted">
+            当前设备：{{ selectedDevice().name }}；手动控制不要求自动控制授权；自动控制必须经过逐设备授权。
+          </p>
 
           <h3 class="card-title" style="margin-top: 14px">控制指令记录</h3>
           <div v-if="!commands.length" class="empty">暂无指令记录</div>
           <div v-else class="list">
             <div v-for="cmd in commands" :key="cmd.command_id" class="list-item">
               <div class="list-item-main">
-                <div class="list-item-title">{{ cmd.command }} <span class="tag ok">{{ cmd.status }}</span></div>
+                <div class="list-item-title">
+                  {{ cmd.command }} <span class="tag ok">{{ cmd.status }}</span>
+                </div>
                 <div class="list-item-desc">{{ formatTime(cmd.issued_ts_ms) }} · {{ cmd.message }}</div>
               </div>
             </div>

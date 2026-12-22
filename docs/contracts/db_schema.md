@@ -124,3 +124,40 @@
 | message | TEXT | 内容 |
 | created_ts_ms | INTEGER | 创建时间 |
 | read | BOOLEAN | 是否已读 |
+
+## app_settings
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| key | TEXT PK | 设置分组键，当前固定为 `system` |
+| value | JSON | 设置项 JSON：温湿度上下限、食水低重量提醒值、离线阈值、录像保留天数、码率上限等 |
+| updated_ts_ms | INTEGER | 更新时间 |
+
+默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`recording_retention_days=7`、`recording_bitrate_limit_mbps=3.0`。
+
+## roi_configs
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| camera_id | TEXT PK | 摄像头 ID |
+| zones | JSON | 食盆/水盆/禁区 ROI 配置 |
+| updated_ts_ms | INTEGER | 更新时间 |
+
+## device_limits
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| device_id | TEXT PK | 设备 ID |
+| daily_operation_limit | INTEGER | 每日操作次数限制，可空表示不限制 |
+| single_feed_limit | FLOAT | 单次出粮/出水量限制，可空表示不限制 |
+| updated_ts_ms | INTEGER | 更新时间 |
+
+## sensor_nodes
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| node_id | TEXT PK | 传感器节点 ID，如 `bowls-01` |
+| online | BOOLEAN | 是否在线 |
+| last_seen_ts_ms | INTEGER | 最近心跳/遥测时间 |
+| sampling_mode | TEXT | `normal` / `focus` |
+| updated_ts_ms | INTEGER | 更新时间 |

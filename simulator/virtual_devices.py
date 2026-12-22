@@ -2,7 +2,6 @@ import argparse
 import json
 import time
 
-
 DEVICES = [
     {"device_id": "ac_living", "device_type": "ac", "state": {"power": "off", "target_temp_c": 26}},
     {"device_id": "fan_living", "device_type": "fan", "state": {"power": "off"}},

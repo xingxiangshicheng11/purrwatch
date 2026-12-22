@@ -1,0 +1,20 @@
+target-version = "py313"
+line-length = 120
+extend-exclude = [
+    ".venv",
+    "data",
+    "storage",
+    "frontend",
+    "deploy",
+]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[lint.isort]
+known-first-party = ["app"]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

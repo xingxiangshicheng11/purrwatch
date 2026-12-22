@@ -75,7 +75,8 @@ onMounted(load)
             <div class="list-item-main">
               <div class="list-item-title">{{ cat.name }}</div>
               <div class="list-item-desc">
-                {{ cat.breed || '品种未知' }} · {{ cat.age ?? '-' }} 岁 · {{ cat.weight_kg ?? '-' }} kg · 参考图 {{ cat.reference_images?.length || 0 }} 张
+                {{ cat.breed || '品种未知' }} · {{ cat.age ?? '-' }} 岁 · {{ cat.weight_kg ?? '-' }} kg · 参考图
+                {{ cat.reference_images?.length || 0 }} 张
               </div>
             </div>
             <span class="tag">已建档</span>

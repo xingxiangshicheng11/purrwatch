@@ -21,8 +21,12 @@
 | GET | `/api/cats` | 猫档案列表 |
 | POST | `/api/cats` | 新增猫档案 |
 | GET | `/api/cats/{cat_id}` | 单个猫档案 |
+| PUT / PATCH | `/api/cats/{cat_id}` | 编辑猫档案（名称、品种、年龄、体重等） |
+| DELETE | `/api/cats/{cat_id}` | 删除猫档案及其关联参考图记录 |
+| POST | `/api/cats/{cat_id}/reference-images` | 上传参考图片（`multipart/form-data`，字段 `files`，可多张） |
+| POST | `/api/cats/{cat_id}/register` | 触发/更新个体识别特征注册，返回注册状态与图片数量 |
 
-新增请求示例：
+新增/编辑请求示例：
 
 ```json
 {
@@ -33,6 +37,8 @@
   "reference_images": []
 }
 ```
+
+个体识别事件约定：无法确认身份时 `cat_id` 为 `"unknown"`、`identity` 为 `"uncertain"`；多猫共用容器时仅记录整体重量变化。
 
 ## 事件与告警
 
@@ -67,11 +73,39 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/devices` | 设备列表及授权状态 |
+| GET | `/api/devices` | 设备列表，包含在线状态、`state` 和授权状态 |
 | PATCH | `/api/devices/{device_id}/authorization` | 设置自动控制授权，body: `{"authorized": true}` |
-| POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}` |
-| GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录 |
-| GET | `/api/auto-rules` | 自动控制规则列表（预留） |
+| POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；返回指令状态与回执 |
+| GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录、执行回执与失败信息 |
+| PATCH | `/api/devices/{device_id}/limits` | 设置现有智能宠物设备操作限制，body 示例：`{"daily_operation_limit": 5, "single_feed_limit": 1}`；超限指令拒绝并返回失败原因 |
+| GET | `/api/auto-rules` | 自动控制规则列表 |
+| POST | `/api/auto-rules` | 新增自动控制规则 |
+| PATCH | `/api/auto-rules/{rule_id}` | 修改规则条件或启用/停用规则 |
+| DELETE | `/api/auto-rules/{rule_id}` | 删除自动控制规则 |
+
+自动控制执行约定：系统默认不自动控制设备；只有设备已获得自动控制授权且规则启用时才执行规则；取消授权后立即停止自动控制。现有智能出粮器/饮水机等设备的指令执行前必须校验操作限制（每日操作次数、单次出粮量/出水量等），超限拒绝并记录失败原因。
+
+## 设置与 ROI 配置
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/settings` | 获取当前提醒阈值、设备离线阈值、录像保留天数（默认 7 天）、码率上限等设置 |
+| PUT / PATCH | `/api/settings` | 修改设置（温湿度范围、食水低重量提醒值、设备离线阈值、录像保留天数与码率上限等） |
+| GET | `/api/settings/roi?camera_id=` | 获取指定摄像头的食盆/水盆/禁区 ROI 配置 |
+| PUT | `/api/settings/roi` | 保存 ROI 配置；后台持久化后通知/供 AI 服务读取，AI 收到变更或轮询时刷新 ROI |
+
+ROI 配置示例：
+
+```json
+{
+  "camera_id": "cam_bowls",
+  "zones": {
+    "food": [0.1, 0.45, 0.35, 0.4],
+    "water": [0.55, 0.45, 0.35, 0.4],
+    "forbidden": []
+  }
+}
+```
 
 ## WebSocket
 
@@ -83,3 +117,6 @@
 - 所有时间使用 epoch 毫秒 `ts_ms`
 - 资源不存在返回 `404`，请求参数错误返回 `422`
 - 前端开发服务器通过 Vite 代理访问 `/api` 与 `/ws`
+- 首版摄像头为 1 路；`hls_url` 由 MediaMTX 提供；第 2～3 路与 5 口交换机作为后续扩展
+- 告警仅在 Web 页面打开时通过 WebSocket 展示，不做手机 App、小程序或锁屏推送
+- 首版不做主机断电主动提醒（仅设备离线/网络断开检测）；漏水/烟雾传感器首版不采购、不实现，保留扩展接口

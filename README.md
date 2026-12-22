@@ -88,3 +88,13 @@ cd backend
 - AI 服务: 提供区域判断工具与事件 demo 输出；YOLO/OpenCV/Ultralytics 依赖与检测实现留待后续接入
 - 固件: 仅保留目录与接口约定，不包含真实驱动实现
 - 录像/回放: 已提供存储路径、接口与前端时间轴骨架，真实 FFmpeg/MediaMTX 接入留待后续
+
+## 团队协作与自动检查
+
+分支管理、Conventional Commits 提交规范、代码风格与 PR 流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+已配置以下自动检查：
+- pre-commit：Ruff（Python lint/format）、ESLint + Prettier（前端）、提交信息校验、禁止直接提交 `main`
+- GitHub Actions：后端 Ruff + pytest，前端 ESLint + Prettier 检查 + 生产构建
+
+首次使用请按 `CONTRIBUTING.md` 安装开发依赖并执行 `pre-commit install --hook-type pre-commit --hook-type commit-msg`。

@@ -42,7 +42,9 @@ onMounted(load)
     <div class="grid">
       <div class="card">
         <div class="card-title">摄像头</div>
-        <div class="metric">{{ onlineCameras }}<span class="metric-unit">/ {{ cameras.length }} 在线</span></div>
+        <div class="metric">
+          {{ onlineCameras }}<span class="metric-unit">/ {{ cameras.length }} 在线</span>
+        </div>
         <div class="muted">共 {{ cameras.length }} 路摄像头</div>
       </div>
       <div class="card">
@@ -78,7 +80,8 @@ onMounted(load)
                 {{ eventTypeLabel(event.event_type) }}
               </div>
               <div class="list-item-desc">
-                {{ formatTime(event.start_ts_ms) }} · 摄像头 {{ event.camera_id }} · 身份 {{ event.cat_id || 'unknown' }}
+                {{ formatTime(event.start_ts_ms) }} · 摄像头 {{ event.camera_id }} · 身份
+                {{ event.cat_id || 'unknown' }}
               </div>
             </div>
             <span class="muted">{{ Math.round((event.confidence || 0) * 100) }}%</span>
@@ -97,7 +100,10 @@ onMounted(load)
           <div v-for="alert in alerts.slice(0, 4)" :key="alert.id" class="list-item">
             <div class="list-item-main">
               <div class="list-item-title">
-                <span class="tag" :class="alert.level === 'critical' ? 'danger' : alert.level === 'warning' ? 'warn' : ''">
+                <span
+                  class="tag"
+                  :class="alert.level === 'critical' ? 'danger' : alert.level === 'warning' ? 'warn' : ''"
+                >
                   {{ alert.title }}
                 </span>
               </div>

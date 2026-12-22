@@ -18,9 +18,7 @@ class VideoSource:
         try:
             import cv2
         except ImportError as exc:
-            raise RuntimeError(
-                "OpenCV is not installed. Install ai-service/requirements-heavy.txt first."
-            ) from exc
+            raise RuntimeError("OpenCV is not installed. Install ai-service/requirements-heavy.txt first.") from exc
         capture = cv2.VideoCapture(self.source)
         if not capture.isOpened():
             raise RuntimeError(f"cannot open video source: {self.source}")

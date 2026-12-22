@@ -12,21 +12,60 @@ from .models import (
     ControlCommand,
     Device,
     DeviceAuthorization,
+    DeviceLimit,
     Event,
     Recording,
+    ROIConfig,
+    SensorNode,
     SensorReading,
 )
+from .services.settings_manager import ensure_default_settings
 
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def seed_demo_data(db: Session) -> None:
-    if db.query(Camera).count() > 0:
-        return
+def _ensure_extended_defaults(db: Session, now: int) -> None:
+    ensure_default_settings(db, now)
+    if db.get(SensorNode, "bowls-01") is None:
+        db.add(
+            SensorNode(
+                node_id="bowls-01",
+                online=True,
+                last_seen_ts_ms=now,
+                sampling_mode="normal",
+                updated_ts_ms=now,
+            )
+        )
+    default_rois = {
+        "cam_bowls": {
+            "food": [0.1, 0.45, 0.35, 0.4],
+            "water": [0.55, 0.45, 0.35, 0.4],
+            "forbidden": [],
+        },
+        "cam_living": {"food": [], "water": [], "forbidden": []},
+    }
+    for camera_id, zones in default_rois.items():
+        if db.get(ROIConfig, camera_id) is None:
+            db.add(ROIConfig(camera_id=camera_id, zones=zones, updated_ts_ms=now))
+    if db.get(DeviceLimit, "feeder_01") is None:
+        db.add(
+            DeviceLimit(
+                device_id="feeder_01",
+                daily_operation_limit=5,
+                single_feed_limit=1.0,
+                updated_ts_ms=now,
+            )
+        )
 
+
+def seed_demo_data(db: Session) -> None:
     now = _now_ms()
+    if db.query(Camera).count() > 0:
+        _ensure_extended_defaults(db, now)
+        db.commit()
+        return
 
     cats = [
         Cat(name="猫A", breed="橘猫", age=2, weight_kg=4.5, reference_images=[], created_ts_ms=now),
@@ -58,18 +97,43 @@ def seed_demo_data(db: Session) -> None:
     db.add_all(cameras)
 
     devices = [
-        Device(id="ac_living", name="客厅空调", device_type="ac", online=True, state={"power": "off", "target_temp_c": 26}, created_ts_ms=now),
-        Device(id="fan_living", name="客厅风扇", device_type="fan", online=True, state={"power": "off"}, created_ts_ms=now),
-        Device(id="humidifier_living", name="加湿器", device_type="humidifier", online=False, state={"power": "off"}, created_ts_ms=now),
-        Device(id="feeder_01", name="智能出粮器", device_type="pet_feeder", online=True, state={"power": "on", "last_feed_portions": 0}, created_ts_ms=now),
+        Device(
+            id="ac_living",
+            name="客厅空调",
+            device_type="ac",
+            online=True,
+            state={"power": "off", "target_temp_c": 26},
+            created_ts_ms=now,
+        ),
+        Device(
+            id="fan_living", name="客厅风扇", device_type="fan", online=True, state={"power": "off"}, created_ts_ms=now
+        ),
+        Device(
+            id="humidifier_living",
+            name="加湿器",
+            device_type="humidifier",
+            online=False,
+            state={"power": "off"},
+            created_ts_ms=now,
+        ),
+        Device(
+            id="feeder_01",
+            name="智能出粮器",
+            device_type="pet_feeder",
+            online=True,
+            state={"power": "on", "last_feed_portions": 0},
+            created_ts_ms=now,
+        ),
     ]
     db.add_all(devices)
-    db.add_all([
-        DeviceAuthorization(device_id="ac_living", authorized=True, updated_ts_ms=now),
-        DeviceAuthorization(device_id="fan_living", authorized=False, updated_ts_ms=now),
-        DeviceAuthorization(device_id="humidifier_living", authorized=False, updated_ts_ms=now),
-        DeviceAuthorization(device_id="feeder_01", authorized=False, updated_ts_ms=now),
-    ])
+    db.add_all(
+        [
+            DeviceAuthorization(device_id="ac_living", authorized=True, updated_ts_ms=now),
+            DeviceAuthorization(device_id="fan_living", authorized=False, updated_ts_ms=now),
+            DeviceAuthorization(device_id="humidifier_living", authorized=False, updated_ts_ms=now),
+            DeviceAuthorization(device_id="feeder_01", authorized=False, updated_ts_ms=now),
+        ]
+    )
 
     readings = []
     for i in range(24):
@@ -124,12 +188,90 @@ def seed_demo_data(db: Session) -> None:
         )
 
     events = [
-        make_event("evt-demo-0001", "cam_bowls", "suspected_eating", "eating", 8, 4, "cat_a", "confirmed", 0.86, -18.0, "storage/clips/evt-demo-0001.mp4", {"zone": "food", "duration_s": 240}),
-        make_event("evt-demo-0002", "cam_bowls", "suspected_drinking", "drinking", 26, 2, "cat_b", "confirmed", 0.81, -32.0, "storage/clips/evt-demo-0002.mp4", {"zone": "water", "duration_s": 120}),
-        make_event("evt-demo-0003", "cam_bowls", "suspected_eating", "eating", 58, 3, "unknown", "uncertain", 0.42, -9.0, "storage/clips/evt-demo-0003.mp4", {"zone": "food", "duration_s": 180}),
-        make_event("evt-demo-0004", "cam_living", "anomaly_temp_high", "anomaly", 41, 1, None, "uncertain", 0.95, None, None, {"threshold_c": 30.0}),
-        make_event("evt-demo-0005", "cam_bowls", "anomaly_bowl_tipped", "anomaly", 74, 1, None, "uncertain", 0.78, -420.0, "storage/clips/evt-demo-0005.mp4", {"zone": "water"}),
-        make_event("evt-demo-0006", "cam_living", "anomaly_cat_conflict", "anomaly", 110, 2, None, "uncertain", 0.66, None, "storage/clips/evt-demo-0006.mp4", {"cats_near": 2}),
+        make_event(
+            "evt-demo-0001",
+            "cam_bowls",
+            "suspected_eating",
+            "eating",
+            8,
+            4,
+            "cat_a",
+            "confirmed",
+            0.86,
+            -18.0,
+            "storage/clips/evt-demo-0001.mp4",
+            {"zone": "food", "duration_s": 240},
+        ),
+        make_event(
+            "evt-demo-0002",
+            "cam_bowls",
+            "suspected_drinking",
+            "drinking",
+            26,
+            2,
+            "cat_b",
+            "confirmed",
+            0.81,
+            -32.0,
+            "storage/clips/evt-demo-0002.mp4",
+            {"zone": "water", "duration_s": 120},
+        ),
+        make_event(
+            "evt-demo-0003",
+            "cam_bowls",
+            "suspected_eating",
+            "eating",
+            58,
+            3,
+            "unknown",
+            "uncertain",
+            0.42,
+            -9.0,
+            "storage/clips/evt-demo-0003.mp4",
+            {"zone": "food", "duration_s": 180},
+        ),
+        make_event(
+            "evt-demo-0004",
+            "cam_living",
+            "anomaly_temp_high",
+            "anomaly",
+            41,
+            1,
+            None,
+            "uncertain",
+            0.95,
+            None,
+            None,
+            {"threshold_c": 30.0},
+        ),
+        make_event(
+            "evt-demo-0005",
+            "cam_bowls",
+            "anomaly_bowl_tipped",
+            "anomaly",
+            74,
+            1,
+            None,
+            "uncertain",
+            0.78,
+            -420.0,
+            "storage/clips/evt-demo-0005.mp4",
+            {"zone": "water"},
+        ),
+        make_event(
+            "evt-demo-0006",
+            "cam_living",
+            "anomaly_cat_conflict",
+            "anomaly",
+            110,
+            2,
+            None,
+            "uncertain",
+            0.66,
+            None,
+            "storage/clips/evt-demo-0006.mp4",
+            {"cats_near": 2},
+        ),
     ]
     db.add_all(events)
 
@@ -152,9 +294,30 @@ def seed_demo_data(db: Session) -> None:
     db.add_all(recordings)
 
     alerts = [
-        Alert(event_id="evt-demo-0004", level="warning", title="室内温度过高", message="检测到客厅温度超过设定范围，请查看现场情况", created_ts_ms=now - 40 * 60 * 1000, read=False),
-        Alert(event_id="evt-demo-0005", level="critical", title="疑似水盆倾倒", message="水盆重量突然下降，建议查看回放片段", created_ts_ms=now - 73 * 60 * 1000, read=False),
-        Alert(event_id="evt-demo-0001", level="info", title="猫A疑似进食", message="8 分钟前检测到猫A在食盆区域活动，重量减少 18g", created_ts_ms=now - 7 * 60 * 1000, read=True),
+        Alert(
+            event_id="evt-demo-0004",
+            level="warning",
+            title="室内温度过高",
+            message="检测到客厅温度超过设定范围，请查看现场情况",
+            created_ts_ms=now - 40 * 60 * 1000,
+            read=False,
+        ),
+        Alert(
+            event_id="evt-demo-0005",
+            level="critical",
+            title="疑似水盆倾倒",
+            message="水盆重量突然下降，建议查看回放片段",
+            created_ts_ms=now - 73 * 60 * 1000,
+            read=False,
+        ),
+        Alert(
+            event_id="evt-demo-0001",
+            level="info",
+            title="猫A疑似进食",
+            message="8 分钟前检测到猫A在食盆区域活动，重量减少 18g",
+            created_ts_ms=now - 7 * 60 * 1000,
+            read=True,
+        ),
     ]
     db.add_all(alerts)
 
@@ -189,4 +352,5 @@ def seed_demo_data(db: Session) -> None:
         )
     )
 
+    _ensure_extended_defaults(db, now)
     db.commit()

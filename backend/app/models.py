@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, Float, Integer, JSON, String, Text
+from sqlalchemy import JSON, Boolean, Column, Float, Integer, String, Text
 
 from .database import Base
 
@@ -46,6 +46,15 @@ class DeviceAuthorization(Base):
     updated_ts_ms = Column(Integer, nullable=False)
 
 
+class DeviceLimit(Base):
+    __tablename__ = "device_limits"
+
+    device_id = Column(String(64), primary_key=True)
+    daily_operation_limit = Column(Integer, nullable=True)
+    single_feed_limit = Column(Float, nullable=True)
+    updated_ts_ms = Column(Integer, nullable=False)
+
+
 class AutoRule(Base):
     __tablename__ = "auto_rules"
 
@@ -69,6 +78,16 @@ class ControlCommand(Base):
     message = Column(String(256), default="ok")
     issued_ts_ms = Column(Integer, nullable=False)
     acked_ts_ms = Column(Integer, nullable=True)
+
+
+class SensorNode(Base):
+    __tablename__ = "sensor_nodes"
+
+    node_id = Column(String(64), primary_key=True)
+    online = Column(Boolean, default=True)
+    last_seen_ts_ms = Column(Integer, nullable=True)
+    sampling_mode = Column(String(16), default="normal")
+    updated_ts_ms = Column(Integer, nullable=False)
 
 
 class SensorReading(Base):
@@ -124,3 +143,19 @@ class Alert(Base):
     message = Column(Text, nullable=True)
     created_ts_ms = Column(Integer, nullable=False)
     read = Column(Boolean, default=False)
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(JSON, default=dict)
+    updated_ts_ms = Column(Integer, nullable=False)
+
+
+class ROIConfig(Base):
+    __tablename__ = "roi_configs"
+
+    camera_id = Column(String(64), primary_key=True)
+    zones = Column(JSON, default=dict)
+    updated_ts_ms = Column(Integer, nullable=False)

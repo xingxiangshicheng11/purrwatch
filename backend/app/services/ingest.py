@@ -1,0 +1,398 @@
+import time
+import uuid
+from typing import Any, Optional
+
+from sqlalchemy.orm import Session
+
+from ..models import Alert, ControlCommand, Device, Event, SensorNode, SensorReading
+from ..ws_manager import manager
+from .event_engine import build_feeding_event, should_confirm_feeding
+from .rule_engine import execute_auto_rules
+from .settings_manager import get_settings
+
+_active_zones: dict[tuple[str, str, Any], dict[str, Any]] = {}
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _alert_exists(db: Session, title: str, since_ms: int) -> bool:
+    return db.query(Alert).filter(Alert.title == title, Alert.created_ts_ms >= since_ms).first() is not None
+
+
+def _broadcast_event(event: Event) -> None:
+    manager.broadcast_sync(
+        {
+            "type": "event",
+            "data": {
+                "id": event.id,
+                "camera_id": event.camera_id,
+                "event_type": event.event_type,
+                "category": event.category,
+                "cat_id": event.cat_id,
+                "identity": event.identity,
+                "start_ts_ms": event.start_ts_ms,
+                "end_ts_ms": event.end_ts_ms,
+            },
+        }
+    )
+
+
+def _broadcast_alert(alert: Alert) -> None:
+    manager.broadcast_sync(
+        {
+            "type": "alert",
+            "data": {
+                "id": alert.id,
+                "event_id": alert.event_id,
+                "level": alert.level,
+                "title": alert.title,
+                "message": alert.message,
+                "created_ts_ms": alert.created_ts_ms,
+            },
+        }
+    )
+
+
+def ingest_telemetry(db: Session, payload: dict[str, Any]) -> SensorReading:
+    now = _now_ms()
+    node_id = str(payload.get("node_id") or "bowls-01")
+    ts_ms = int(payload.get("ts_ms") or now)
+    reading = SensorReading(
+        node_id=node_id,
+        ts_ms=ts_ms,
+        food_g=payload.get("food_g"),
+        water_g=payload.get("water_g"),
+        temp_c=payload.get("temp_c"),
+        humidity=payload.get("humidity"),
+        sampling_mode=str(payload.get("sampling_mode") or "normal"),
+    )
+    db.add(reading)
+    node = db.get(SensorNode, node_id)
+    if node is None:
+        node = SensorNode(
+            node_id=node_id,
+            online=True,
+            last_seen_ts_ms=ts_ms,
+            sampling_mode=reading.sampling_mode,
+            updated_ts_ms=now,
+        )
+        db.add(node)
+    else:
+        node.online = True
+        node.last_seen_ts_ms = ts_ms
+        node.sampling_mode = reading.sampling_mode
+        node.updated_ts_ms = now
+    db.commit()
+    db.refresh(reading)
+
+    settings = get_settings(db)
+    alerts: list[Alert] = []
+    checks = [
+        (
+            reading.temp_c is not None and reading.temp_c > settings["temp_max_c"],
+            "室内温度过高",
+            f"当前温度 {reading.temp_c}℃ 超过上限 {settings['temp_max_c']}℃",
+            "warning",
+        ),
+        (
+            reading.temp_c is not None and reading.temp_c < settings["temp_min_c"],
+            "室内温度过低",
+            f"当前温度 {reading.temp_c}℃ 低于下限 {settings['temp_min_c']}℃",
+            "warning",
+        ),
+        (
+            reading.humidity is not None and reading.humidity > settings["humidity_max"],
+            "室内湿度过高",
+            f"当前湿度 {reading.humidity}% 超过上限 {settings['humidity_max']}%",
+            "warning",
+        ),
+        (
+            reading.humidity is not None and reading.humidity < settings["humidity_min"],
+            "室内湿度过低",
+            f"当前湿度 {reading.humidity}% 低于下限 {settings['humidity_min']}%",
+            "warning",
+        ),
+        (
+            reading.food_g is not None and reading.food_g < settings["food_low_g"],
+            "食盆重量偏低",
+            f"当前食盆重量 {reading.food_g}g 低于提醒值 {settings['food_low_g']}g",
+            "warning",
+        ),
+        (
+            reading.water_g is not None and reading.water_g < settings["water_low_g"],
+            "水盆重量偏低",
+            f"当前水盆重量 {reading.water_g}g 低于提醒值 {settings['water_low_g']}g",
+            "warning",
+        ),
+    ]
+    for condition, title, message, level in checks:
+        if condition and not _alert_exists(db, title, ts_ms - 60_000):
+            alert = Alert(
+                event_id=None,
+                level=level,
+                title=title,
+                message=message,
+                created_ts_ms=ts_ms,
+                read=False,
+            )
+            db.add(alert)
+            alerts.append(alert)
+    if alerts:
+        db.commit()
+        for alert in alerts:
+            db.refresh(alert)
+            _broadcast_alert(alert)
+
+    execute_auto_rules(
+        db,
+        {
+            "temp_c": reading.temp_c,
+            "humidity": reading.humidity,
+            "food_g": reading.food_g,
+            "water_g": reading.water_g,
+        },
+        now_ms=ts_ms,
+    )
+    return reading
+
+
+def ingest_ai_event(db: Session, payload: dict[str, Any]) -> Optional[Event]:
+    event_id = str(payload.get("event_id") or f"evt-{uuid.uuid4().hex[:10]}")
+    existing = db.get(Event, event_id)
+    if existing:
+        return existing
+    now = _now_ms()
+    category = str(payload.get("category") or "anomaly")
+    event = Event(
+        id=event_id,
+        camera_id=str(payload.get("camera_id") or "cam_bowls"),
+        event_type=str(payload.get("event_type") or "unknown_event"),
+        category=category,
+        cat_id=payload.get("cat_id"),
+        identity=str(payload.get("identity") or "uncertain"),
+        confidence=float(payload.get("confidence") or 0.0),
+        start_ts_ms=int(payload.get("start_ts_ms") or payload.get("ts_ms") or now),
+        end_ts_ms=int(payload.get("end_ts_ms") or payload.get("ts_ms") or now),
+        weight_change_g=payload.get("weight_change_g"),
+        clip_path=payload.get("clip_path")
+        or (f"storage/clips/{event_id}.mp4" if category in {"eating", "drinking", "anomaly"} else None),
+        meta=payload.get("meta") or {},
+        created_ts_ms=now,
+    )
+    db.add(event)
+    alert = None
+    if category == "anomaly":
+        level = (
+            "critical" if event.event_type in {"anomaly_bowl_tipped", "anomaly_leak", "anomaly_smoke"} else "warning"
+        )
+        title_map = {
+            "anomaly_temp_high": "室内温度异常",
+            "anomaly_bowl_tipped": "疑似水盆倾倒",
+            "anomaly_cat_conflict": "疑似猫冲突",
+            "anomaly_leak": "漏水异常",
+            "anomaly_smoke": "烟雾异常",
+            "anomaly_device_offline": "设备离线",
+            "zone_intrusion": "进入禁区",
+            "prolonged_stay": "疑似被困",
+            "abnormal_activity": "异常剧烈活动",
+        }
+        alert = Alert(
+            event_id=event.id,
+            level=level,
+            title=title_map.get(event.event_type, "异常事件"),
+            message=f"摄像头 {event.camera_id} 检测到 {event.event_type}，请查看监控回放",
+            created_ts_ms=now,
+            read=False,
+        )
+        db.add(alert)
+    db.commit()
+    db.refresh(event)
+    _broadcast_event(event)
+    if alert is not None:
+        db.refresh(alert)
+        _broadcast_alert(alert)
+    return event
+
+
+def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
+    now = _now_ms()
+    camera_id = str(payload.get("camera_id") or "cam_bowls")
+    zone = str(payload.get("zone") or "food")
+    state = str(payload.get("state") or "leave")
+    ts_ms = int(payload.get("ts_ms") or now)
+    track_id = payload.get("track_id")
+    key = (camera_id, zone, track_id)
+
+    if state == "enter":
+        _active_zones[key] = {
+            "enter_ts_ms": ts_ms,
+            "cat_id": payload.get("cat_id"),
+            "identity": payload.get("identity") or ("confirmed" if payload.get("cat_id") else "uncertain"),
+        }
+        try:
+            from ..mqtt_client import publish_message
+
+            publish_message(
+                "pet/sensor/bowls-01/cmd/sampling",
+                {"ts_ms": ts_ms, "mode": "focus", "duration_s": 15},
+            )
+        except Exception:
+            pass
+        return None
+
+    started = _active_zones.pop(key, None)
+    if not started:
+        return None
+    enter_ts = int(started["enter_ts_ms"])
+    cat_id = started.get("cat_id")
+    if cat_id == "unknown":
+        cat_id = None
+    identity = started.get("identity") or ("confirmed" if cat_id else "uncertain")
+
+    if zone == "forbidden":
+        event_id = f"evt-{uuid.uuid4().hex[:10]}"
+        event = Event(
+            id=event_id,
+            camera_id=camera_id,
+            event_type="zone_intrusion",
+            category="anomaly",
+            cat_id=cat_id,
+            identity=identity,
+            confidence=float(payload.get("confidence") or 0.7),
+            start_ts_ms=enter_ts,
+            end_ts_ms=ts_ms,
+            weight_change_g=None,
+            clip_path=f"storage/clips/{event_id}.mp4",
+            meta={"zone": zone, "track_id": track_id},
+            created_ts_ms=now,
+        )
+        db.add(event)
+        alert = Alert(
+            event_id=event_id,
+            level="warning",
+            title="进入禁区",
+            message=f"摄像头 {camera_id} 检测到进入禁止区域",
+            created_ts_ms=now,
+            read=False,
+        )
+        db.add(alert)
+        db.commit()
+        db.refresh(event)
+        db.refresh(alert)
+        _broadcast_event(event)
+        _broadcast_alert(alert)
+        return event
+
+    if zone not in {"food", "water"}:
+        return None
+    readings = (
+        db.query(SensorReading)
+        .filter(SensorReading.ts_ms >= enter_ts, SensorReading.ts_ms <= ts_ms)
+        .order_by(SensorReading.ts_ms.asc())
+        .all()
+    )
+    if len(readings) < 2:
+        return None
+    field = "food_g" if zone == "food" else "water_g"
+    before = getattr(readings[0], field)
+    after = getattr(readings[-1], field)
+    if before is None or after is None:
+        return None
+    weight_change = round(float(after) - float(before), 1)
+    if not should_confirm_feeding(weight_change, threshold_g=3.0):
+        return None
+    category = "eating" if zone == "food" else "drinking"
+    event_id = f"evt-{uuid.uuid4().hex[:10]}"
+    data = build_feeding_event(
+        event_id=event_id,
+        camera_id=camera_id,
+        category=category,
+        start_ts_ms=enter_ts,
+        end_ts_ms=ts_ms,
+        weight_change_g=weight_change,
+        cat_id=cat_id,
+        identity=identity,
+        confidence=float(payload.get("confidence") or 0.8),
+        meta={"zone": zone, "track_id": track_id},
+    )
+    event = Event(
+        id=data["id"],
+        camera_id=data["camera_id"],
+        event_type=data["event_type"],
+        category=data["category"],
+        cat_id=data["cat_id"] if data["cat_id"] != "unknown" else None,
+        identity=data["identity"],
+        confidence=data["confidence"],
+        start_ts_ms=data["start_ts_ms"],
+        end_ts_ms=data["end_ts_ms"],
+        weight_change_g=data["weight_change_g"],
+        clip_path=f"storage/clips/{event_id}.mp4",
+        meta=data["meta"],
+        created_ts_ms=now,
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+    _broadcast_event(event)
+    return event
+
+
+def ingest_device_state(db: Session, payload: dict[str, Any]) -> Optional[Device]:
+    device_id = str(payload.get("device_id") or "")
+    device = db.get(Device, device_id)
+    if not device:
+        return None
+    if "online" in payload:
+        device.online = bool(payload.get("online"))
+    if isinstance(payload.get("state"), dict):
+        device.state = dict(payload["state"])
+    db.commit()
+    db.refresh(device)
+    manager.broadcast_sync(
+        {"type": "device_state", "data": {"device_id": device.id, "online": device.online, "state": device.state}}
+    )
+    return device
+
+
+def ingest_device_ack(db: Session, payload: dict[str, Any]) -> Optional[ControlCommand]:
+    command_id = str(payload.get("command_id") or "")
+    if not command_id:
+        return None
+    command = db.query(ControlCommand).filter(ControlCommand.command_id == command_id).first()
+    if not command:
+        return None
+    status = str(payload.get("status") or "failed")
+    command.status = status
+    command.message = str(payload.get("message") or command.message or "")
+    command.acked_ts_ms = int(payload.get("ts_ms") or _now_ms())
+    if status != "success":
+        alert = Alert(
+            event_id=None,
+            level="warning",
+            title="智能设备控制失败",
+            message=f"设备 {command.device_id} 指令 {command.command} 执行失败：{command.message}",
+            created_ts_ms=int(time.time() * 1000),
+            read=False,
+        )
+        db.add(alert)
+    else:
+        alert = None
+    db.commit()
+    db.refresh(command)
+    if alert is not None:
+        db.refresh(alert)
+        _broadcast_alert(alert)
+    manager.broadcast_sync(
+        {
+            "type": "device_ack",
+            "data": {
+                "command_id": command.command_id,
+                "device_id": command.device_id,
+                "status": command.status,
+                "message": command.message,
+            },
+        }
+    )
+    return command
