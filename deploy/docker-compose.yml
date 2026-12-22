@@ -1,0 +1,47 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: purrwatch-mosquitto
+    ports:
+      - "1883:1883"
+    volumes:
+      - ../deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: purrwatch-mediamtx
+    ports:
+      - "8554:8554"
+      - "8888:8888"
+    volumes:
+      - ../deploy/mediamtx/mediamtx.yml:/mediamtx.yml:ro
+
+  backend:
+    build:
+      context: ../backend
+    container_name: purrwatch-backend
+    ports:
+      - "8000:8000"
+    environment:
+      PURRWATCH_DB_PATH: /app/data/purrwatch.db
+      PURRWATCH_STORAGE_DIR: /app/storage
+      PURRWATCH_MQTT_ENABLED: "true"
+      PURRWATCH_MQTT_HOST: mosquitto
+      PURRWATCH_MQTT_PORT: "1883"
+      PURRWATCH_MEDIA_HLS_BASE: http://127.0.0.1:8888
+    volumes:
+      - ../data:/app/data
+      - ../storage:/app/storage
+    depends_on:
+      - mosquitto
+
+  frontend:
+    build:
+      context: ../frontend
+    container_name: purrwatch-frontend
+    ports:
+      - "8080:80"
+    volumes:
+      - ../deploy/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend

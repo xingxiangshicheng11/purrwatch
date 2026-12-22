@@ -1,0 +1,126 @@
+# 数据库表结构约定
+
+当前框架使用 SQLite（路径由 `PURRWATCH_DB_PATH` 控制，默认 `data/purrwatch.db`），后续可迁移 PostgreSQL。以下为表与主要字段约定。
+
+## cats
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 猫 ID |
+| name | TEXT | 名称 |
+| breed | TEXT | 品种，可空 |
+| age | INTEGER | 年龄，可空 |
+| weight_kg | FLOAT | 体重，可空 |
+| reference_images | JSON/TEXT | 参考图片路径列表 |
+| created_ts_ms | INTEGER | 创建时间 |
+
+## cameras
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT PK | 摄像头 ID，如 `cam_bowls` |
+| name | TEXT | 摄像头名称 |
+| location | TEXT | 安装区域 |
+| rtsp_url | TEXT | RTSP 地址 |
+| hls_url | TEXT | HLS 播放地址 |
+| status | TEXT | `online` / `offline` |
+| created_ts_ms | INTEGER | 创建时间 |
+
+## devices
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT PK | 设备 ID |
+| name | TEXT | 设备名称 |
+| device_type | TEXT | `ac` / `fan` / `humidifier` / `dehumidifier` / `pet_feeder` / `water_fountain` |
+| online | BOOLEAN | 是否在线 |
+| state | JSON/TEXT | 设备状态 |
+| created_ts_ms | INTEGER | 创建时间 |
+
+## device_authorizations
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| device_id | TEXT PK | 设备 ID |
+| authorized | BOOLEAN | 是否授权自动控制 |
+| updated_ts_ms | INTEGER | 更新时间 |
+
+## auto_rules
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 规则 ID |
+| device_id | TEXT | 设备 ID |
+| description | TEXT | 规则描述 |
+| condition | JSON/TEXT | 条件表达式 |
+| enabled | BOOLEAN | 是否启用 |
+| created_ts_ms | INTEGER | 创建时间 |
+
+## control_commands
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 指令 ID |
+| command_id | TEXT | 指令业务 ID |
+| device_id | TEXT | 设备 ID |
+| command | TEXT | 指令内容 |
+| params | JSON/TEXT | 参数 |
+| status | TEXT | `pending` / `success` / `failed` |
+| message | TEXT | 执行回执信息 |
+| issued_ts_ms | INTEGER | 下发时间 |
+| acked_ts_ms | INTEGER | 回执时间，可空 |
+
+## sensor_readings
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 自增 ID |
+| node_id | TEXT | 传感器节点 ID |
+| ts_ms | INTEGER | 时间戳 |
+| food_g | FLOAT | 食盆重量 |
+| water_g | FLOAT | 水盆重量 |
+| temp_c | FLOAT | 温度 |
+| humidity | FLOAT | 湿度 |
+| sampling_mode | TEXT | `normal` / `focus` |
+
+## events
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT PK | 事件 ID |
+| camera_id | TEXT | 摄像头 ID |
+| event_type | TEXT | 事件类型 |
+| category | TEXT | `eating` / `drinking` / `anomaly` |
+| cat_id | TEXT | 猫 ID 或 `unknown` |
+| identity | TEXT | `confirmed` / `uncertain` |
+| confidence | FLOAT | 置信度 |
+| start_ts_ms | INTEGER | 开始时间 |
+| end_ts_ms | INTEGER | 结束时间 |
+| weight_change_g | FLOAT | 重量变化，可空 |
+| clip_path | TEXT | 事件片段路径，可空 |
+| meta | JSON/TEXT | 附加信息 |
+| created_ts_ms | INTEGER | 入库时间 |
+
+## recordings
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 自增 ID |
+| camera_id | TEXT | 摄像头 ID |
+| file_path | TEXT | 录像文件路径 |
+| start_ts_ms | INTEGER | 分段开始时间 |
+| end_ts_ms | INTEGER | 分段结束时间 |
+| size_mb | FLOAT | 文件大小估算 |
+| status | TEXT | `ready` / `recording` / `deleted` |
+
+## alerts
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 自增 ID |
+| event_id | TEXT | 关联事件 ID，可空 |
+| level | TEXT | `info` / `warning` / `critical` |
+| title | TEXT | 标题 |
+| message | TEXT | 内容 |
+| created_ts_ms | INTEGER | 创建时间 |
+| read | BOOLEAN | 是否已读 |

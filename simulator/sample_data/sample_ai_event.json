@@ -1,0 +1,17 @@
+{
+  "event_id": "evt-20261222-0001",
+  "camera_id": "cam_bowls",
+  "ts_ms": 1797840000000,
+  "event_type": "suspected_eating",
+  "category": "eating",
+  "cat_id": "cat_a",
+  "identity": "confirmed",
+  "confidence": 0.82,
+  "start_ts_ms": 1797839900000,
+  "end_ts_ms": 1797840020000,
+  "weight_change_g": -18.0,
+  "meta": {
+    "zone": "food",
+    "duration_s": 120
+  }
+}

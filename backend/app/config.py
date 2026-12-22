@@ -1,0 +1,40 @@
+import os
+from pathlib import Path
+
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+
+def _resolve_path(value: str) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else BASE_DIR / path
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+class Settings:
+    def __init__(self) -> None:
+        self.app_name = "PurrWatch"
+        self.version = "0.1.0"
+        self.db_path = _resolve_path(os.getenv("PURRWATCH_DB_PATH", "data/purrwatch.db"))
+        self.storage_dir = _resolve_path(os.getenv("PURRWATCH_STORAGE_DIR", "storage"))
+        self.mqtt_enabled = _env_bool("PURRWATCH_MQTT_ENABLED", False)
+        self.mqtt_host = os.getenv("PURRWATCH_MQTT_HOST", "127.0.0.1")
+        self.mqtt_port = int(os.getenv("PURRWATCH_MQTT_PORT", "1883"))
+        self.mqtt_username = os.getenv("PURRWATCH_MQTT_USERNAME") or None
+        self.mqtt_password = os.getenv("PURRWATCH_MQTT_PASSWORD") or None
+        origins = os.getenv(
+            "PURRWATCH_CORS_ORIGINS",
+            "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173",
+        )
+        self.cors_origins = [origin.strip() for origin in origins.split(",") if origin.strip()]
+        self.media_hls_base = os.getenv("PURRWATCH_MEDIA_HLS_BASE", "http://127.0.0.1:8888").rstrip("/")
+        self.recording_retention_days = int(os.getenv("PURRWATCH_RECORDING_RETENTION_DAYS", "7"))
+
+
+settings = Settings()

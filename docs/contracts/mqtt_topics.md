@@ -1,0 +1,144 @@
+# MQTT 主题与消息契约
+
+所有时间字段统一使用 Unix epoch 毫秒（`ts_ms`），由主机、ESP32 与手机保持时间同步。JSON 编码使用 UTF-8。
+
+## 主题总览
+
+| 主题 | 方向 | 说明 |
+|---|---|---|
+| `pet/sensor/{node}/telemetry` | ESP32 → 后台 | 重量、温湿度与采样模式遥测 |
+| `pet/sensor/{node}/status` | ESP32 → 后台 | 在线/离线心跳，LWT 检测异常离线 |
+| `pet/sensor/{node}/cmd/sampling` | 后台 → ESP32 | 采样模式指令 |
+| `pet/ai/{camera}/zone` | AI → 后台 | 猫进入/离开区域事件 |
+| `pet/ai/{camera}/event` | AI → 后台 | 疑似进食、疑似饮水、异常事件 |
+| `pet/device/{device_id}/state` | 设备 → 后台 | 智能设备状态上报 |
+| `pet/device/{device_id}/command` | 后台 → 设备 | 手动/自动控制指令 |
+| `pet/device/{device_id}/ack` | 设备 → 后台 | 指令执行回执 |
+
+## sensor telemetry
+
+```json
+{
+  "node_id": "bowls-01",
+  "ts_ms": 1797840000000,
+  "food_g": 320.5,
+  "water_g": 1250.0,
+  "temp_c": 24.6,
+  "humidity": 52.0,
+  "sampling_mode": "normal"
+}
+```
+
+- `sampling_mode`: `normal` 或 `focus`
+- 平时约 1Hz 上传；重点采样 5～10Hz
+
+## sensor status
+
+```json
+{
+  "node_id": "bowls-01",
+  "ts_ms": 1797840000000,
+  "online": true
+}
+```
+
+## sampling command
+
+```json
+{
+  "ts_ms": 1797840000000,
+  "mode": "focus",
+  "duration_s": 15
+}
+```
+
+- ESP32 收到 `focus` 后提高采样频率，超过 `duration_s` 自动恢复 `normal`
+
+## AI zone
+
+```json
+{
+  "camera_id": "cam_bowls",
+  "ts_ms": 1797840000000,
+  "zone": "food",
+  "state": "enter",
+  "track_id": 12,
+  "cat_id": "cat_a",
+  "identity": "confirmed",
+  "confidence": 0.86
+}
+```
+
+- `zone`: `food`、`water`、`forbidden`
+- `state`: `enter`、`leave`
+- `cat_id` 可为 `null` 或 `"unknown"`；`identity`: `confirmed` 或 `uncertain`
+
+## AI event
+
+```json
+{
+  "event_id": "evt-20261222-0001",
+  "camera_id": "cam_bowls",
+  "ts_ms": 1797840000000,
+  "event_type": "suspected_eating",
+  "category": "eating",
+  "cat_id": "cat_a",
+  "identity": "confirmed",
+  "confidence": 0.82,
+  "start_ts_ms": 1797839900000,
+  "end_ts_ms": 1797840020000,
+  "weight_change_g": -18.0,
+  "meta": {
+    "zone": "food",
+    "duration_s": 120
+  }
+}
+```
+
+- `category`: `eating`、`drinking`、`anomaly`
+- 事件类型示例：`suspected_eating`、`suspected_drinking`、`cat_conflict`、`zone_intrusion`、`prolonged_stay`、`abnormal_activity`
+- 多猫共用容器或身份不确定时：`identity: uncertain`，`cat_id: unknown`
+- 异常事件统一作为“疑似/需关注”，不作为疾病诊断
+
+## 智能设备
+
+状态上报：
+
+```json
+{
+  "device_id": "ac_living",
+  "ts_ms": 1797840000000,
+  "online": true,
+  "state": {
+    "power": "off",
+    "target_temp_c": 26
+  }
+}
+```
+
+控制指令：
+
+```json
+{
+  "command_id": "cmd-0001",
+  "ts_ms": 1797840000000,
+  "command": "turn_on",
+  "params": {
+    "target_temp_c": 26
+  }
+}
+```
+
+执行回执：
+
+```json
+{
+  "command_id": "cmd-0001",
+  "ts_ms": 1797840000000,
+  "status": "success",
+  "message": "ok"
+}
+```
+
+- 手动控制不要求自动控制授权；自动控制规则必须先获得逐设备授权
+- 控制器实现可选 ESP32-C3+红外模块或智能插座，也可先用虚拟 MQTT 设备模拟

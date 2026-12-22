@@ -1,0 +1,9 @@
+{
+  "node_id": "bowls-01",
+  "ts_ms": 1797840000000,
+  "food_g": 320.5,
+  "water_g": 1250.0,
+  "temp_c": 24.6,
+  "humidity": 52.0,
+  "sampling_mode": "normal"
+}

@@ -1,0 +1,126 @@
+from sqlalchemy import Boolean, Column, Float, Integer, JSON, String, Text
+
+from .database import Base
+
+
+class Cat(Base):
+    __tablename__ = "cats"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(64), nullable=False)
+    breed = Column(String(64), nullable=True)
+    age = Column(Integer, nullable=True)
+    weight_kg = Column(Float, nullable=True)
+    reference_images = Column(JSON, default=list)
+    created_ts_ms = Column(Integer, nullable=False)
+
+
+class Camera(Base):
+    __tablename__ = "cameras"
+
+    id = Column(String(64), primary_key=True)
+    name = Column(String(128), nullable=False)
+    location = Column(String(128), nullable=True)
+    rtsp_url = Column(String(512), nullable=True)
+    hls_url = Column(String(512), nullable=True)
+    status = Column(String(16), default="online")
+    created_ts_ms = Column(Integer, nullable=False)
+
+
+class Device(Base):
+    __tablename__ = "devices"
+
+    id = Column(String(64), primary_key=True)
+    name = Column(String(128), nullable=False)
+    device_type = Column(String(64), nullable=False)
+    online = Column(Boolean, default=True)
+    state = Column(JSON, default=dict)
+    created_ts_ms = Column(Integer, nullable=False)
+
+
+class DeviceAuthorization(Base):
+    __tablename__ = "device_authorizations"
+
+    device_id = Column(String(64), primary_key=True)
+    authorized = Column(Boolean, default=False)
+    updated_ts_ms = Column(Integer, nullable=False)
+
+
+class AutoRule(Base):
+    __tablename__ = "auto_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    device_id = Column(String(64), nullable=False)
+    description = Column(String(256), nullable=False)
+    condition = Column(JSON, default=dict)
+    enabled = Column(Boolean, default=False)
+    created_ts_ms = Column(Integer, nullable=False)
+
+
+class ControlCommand(Base):
+    __tablename__ = "control_commands"
+
+    id = Column(Integer, primary_key=True, index=True)
+    command_id = Column(String(64), nullable=False)
+    device_id = Column(String(64), nullable=False)
+    command = Column(String(64), nullable=False)
+    params = Column(JSON, default=dict)
+    status = Column(String(16), default="success")
+    message = Column(String(256), default="ok")
+    issued_ts_ms = Column(Integer, nullable=False)
+    acked_ts_ms = Column(Integer, nullable=True)
+
+
+class SensorReading(Base):
+    __tablename__ = "sensor_readings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    node_id = Column(String(64), nullable=False)
+    ts_ms = Column(Integer, nullable=False, index=True)
+    food_g = Column(Float, nullable=True)
+    water_g = Column(Float, nullable=True)
+    temp_c = Column(Float, nullable=True)
+    humidity = Column(Float, nullable=True)
+    sampling_mode = Column(String(16), default="normal")
+
+
+class Event(Base):
+    __tablename__ = "events"
+
+    id = Column(String(64), primary_key=True)
+    camera_id = Column(String(64), nullable=False)
+    event_type = Column(String(64), nullable=False)
+    category = Column(String(32), nullable=False)
+    cat_id = Column(String(64), nullable=True)
+    identity = Column(String(16), default="confirmed")
+    confidence = Column(Float, default=0.0)
+    start_ts_ms = Column(Integer, nullable=False)
+    end_ts_ms = Column(Integer, nullable=False)
+    weight_change_g = Column(Float, nullable=True)
+    clip_path = Column(String(512), nullable=True)
+    meta = Column(JSON, default=dict)
+    created_ts_ms = Column(Integer, nullable=False)
+
+
+class Recording(Base):
+    __tablename__ = "recordings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    camera_id = Column(String(64), nullable=False)
+    file_path = Column(String(512), nullable=False)
+    start_ts_ms = Column(Integer, nullable=False)
+    end_ts_ms = Column(Integer, nullable=False)
+    size_mb = Column(Float, nullable=True)
+    status = Column(String(16), default="ready")
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(String(64), nullable=True)
+    level = Column(String(16), default="warning")
+    title = Column(String(128), nullable=False)
+    message = Column(Text, nullable=True)
+    created_ts_ms = Column(Integer, nullable=False)
+    read = Column(Boolean, default=False)

@@ -1,0 +1,57 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from .config import settings
+from .database import SessionLocal, init_db
+from .mqtt_client import start_mqtt_client, stop_mqtt_client
+from .routers import alerts, cameras, cats, devices, events, health, recordings, telemetry, ws
+from .seed import seed_demo_data
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    with SessionLocal() as db:
+        seed_demo_data(db)
+    start_mqtt_client()
+    yield
+    stop_mqtt_client()
+
+
+app = FastAPI(
+    title="PurrWatch Backend",
+    description="基于嵌入式 AI 的多宠物居家智能监测与远程管理系统后端框架",
+    version=settings.version,
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(health.router)
+app.include_router(cameras.router)
+app.include_router(cats.router)
+app.include_router(events.router)
+app.include_router(telemetry.router)
+app.include_router(recordings.router)
+app.include_router(devices.router)
+app.include_router(devices.rules_router)
+app.include_router(alerts.router)
+app.include_router(ws.router)
+
+
+@app.get("/")
+def root():
+    return {
+        "service": settings.app_name,
+        "version": settings.version,
+        "docs": "/docs",
+        "health": "/health",
+    }
