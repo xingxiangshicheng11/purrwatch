@@ -46,13 +46,16 @@
 |---|---|---|
 | GET | `/api/events` | 事件列表，可按 `camera_id`、`category`、`event_type`、`cat_id`、`from_ts_ms`、`to_ts_ms` 过滤，支持 `limit`、`offset` 分页 |
 | GET | `/api/events/{event_id}` | 事件详情 |
-| GET | `/api/events/{event_id}/clip` | 事件片段地址（演示阶段返回占位/404） |
+| GET | `/api/events/{event_id}/clip` | 事件片段信息，返回 `available` 与可播放地址 `clip_url`；没有 `clip_path` 返回 404 |
+| GET | `/api/events/{event_id}/clip/file` | 获取事件片段 MP4 文件；片段不存在或路径非法返回 404 |
 | GET | `/api/alerts` | 告警列表 |
 | POST | `/api/alerts/{alert_id}/read` | 标记告警已读 |
 
 事件响应字段：`id`、`camera_id`、`event_type`、`category`、`cat_id`、`identity`、`confidence`、`start_ts_ms`、`end_ts_ms`、`weight_change_g`、`clip_path`、`meta`。
 
 `GET /api/events` 时间范围按“事件时间段与查询范围有交集”过滤：`end_ts_ms >= from_ts_ms` 且 `start_ts_ms <= to_ts_ms`；`from_ts_ms > to_ts_ms` 返回 `422`；结果按 `start_ts_ms` 倒序、`id` 倒序排列。
+
+事件片段响应字段：`event_id`、`clip_path`、`available`、`clip_url`、`message`；片段文件存在时 `available=true` 且 `clip_url=/api/events/{event_id}/clip/file`，否则 `available=false`、`clip_url=null`。片段文件只允许从 `storage/clips/` 下读取，缺失或路径越界返回 `404`。
 
 ## 活动记录与历史统计
 
@@ -90,9 +93,14 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/recordings?camera_id=&date=YYYY-MM-DD` | 指定摄像头和日期的录像分段列表 |
+| GET | `/api/recordings?camera_id=&date=YYYY-MM-DD&include_deleted=false` | 指定摄像头和日期的录像分段列表；默认隐藏 `status=deleted` 的已清理记录，传 `include_deleted=true` 可查看全部 |
+| GET | `/api/recordings/{recording_id}/file` | 获取录像分段 MP4 文件；记录不存在、已删除或文件缺失返回 404 |
 
-录像分段字段：`id`、`camera_id`、`file_path`、`start_ts_ms`、`end_ts_ms`、`size_mb`、`status`。
+录像分段字段：`id`、`camera_id`、`file_path`、`start_ts_ms`、`end_ts_ms`、`size_mb`、`status`、`available`、`play_url`。
+
+- `available` 表示记录未删除且 `storage/recordings/` 下文件实际存在；`play_url` 在可播放时为 `/api/recordings/{recording_id}/file`，否则为 `null`。
+- 录像文件接口只允许读取 `storage/recordings/` 下的合法路径，缺失或路径越界返回 404。
+- 后台清理任务按数据库设置 `recording_retention_days` 删除过期普通录像文件，并将对应 `recordings` 记录状态更新为 `deleted`（保留数据库记录）；`storage/clips/` 下的事件片段不随普通录像清理删除。
 
 ## 智能设备与授权
 
