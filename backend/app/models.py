@@ -35,6 +35,7 @@ class Device(Base):
     device_type = Column(String(64), nullable=False)
     online = Column(Boolean, default=True)
     state = Column(JSON, default=dict)
+    last_seen_ts_ms = Column(Integer, nullable=True)
     created_ts_ms = Column(Integer, nullable=False)
 
 

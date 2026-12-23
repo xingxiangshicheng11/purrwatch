@@ -5,7 +5,9 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
-from ..models import ControlCommand, Device, DeviceLimit
+from ..config import settings
+from ..models import Alert, ControlCommand, Device, DeviceLimit
+from ..ws_manager import manager
 
 
 def apply_device_command(
@@ -59,7 +61,7 @@ def validate_operation_limits(
             db.query(ControlCommand)
             .filter(
                 ControlCommand.device_id == device.id,
-                ControlCommand.status == "success",
+                ControlCommand.status.in_(("success", "pending")),
                 ControlCommand.issued_ts_ms >= start_ms,
                 ControlCommand.issued_ts_ms < end_ms,
             )
@@ -91,6 +93,22 @@ def validate_operation_limits(
     return True, "ok"
 
 
+def _broadcast_alert(alert: Alert) -> None:
+    manager.broadcast_sync(
+        {
+            "type": "alert",
+            "data": {
+                "id": alert.id,
+                "event_id": alert.event_id,
+                "level": alert.level,
+                "title": alert.title,
+                "message": alert.message,
+                "created_ts_ms": alert.created_ts_ms,
+            },
+        }
+    )
+
+
 def execute_command(
     db: Session,
     device: Device,
@@ -118,6 +136,53 @@ def execute_command(
         db.commit()
         db.refresh(record)
         return record, False, reason
+
+    if settings.mqtt_enabled:
+        record = ControlCommand(
+            command_id=command_id,
+            device_id=device.id,
+            command=command,
+            params={**params, "source": source},
+            status="pending",
+            message="command published, waiting for device ack",
+            issued_ts_ms=now,
+            acked_ts_ms=None,
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+
+        from ..mqtt_client import publish_message
+
+        published = publish_message(
+            f"pet/device/{device.id}/command",
+            {
+                "command_id": command_id,
+                "ts_ms": now,
+                "command": command,
+                "params": params,
+            },
+        )
+        if published:
+            return record, True, "ok"
+
+        record.status = "failed"
+        record.message = "mqtt publish failed"
+        record.acked_ts_ms = now
+        alert = Alert(
+            event_id=None,
+            level="warning",
+            title="智能设备控制失败",
+            message=f"设备 {device.id} 指令 {command} 发布失败：{record.message}",
+            created_ts_ms=now,
+            read=False,
+        )
+        db.add(alert)
+        db.commit()
+        db.refresh(record)
+        db.refresh(alert)
+        _broadcast_alert(alert)
+        return record, False, record.message
 
     device.state = apply_device_command(device.device_type, device.state, command, params)
     record = ControlCommand(

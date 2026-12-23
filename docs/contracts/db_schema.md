@@ -35,6 +35,7 @@
 | device_type | TEXT | `ac` / `fan` / `humidifier` / `dehumidifier` / `pet_feeder` / `water_fountain` |
 | online | BOOLEAN | 是否在线 |
 | state | JSON/TEXT | 设备状态 |
+| last_seen_ts_ms | INTEGER | 最近状态/心跳上报时间，可空；超过离线阈值判定离线 |
 | created_ts_ms | INTEGER | 创建时间 |
 
 ## device_authorizations

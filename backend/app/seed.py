@@ -103,10 +103,17 @@ def seed_demo_data(db: Session) -> None:
             device_type="ac",
             online=True,
             state={"power": "off", "target_temp_c": 26},
+            last_seen_ts_ms=now,
             created_ts_ms=now,
         ),
         Device(
-            id="fan_living", name="客厅风扇", device_type="fan", online=True, state={"power": "off"}, created_ts_ms=now
+            id="fan_living",
+            name="客厅风扇",
+            device_type="fan",
+            online=True,
+            state={"power": "off"},
+            last_seen_ts_ms=now,
+            created_ts_ms=now,
         ),
         Device(
             id="humidifier_living",
@@ -114,6 +121,7 @@ def seed_demo_data(db: Session) -> None:
             device_type="humidifier",
             online=False,
             state={"power": "off"},
+            last_seen_ts_ms=now,
             created_ts_ms=now,
         ),
         Device(
@@ -122,6 +130,7 @@ def seed_demo_data(db: Session) -> None:
             device_type="pet_feeder",
             online=True,
             state={"power": "on", "last_feed_portions": 0},
+            last_seen_ts_ms=now,
             created_ts_ms=now,
         ),
     ]

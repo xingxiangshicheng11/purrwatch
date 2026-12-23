@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,6 +10,7 @@ from .mqtt_client import start_mqtt_client, stop_mqtt_client
 from .routers import alerts, cameras, cats, devices, events, health, recordings, telemetry, ws
 from .routers import settings as settings_router
 from .seed import seed_demo_data
+from .services.monitor import offline_monitor_loop
 
 
 @asynccontextmanager
@@ -17,8 +19,14 @@ async def lifespan(app: FastAPI):
     with SessionLocal() as db:
         seed_demo_data(db)
     start_mqtt_client()
-    yield
-    stop_mqtt_client()
+    monitor_task = asyncio.create_task(offline_monitor_loop())
+    try:
+        yield
+    finally:
+        monitor_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await monitor_task
+        stop_mqtt_client()
 
 
 app = FastAPI(

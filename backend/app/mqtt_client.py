@@ -23,6 +23,8 @@ def _dispatch(topic: str, payload: dict) -> None:
         try:
             if topic.startswith("pet/sensor/") and topic.endswith("/telemetry"):
                 ingest.ingest_telemetry(db, payload)
+            elif topic.startswith("pet/sensor/") and topic.endswith("/status"):
+                ingest.ingest_sensor_status(db, payload)
             elif topic.startswith("pet/ai/") and topic.endswith("/event"):
                 ingest.ingest_ai_event(db, payload)
             elif topic.startswith("pet/ai/") and topic.endswith("/zone"):
