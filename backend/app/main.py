@@ -10,7 +10,7 @@ from .mqtt_client import start_mqtt_client, stop_mqtt_client
 from .routers import alerts, cameras, cats, devices, events, health, recordings, telemetry, ws
 from .routers import settings as settings_router
 from .seed import seed_demo_data
-from .services.monitor import offline_monitor_loop
+from .services.monitor import monitor_loop
 
 
 @asynccontextmanager
@@ -19,7 +19,7 @@ async def lifespan(app: FastAPI):
     with SessionLocal() as db:
         seed_demo_data(db)
     start_mqtt_client()
-    monitor_task = asyncio.create_task(offline_monitor_loop())
+    monitor_task = asyncio.create_task(monitor_loop())
     try:
         yield
     finally:

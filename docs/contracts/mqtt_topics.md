@@ -72,6 +72,7 @@
 - `zone`: `food`、`water`、`forbidden`
 - `state`: `enter`、`leave`
 - `cat_id` 可为 `null` 或 `"unknown"`；`identity`: `confirmed` 或 `uncertain`
+- 后台根据 `enter`/`leave` 记录活动时长，用于水盆倾倒融合判断与无活动/活动量下降关注提醒
 
 ## AI event
 

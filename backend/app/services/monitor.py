@@ -1,11 +1,22 @@
 import asyncio
 import time
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import Alert, Device, SensorNode
+from ..models import ActivityRecord, Alert, Device, Event, SensorNode
 from ..ws_manager import manager
+from .event_engine import (
+    ACTIVITY_BASELINE_DAYS,
+    ACTIVITY_CURRENT_WINDOW_MS,
+    ACTIVITY_DROP_THRESHOLD_RATIO,
+    INACTIVITY_THRESHOLD_MS,
+    detect_activity_drop,
+    detect_inactivity,
+)
 from .settings_manager import get_settings
+
+MS_PER_DAY = 24 * 3600 * 1000
 
 
 def _now_ms() -> int:
@@ -93,6 +104,79 @@ def check_offline_devices(db: Session, now_ms: int, threshold_s: int) -> list[Al
     return alerts
 
 
+def latest_activity_ts_ms(db: Session) -> int | None:
+    latest_activity = db.query(func.max(func.coalesce(ActivityRecord.leave_ts_ms, ActivityRecord.enter_ts_ms))).scalar()
+    latest_event = db.query(func.max(Event.end_ts_ms)).scalar()
+    candidates = [int(value) for value in (latest_activity, latest_event) if value is not None]
+    return max(candidates) if candidates else None
+
+
+def check_inactivity(db: Session, now_ms: int) -> list[Alert]:
+    last_activity = latest_activity_ts_ms(db)
+    if not detect_inactivity(last_activity, now_ms, INACTIVITY_THRESHOLD_MS):
+        return []
+    assert last_activity is not None
+    existing = db.query(Alert).filter(Alert.title == "长时间未检测到活动", Alert.created_ts_ms >= last_activity).first()
+    if existing is not None:
+        return []
+    hours = INACTIVITY_THRESHOLD_MS // (3600 * 1000)
+    alert = Alert(
+        event_id=None,
+        level="warning",
+        title="长时间未检测到活动",
+        message=f"距离最近一次检测到活动已超过 {hours} 小时，请关注宠物状态",
+        created_ts_ms=now_ms,
+        read=False,
+    )
+    db.add(alert)
+    db.commit()
+    db.refresh(alert)
+    _broadcast_alert(alert)
+    return [alert]
+
+
+def check_activity_drop(db: Session, now_ms: int) -> list[Alert]:
+    current_start_ms = now_ms - ACTIVITY_CURRENT_WINDOW_MS
+    baseline_end_ms = current_start_ms
+    baseline_start_ms = baseline_end_ms - ACTIVITY_BASELINE_DAYS * MS_PER_DAY
+    current_count = (
+        db.query(ActivityRecord)
+        .filter(ActivityRecord.enter_ts_ms >= current_start_ms, ActivityRecord.enter_ts_ms <= now_ms)
+        .count()
+    )
+    baseline_total = (
+        db.query(ActivityRecord)
+        .filter(
+            ActivityRecord.enter_ts_ms >= baseline_start_ms,
+            ActivityRecord.enter_ts_ms < baseline_end_ms,
+        )
+        .count()
+    )
+    baseline_daily = baseline_total / ACTIVITY_BASELINE_DAYS
+    if not detect_activity_drop(current_count, baseline_daily, ACTIVITY_DROP_THRESHOLD_RATIO):
+        return []
+    dedupe_since = now_ms - ACTIVITY_CURRENT_WINDOW_MS
+    existing = db.query(Alert).filter(Alert.title == "活动量明显下降", Alert.created_ts_ms >= dedupe_since).first()
+    if existing is not None:
+        return []
+    alert = Alert(
+        event_id=None,
+        level="warning",
+        title="活动量明显下降",
+        message=(
+            f"最近 24 小时检测到活动 {current_count} 次，"
+            f"低于近 {ACTIVITY_BASELINE_DAYS} 天日均 {baseline_daily:.1f} 次的 50%，请关注宠物状态"
+        ),
+        created_ts_ms=now_ms,
+        read=False,
+    )
+    db.add(alert)
+    db.commit()
+    db.refresh(alert)
+    _broadcast_alert(alert)
+    return [alert]
+
+
 def run_offline_checks(db: Session, now_ms: int | None = None) -> list[Alert]:
     now = int(now_ms if now_ms is not None else _now_ms())
     values = get_settings(db)
@@ -102,17 +186,25 @@ def run_offline_checks(db: Session, now_ms: int | None = None) -> list[Alert]:
     return alerts
 
 
-def run_offline_check_cycle() -> None:
+def run_attention_checks(db: Session, now_ms: int | None = None) -> list[Alert]:
+    now = int(now_ms if now_ms is not None else _now_ms())
+    alerts = check_inactivity(db, now)
+    alerts.extend(check_activity_drop(db, now))
+    return alerts
+
+
+def run_monitor_cycle() -> None:
     from ..database import SessionLocal
 
     with SessionLocal() as db:
         run_offline_checks(db)
+        run_attention_checks(db)
 
 
-async def offline_monitor_loop(interval_s: float = 10.0) -> None:
+async def monitor_loop(interval_s: float = 10.0) -> None:
     while True:
         await asyncio.sleep(interval_s)
         try:
-            await asyncio.to_thread(run_offline_check_cycle)
+            await asyncio.to_thread(run_monitor_cycle)
         except Exception:
             continue

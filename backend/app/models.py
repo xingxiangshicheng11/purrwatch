@@ -134,6 +134,21 @@ class Recording(Base):
     status = Column(String(16), default="ready")
 
 
+class ActivityRecord(Base):
+    __tablename__ = "activity_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    camera_id = Column(String(64), nullable=False)
+    zone = Column(String(32), nullable=False)
+    cat_id = Column(String(64), nullable=True)
+    identity = Column(String(16), default="uncertain")
+    track_id = Column(String(64), nullable=True)
+    enter_ts_ms = Column(Integer, nullable=False, index=True)
+    leave_ts_ms = Column(Integer, nullable=True)
+    duration_s = Column(Float, nullable=True)
+    created_ts_ms = Column(Integer, nullable=False)
+
+
 class Alert(Base):
     __tablename__ = "alerts"
 
