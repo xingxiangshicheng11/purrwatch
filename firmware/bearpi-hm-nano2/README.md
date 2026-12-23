@@ -24,7 +24,7 @@ E53_IA1 一次插一块即可；板载 I2C 上拉和 3.3V 电平沿用官方例�
 |---|---|
 | `app/purrwatch_node/purrwatch_main.c` | 节点任务：采样调度、`focus`/`normal` 状态机、MQTT 报文构造、状态心跳 |
 | `app/purrwatch_node/pw_mqtt.c/.h` | 本地 MQTT 3.1.1 over lwIP 客户端：CONNECT+遗嘱、SUBSCRIBE、PUBLISH、PING、断线检测 |
-| `app/purrwatch_node/pw_net.c/.h` | Wi-Fi STA 连接/DHCP、单调 uptime、SNTP 对时（UDP/123） |
+| `app/purrwatch_node/pw_net.c/.h` | Wi-Fi STA 连接/DHCP、单调 uptime、非阻塞 SNTP 状态机（UDP/123，失败每 60s 重试） |
 | `app/purrwatch_node/sensor_transport.c/.h` | SHT30 I2C 传输层；转换等待改用 RTOS `osDelay` |
 | `app/purrwatch_node/sensor_service.c/.h` | 一次测量事务与最近有效值状态 |
 | `app/purrwatch_node/sht3x_codec.c/.h` | SHT3x 原始帧解码、CRC 校验 |
@@ -36,7 +36,7 @@ E53_IA1 一次插一块即可；板载 I2C 上拉和 3.3V 电平沿用官方例�
 
 本 SDK 预编译的 `libiot_link.a` 中，`mqtt_al_publish` 对 QoS0 遥测也会阻塞约 **1000 ms**，实测导致 1Hz 变成约 2s、5Hz 变成约 1.2s，无法满足契约。因此节点改用 `pw_mqtt.c` 直接走 lwIP socket 实现最小 MQTT 3.1.1 客户端，发布耗时实测为 0ms 级；不再依赖 `third_party/paho_mqtt` 和 `mqtt_al`，也避免了链接期 Paho 符号重复。
 
-SDK 的 `lwip_sntp_start` 未编入当前镜像，所以 `pw_net.c` 里用 UDP/123 实现了最小 SNTP 请求，主服务器 `203.107.6.88`，备选 `119.29.28.28`。
+SDK 的 `lwip_sntp_start` 未编入当前镜像，所以 `pw_net.c` 里用 UDP/123 实现了非阻塞 SNTP 状态机，主服务器 `203.107.6.88`，备选 `119.29.28.28`。
 
 ## 通信行为
 
@@ -68,10 +68,12 @@ SDK 的 `lwip_sntp_start` 未编入当前镜像，所以 `pw_net.c` 里用 UDP/1
 - 非法 JSON、缺失 `mode`、非正数/非数字 `duration_s` 会被忽略并在串口打印，不会退出。
 - 每次 SHT30 测量包含 20 ms 转换等待；CRC 或读取失败时不发布旧值，打印错误并跳过本次遥测。
 
-### 时间戳
+### 时间戳与非阻塞 SNTP 重试
 
-- 联网后通过 SNTP 得到 Unix 毫秒基准，之后用单调 uptime 累加，`ts_ms` 为真实 epoch 毫秒。
-- SNTP 不可用时回退到板载 `gettimeofday`（从启动计时，非真实墙钟），串口会打印 `SNTP unavailable`。固件每 60s 重试一次对时。
+- Wi-Fi 就绪后发起首次 SNTP 请求；SNTP 由主循环中的非阻塞状态机 `PwTimePoll()` 驱动，**不会阻塞**传感器采集、MQTT 收发或状态心跳。每次请求用 `MSG_DONTWAIT` 检查回包，单个服务器超时为 `PURRWATCH_NTP_TIMEOUT_MS`（默认 1500 ms），先主服务器、后备选服务器。
+- 一轮全部失败后，以本轮首次发起时刻为基准，经过 `PURRWATCH_TIME_RETRY_MS`（默认 60000 ms，使用单调 uptime）再开始下一轮；即使 MQTT 一直在线也会持续重试，直到 SNTP 成功或设备重启。成功后状态机进入终止状态，不再发起无意义的对时请求。
+- SNTP 成功时以“服务器时间 + 单调 uptime”生成 `ts_ms`，同步后为真实 Unix 毫秒；首次同步前回退到板载 `gettimeofday`（从启动计时，非真实墙钟），串口会打印 SNTP 失败/重试日志。同步前的遥测和首次在线状态的 `ts_ms` 可能是启动时钟值；同步成功后的下一帧遥测即恢复真实 Unix 毫秒。
+- `PwEpochMs()` 带单调保护：若未来启用运行期间重新校时，新的时间基准不会让已输出时间戳回退。
 - LWT 的 `online:false` 报文中的 `ts_ms` 是建立连接时的值，不是断开时刻；后台/前端判定离线应使用 Broker 收到遗嘱的时间。这一点与模拟器的行为一致。
 
 ## 配置
@@ -141,14 +143,18 @@ out/bearpi_hm_nano_2/bearpi_hm_nano_2/ws63-liteos-app/ws63-liteos-app_all.fwpkg
 | focus 周期 | 下发 `focus, duration_s=3` 后约 0.2s 内切到 focus，实测 200ms 间隔（5Hz），3.0s 后自动回 normal |
 | normal 取消 | `focus, duration_s=30` 后下发 `normal`，约 0.2s 内恢复 normal 和 1Hz |
 | 时间戳 | SNTP 成功后 `ts_ms` 为真实 Unix 毫秒（如 `1797990210427`），不再是启动后毫秒 |
+| SNTP 失败重试（受控测试） | 测试固件仅将 NTP 服务器临时改为本机测试服务（UDP 11123，前 2 次请求故意不回应、第 3 次正常回应）：服务端日志（Docker 容器 UTC 时间）为 `02:51:50 DROP`、`02:51:52 DROP`、`02:52:50 REPLY`，即首轮失败后约 60s 重试成功；期间 MQTT 保持在线、遥测约 1Hz、10s 状态心跳无中断；`ts_ms` 由启动时钟（如 `62612`）在同步成功后切换为真实 Unix 毫秒（`1797994370703`）并保持单调递增。测试后已恢复正式 NTP 配置与正式固件 |
 | LWT | 复位/重启时 Broker 发布 `status {"online":false}`，重启后重新发布 `{"online":true}` |
 | 串口日志 | 115200 正常输出 tx/mode 转换日志；修复前 `vsnprintf_s failed` 和 PAHO 调试刷屏已消失 |
 | 发布耗时 | 自建 MQTT 客户端发布耗时实测 0ms 级（旧 `mqtt_al_publish` 约 1000ms） |
 | 后台入库 | 启动本地后端（`PURRWATCH_MQTT_ENABLED=true`）后，`GET /api/telemetry/latest?node_id=env-01` 返回真实温湿度，`food_g`/`water_g` 为 `null`，`sampling_mode` 正常入库 |
+| MQTT 重连 | 重启本地 Mosquitto 后，节点自动重连并重新发布 `online:true`，约 1Hz 遥测恢复；期间约 10s 的 MQTT 中断符合 2s 重试节奏 |
+| 最终正式固件 | 测试后重新烧录正式固件（NTP 端口 123，公共 SNTP）：复位瞬间 LWT `online:false`，重启后约 0.1s 内 `online:true`；SNTP 成功后 `ts_ms` 为真实 Unix 毫秒，normal 1Hz 正常 |
 
 尚未验证/未实现：
 
-- 未做 24 小时连续运行、热点断开重连、Broker 重启、IP 变化后的恢复测试。
+- 未做 24 小时连续运行、热点 IP 变化后的恢复测试。
+- 手机热点关闭移动数据导致 Wi-Fi 断开后，板子自身的 Wi-Fi 重连循环未能恢复连接（日志持续 `connect failed or timed out`），需短按 Reset 才重新上线；Wi-Fi 断线自恢复仍需后续单独修复（不属于本次 SNTP 重试改动）。
 - E53_IA1 的 BH1750 光照未接入；IS1 红外、SF1 烟雾、SC2 六轴等其他扩展板未写固件。
 - 无称重传感器，`food_g`/`water_g` 为 `null`，进食饮水联动未在实物上实现。
 - 后台 main 已具备 MQTT 订阅和遥测入库（`PURRWATCH_MQTT_ENABLED=true`）；本次已验证真实节点遥测可入库并经 `/api/telemetry/latest` 查询，但前端页面展示、`status`/LWT 离线状态在后台侧的持久化行为尚未核对。

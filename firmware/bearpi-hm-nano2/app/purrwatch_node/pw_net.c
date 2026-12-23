@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,15 @@
 #define PW_DHCP_STEPS 150U      /* 15 s */
 #define PW_NTP_PACKET_LEN 48U
 #define PW_NTP_EPOCH_OFFSET 2208988800ULL
+#define PW_TIME_MAX_SERVERS 2
+#define PW_TIME_SERVER_LEN 16U
+#define PW_TIME_SNTP_PORT 123U
+
+typedef enum {
+    PW_TIME_IDLE = 0,
+    PW_TIME_WAIT_REPLY,
+    PW_TIME_DONE
+} pw_time_state_t;
 
 static int g_wifi_ready = 0;
 static volatile int g_scan_done = 0;
@@ -32,9 +42,21 @@ static WifiEvent g_wifi_event = { 0 };
 static struct netif *g_wlan_netif = NULL;
 
 static uint32_t g_tick_freq = 0;
+
+static char g_ntp_servers[PW_TIME_MAX_SERVERS][PW_TIME_SERVER_LEN];
+static int g_ntp_server_count = 0;
+static uint32_t g_ntp_timeout_ms = 1500U;
+static uint32_t g_ntp_retry_ms = 60000U;
+static int g_ntp_fd = -1;
+static int g_ntp_server_index = 0;
+static pw_time_state_t g_time_state = PW_TIME_DONE;
+static uint32_t g_time_cycle_start_ms = 0;
+static uint32_t g_time_request_ms = 0;
+static uint32_t g_time_next_attempt_ms = 0;
 static int g_time_synced = 0;
 static uint64_t g_time_base_epoch_ms = 0;
 static uint32_t g_time_base_uptime_ms = 0;
+static uint64_t g_time_last_epoch_ms = 0;
 
 static void OnWifiScanStateChanged(int state, int size)
 {
@@ -264,80 +286,229 @@ int PwNetEnsureWifi(const char *ssid, const char *psk)
 }
 
 /* ------------------------------------------------------------------------- */
-/* Small SNTP client over lwIP UDP sockets (keeps the SDK lwIP options intact) */
+/* Non-blocking SNTP state machine over lwIP UDP sockets.
+ *
+ * PwTimePoll() is called from the main loop. Each call only starts a request,
+ * peeks for an available reply with MSG_DONTWAIT, or advances the retry state;
+ * it never waits for the network. This keeps sensor sampling, MQTT polling and
+ * status heartbeats on schedule while SNTP is failing or waiting for a reply.
+ */
 
 static uint32_t ReadBe32(const uint8_t *p)
 {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
-int PwTimeSync(const char *server_ip, uint32_t timeout_ms)
+static void TimeCloseSocket(void)
 {
+    if (g_ntp_fd >= 0) {
+        lwip_close(g_ntp_fd);
+        g_ntp_fd = -1;
+    }
+}
+
+static void TimeAddServer(const char *server_ip)
+{
+    ip4_addr_t parsed;
+    size_t len;
+
+    if (server_ip == NULL || server_ip[0] == '\0' || g_ntp_server_count >= PW_TIME_MAX_SERVERS) {
+        return;
+    }
+    if (!ip4addr_aton(server_ip, &parsed)) {
+        printf("[PW] time: ignoring invalid NTP server \"%s\"\n", server_ip);
+        return;
+    }
+    len = strlen(server_ip);
+    if (len >= PW_TIME_SERVER_LEN) {
+        printf("[PW] time: ignoring too long NTP server address\n");
+        return;
+    }
+    memcpy(g_ntp_servers[g_ntp_server_count], server_ip, len + 1U);
+    g_ntp_server_count++;
+}
+
+void PwTimeStart(const char *server1, const char *server2, uint32_t timeout_ms, uint32_t retry_ms)
+{
+    TimeCloseSocket();
+    g_ntp_server_count = 0;
+    g_ntp_server_index = 0;
+    g_ntp_timeout_ms = (timeout_ms > 0U) ? timeout_ms : 1500U;
+    g_ntp_retry_ms = (retry_ms > 0U) ? retry_ms : 60000U;
+    TimeAddServer(server1);
+    TimeAddServer(server2);
+
+    if (g_ntp_server_count == 0 || g_time_synced) {
+        g_time_state = PW_TIME_DONE;
+    } else {
+        g_time_state = PW_TIME_IDLE;
+        g_time_cycle_start_ms = PwUptimeMs();
+        g_time_next_attempt_ms = g_time_cycle_start_ms;
+    }
+    printf("[PW] time: SNTP start servers=%d timeout=%ums retry=%ums\n", g_ntp_server_count,
+           (unsigned int)g_ntp_timeout_ms, (unsigned int)g_ntp_retry_ms);
+}
+
+static void TimeAdvanceServer(uint32_t now)
+{
+    uint32_t next;
+
+    TimeCloseSocket();
+    g_ntp_server_index++;
+    if (g_ntp_server_index < g_ntp_server_count) {
+        g_time_next_attempt_ms = now;
+        g_time_state = PW_TIME_IDLE;
+        return;
+    }
+
+    g_ntp_server_index = 0;
+    g_time_state = PW_TIME_IDLE;
+    next = g_time_cycle_start_ms + g_ntp_retry_ms;
+    if ((int32_t)(next - now) <= 0) {
+        next = now + g_ntp_retry_ms;
+    }
+    g_time_next_attempt_ms = next;
+    printf("[PW] time: SNTP round failed; next retry in %lu ms\n", (unsigned long)(next - now));
+}
+
+static void TimeStartAttempt(uint32_t now)
+{
+    uint8_t request[PW_NTP_PACKET_LEN];
+    struct sockaddr_in server;
+    ip4_addr_t server_addr;
+    const char *server_ip;
     int fd;
     int rc;
-    uint8_t request[PW_NTP_PACKET_LEN];
-    uint8_t response[PW_NTP_PACKET_LEN];
-    struct sockaddr_in server;
-    struct sockaddr_in from;
-    socklen_t from_len = (socklen_t)sizeof(from);
-    struct timeval tv;
-    uint32_t seconds;
-    uint32_t fraction;
-    uint32_t uptime;
-    ip4_addr_t server_addr;
 
-    if (server_ip == NULL) {
-        return -1;
+    if (g_ntp_server_index == 0) {
+        g_time_cycle_start_ms = now;
     }
+    server_ip = g_ntp_servers[g_ntp_server_index];
     if (!ip4addr_aton(server_ip, &server_addr)) {
         printf("[PW] time: invalid NTP server address \"%s\"\n", server_ip);
-        return -1;
+        TimeAdvanceServer(now);
+        return;
     }
     fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (fd < 0) {
         printf("[PW] time: UDP socket failed (%d)\n", fd);
-        return -1;
+        TimeAdvanceServer(now);
+        return;
     }
-    tv.tv_sec = (long)(timeout_ms / 1000U);
-    tv.tv_usec = (long)((timeout_ms % 1000U) * 1000U);
-    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    if (lwip_fcntl(fd, F_SETFL, O_NONBLOCK) < 0) {
+        printf("[PW] time: failed to set UDP socket non-blocking\n");
+        lwip_close(fd);
+        TimeAdvanceServer(now);
+        return;
+    }
 
     memset(request, 0, sizeof(request));
     request[0] = 0x1BU; /* LI=0, VN=3, mode=3 (client) */
-
     memset(&server, 0, sizeof(server));
     server.sin_family = AF_INET;
-    server.sin_port = htons(123);
+    server.sin_port = htons(PW_TIME_SNTP_PORT);
     server.sin_addr.s_addr = server_addr.addr;
 
     rc = (int)sendto(fd, request, sizeof(request), 0, (struct sockaddr *)&server, sizeof(server));
     if (rc != (int)sizeof(request)) {
         printf("[PW] time: SNTP send to %s failed (%d)\n", server_ip, rc);
         lwip_close(fd);
-        return -1;
+        TimeAdvanceServer(now);
+        return;
     }
-    memset(response, 0, sizeof(response));
-    rc = (int)recvfrom(fd, response, sizeof(response), 0, (struct sockaddr *)&from, &from_len);
-    lwip_close(fd);
-    if (rc < (int)PW_NTP_PACKET_LEN) {
-        printf("[PW] time: SNTP query to %s failed/timed out (%d)\n", server_ip, rc);
-        return -1;
+    g_ntp_fd = fd;
+    g_time_request_ms = now;
+    g_time_state = PW_TIME_WAIT_REPLY;
+    printf("[PW] time: SNTP request sent to %s\n", server_ip);
+}
+
+static int TimeParseResponse(const uint8_t *response, int len, uint32_t *seconds, uint32_t *fraction)
+{
+    if (len < (int)PW_NTP_PACKET_LEN) {
+        return 0;
+    }
+    *seconds = ReadBe32(&response[40]);
+    *fraction = ReadBe32(&response[44]);
+    if ((uint64_t)(*seconds) <= PW_NTP_EPOCH_OFFSET) {
+        return 0;
+    }
+    return 1;
+}
+
+static void TimeApplySync(uint32_t seconds, uint32_t fraction, uint32_t now)
+{
+    uint64_t candidate = ((uint64_t)seconds - PW_NTP_EPOCH_OFFSET) * 1000ULL
+                         + (((uint64_t)fraction * 1000ULL) >> 32);
+
+    /* Future runtime re-sync guard: never move emitted timestamps backwards. */
+    if (g_time_synced) {
+        uint64_t current = g_time_base_epoch_ms + (uint64_t)(uint32_t)(now - g_time_base_uptime_ms);
+        if (candidate < current) {
+            candidate = current;
+        }
+    }
+    if (candidate < g_time_last_epoch_ms) {
+        candidate = g_time_last_epoch_ms;
     }
 
-    seconds = ReadBe32(&response[40]);
-    fraction = ReadBe32(&response[44]);
-    if ((uint64_t)seconds <= PW_NTP_EPOCH_OFFSET) {
-        printf("[PW] time: SNTP response from %s has invalid timestamp\n", server_ip);
-        return -1;
-    }
-    uptime = PwUptimeMs();
-    g_time_base_epoch_ms = ((uint64_t)seconds - PW_NTP_EPOCH_OFFSET) * 1000ULL
-                           + (((uint64_t)fraction * 1000ULL) >> 32);
-    g_time_base_uptime_ms = uptime;
+    g_time_base_epoch_ms = candidate;
+    g_time_base_uptime_ms = now;
     g_time_synced = 1;
-    printf("[PW] time: synced via %s epoch_s=%lu\n", server_ip,
-           (unsigned long)(g_time_base_epoch_ms / 1000ULL));
-    return 0;
+    g_time_state = PW_TIME_DONE;
+    printf("[PW] time: SNTP synced epoch_s=%lu\n", (unsigned long)(candidate / 1000ULL));
+}
+
+void PwTimePoll(void)
+{
+    uint32_t now;
+
+    if (g_time_state == PW_TIME_DONE || g_ntp_server_count == 0) {
+        return;
+    }
+    now = PwUptimeMs();
+
+    if (g_time_state == PW_TIME_IDLE) {
+        if ((int32_t)(now - g_time_next_attempt_ms) >= 0) {
+            TimeStartAttempt(now);
+        }
+        return;
+    }
+
+    if (g_time_state == PW_TIME_WAIT_REPLY) {
+        uint8_t response[PW_NTP_PACKET_LEN];
+        struct sockaddr_in from;
+        socklen_t from_len = (socklen_t)sizeof(from);
+        int rc = (int)recvfrom(g_ntp_fd, response, sizeof(response), MSG_DONTWAIT,
+                               (struct sockaddr *)&from, &from_len);
+        if (rc >= (int)PW_NTP_PACKET_LEN) {
+            uint32_t seconds = 0;
+            uint32_t fraction = 0;
+            if (TimeParseResponse(response, rc, &seconds, &fraction)) {
+                TimeCloseSocket();
+                TimeApplySync(seconds, fraction, now);
+            } else {
+                printf("[PW] time: invalid SNTP response from %s\n", g_ntp_servers[g_ntp_server_index]);
+                TimeAdvanceServer(now);
+            }
+            return;
+        }
+        if (rc >= 0) {
+            printf("[PW] time: short SNTP response from %s (%d bytes)\n",
+                   g_ntp_servers[g_ntp_server_index], rc);
+            TimeAdvanceServer(now);
+            return;
+        }
+        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            printf("[PW] time: SNTP receive error from %s (errno=%d)\n",
+                   g_ntp_servers[g_ntp_server_index], errno);
+            TimeAdvanceServer(now);
+            return;
+        }
+        if ((uint32_t)(now - g_time_request_ms) >= g_ntp_timeout_ms) {
+            printf("[PW] time: SNTP timeout from %s\n", g_ntp_servers[g_ntp_server_index]);
+            TimeAdvanceServer(now);
+        }
+    }
 }
 
 int PwTimeIsSynced(void)
@@ -347,13 +518,20 @@ int PwTimeIsSynced(void)
 
 uint64_t PwEpochMs(void)
 {
+    uint64_t result;
+
     if (g_time_synced) {
-        return g_time_base_epoch_ms + (uint64_t)(uint32_t)(PwUptimeMs() - g_time_base_uptime_ms);
-    }
-    {
+        result = g_time_base_epoch_ms + (uint64_t)(uint32_t)(PwUptimeMs() - g_time_base_uptime_ms);
+    } else {
         struct timeval now;
         memset(&now, 0, sizeof(now));
         (void)gettimeofday(&now, NULL);
-        return (uint64_t)now.tv_sec * 1000ULL + (uint64_t)(now.tv_usec / 1000);
+        result = (uint64_t)now.tv_sec * 1000ULL + (uint64_t)(now.tv_usec / 1000);
     }
+    if (result < g_time_last_epoch_ms) {
+        result = g_time_last_epoch_ms;
+    } else {
+        g_time_last_epoch_ms = result;
+    }
+    return result;
 }

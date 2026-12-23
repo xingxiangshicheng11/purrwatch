@@ -65,6 +65,16 @@
 #ifndef PURRWATCH_TIME_RETRY_MS
 #define PURRWATCH_TIME_RETRY_MS 60000U
 #endif
+#ifdef PURRWATCH_NTP_SERVER_IP
+#define PW_NTP_SERVER1 PURRWATCH_NTP_SERVER_IP
+#else
+#define PW_NTP_SERVER1 NULL
+#endif
+#ifdef PURRWATCH_NTP_SERVER_IP2
+#define PW_NTP_SERVER2 PURRWATCH_NTP_SERVER_IP2
+#else
+#define PW_NTP_SERVER2 NULL
+#endif
 
 #define PW_TASK_STACK_SIZE (1024U * 16U)
 #define PW_TASK_PRIO osPriorityNormal
@@ -258,29 +268,12 @@ static void DisconnectBroker(void)
     PwMqttDisconnect(&g_mqtt);
 }
 
-static void TrySyncTime(void)
-{
-#ifdef PURRWATCH_NTP_SERVER_IP
-    if (PwTimeSync(PURRWATCH_NTP_SERVER_IP, PURRWATCH_NTP_TIMEOUT_MS) == 0) {
-        return;
-    }
-#endif
-#ifdef PURRWATCH_NTP_SERVER_IP2
-    if (PwTimeSync(PURRWATCH_NTP_SERVER_IP2, PURRWATCH_NTP_TIMEOUT_MS) == 0) {
-        return;
-    }
-#endif
-    printf("[PW] time: SNTP unavailable; using local clock (ts_ms is not wall-clock)\n");
-}
-
 static void PurrwatchTask(void)
 {
     sensor_transport_t transport;
     sensor_state_t state;
     uint32_t seq = 0;
     int sensor_ok;
-    uint32_t last_time_try = 0;
-    int time_attempted = 0;
 
     (void)snprintf(g_topic_telemetry, sizeof(g_topic_telemetry), "%s/sensor/%s/telemetry",
                    PURRWATCH_TOPIC_PREFIX, PURRWATCH_NODE_ID);
@@ -298,6 +291,8 @@ static void PurrwatchTask(void)
            (unsigned int)PURRWATCH_MQTT_KEEPALIVE_S,
            (unsigned int)PURRWATCH_NORMAL_INTERVAL_MS,
            (unsigned int)PURRWATCH_FOCUS_INTERVAL_MS);
+
+    PwTimeStart(PW_NTP_SERVER1, PW_NTP_SERVER2, PURRWATCH_NTP_TIMEOUT_MS, PURRWATCH_TIME_RETRY_MS);
 
     sensor_ok = (sensor_board_init() == 0);
     printf("[PW] sensor: I2C init %s\n", sensor_ok ? "OK" : "FAIL");
@@ -321,12 +316,8 @@ static void PurrwatchTask(void)
             osDelay(PURRWATCH_RETRY_DELAY_MS);
             continue;
         }
-        now = PwUptimeMs();
-        if (!PwTimeIsSynced() && (!time_attempted || (uint32_t)(now - last_time_try) >= PURRWATCH_TIME_RETRY_MS)) {
-            time_attempted = 1;
-            last_time_try = now;
-            TrySyncTime();
-        }
+        /* Non-blocking SNTP: start the first request (or a retry) as soon as Wi-Fi is up. */
+        PwTimePoll();
         if (ConnectBroker() != 0) {
             printf("[PW] mqtt not connected; retrying in %u ms\n",
                    (unsigned int)PURRWATCH_RETRY_DELAY_MS);
@@ -342,6 +333,9 @@ static void PurrwatchTask(void)
         /* Inner loop: run until the MQTT engine reports failure. */
         for (;;) {
             now = PwUptimeMs();
+
+            /* Non-blocking SNTP retry: no-op once synced; never delays sampling or MQTT. */
+            PwTimePoll();
 
             if (g_focus_mode && (int32_t)(now - g_focus_deadline_ms) >= 0) {
                 g_focus_mode = 0;
