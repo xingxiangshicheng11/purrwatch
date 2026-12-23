@@ -1,6 +1,8 @@
 # BearPi-HM Nano 2 传感器节点（PurrWatch）
 
-实际硬件固件：**BearPi-HM Nano 2（WS63E）+ E53_IA1 扩展板**，作为 MQTT 传感器节点 `env-01`。本目录是固件源码；SDK 中的实际构建目录为 `device/board/bearpi/bearpi_hm_nano_2/app/purrwatch_node/`。
+实际硬件固件：**BearPi-HM Nano 2（WS63E）+ E53_IA1 扩展板**。本目录是固件源码；SDK 中的实际构建目录为 `device/board/bearpi/bearpi_hm_nano_2/app/purrwatch_node/`。
+
+**当前 N1 阶段构建为本地环境采集固件**：只读取 SHT30 温湿度和 BH1750 光照并通过串口输出，不连接 Wi-Fi/SNTP/MQTT。此前 PR #5 的 MQTT 节点源码（`purrwatch_main.c`、`pw_net.c`、`pw_mqtt.c`）保留在本目录中，供后续 N5 阶段重新启用。
 
 > `firmware/esp32-s3-sensor/` 是项目书早期硬件方案留下的 ESP32-S3 骨架，不是当前实际运行硬件。
 
@@ -12,7 +14,8 @@
 | 扩展板 | E53_IA1（智慧农业） |
 | 温湿度 | SHT30，7-bit I2C 地址 `0x44` |
 | 总线 | I2C1，400 kHz，SDA = GPIO16，SCL = GPIO15，pin function 2 |
-| 扩展板其他器件 | BH1750 光照（当前固件未实现）、板载电机（项目不用） |
+| 光照 | BH1750，7-bit I2C 地址 `0x23`（连续高分辨率模式，原始值 / 1.2 得 lux） |
+| 扩展板其他器件 | 板载电机（项目不用） |
 | 串口日志 | CH340，`COM3`，115200 bps（烧录时 BurnTool 使用 921600） |
 | 网络 | 2.4 GHz 手机热点，手机、笔记本、开发板同一局域网 |
 
@@ -22,23 +25,50 @@ E53_IA1 一次插一块即可；板载 I2C 上拉和 3.3V 电平沿用官方例�
 
 | 文件 | 说明 |
 |---|---|
-| `app/purrwatch_node/purrwatch_main.c` | 节点任务：采样调度、`focus`/`normal` 状态机、MQTT 报文构造、状态心跳 |
-| `app/purrwatch_node/pw_mqtt.c/.h` | 本地 MQTT 3.1.1 over lwIP 客户端：CONNECT+遗嘱、SUBSCRIBE、PUBLISH、PING、断线检测 |
-| `app/purrwatch_node/pw_net.c/.h` | Wi-Fi STA 连接/DHCP、单调 uptime、非阻塞 SNTP 状态机（UDP/123，失败每 60s 重试） |
-| `app/purrwatch_node/sensor_transport.c/.h` | SHT30 I2C 传输层；转换等待改用 RTOS `osDelay` |
-| `app/purrwatch_node/sensor_service.c/.h` | 一次测量事务与最近有效值状态 |
-| `app/purrwatch_node/sht3x_codec.c/.h` | SHT3x 原始帧解码、CRC 校验 |
-| `app/purrwatch_node/purrwatch_config.example.h` | 配置模板（不含真实密码） |
-| `app/purrwatch_node/BUILD.gn` | OpenHarmony 构建配置 |
-| `build/purrwatch_env01_all.fwpkg` | 最近一次构建并烧录验证的固件副本（本地生成，不提交 git） |
+| `app/purrwatch_node/n1_env_main.c` | **N1 本地采集入口**：每秒一轮 SHT30 + BH1750，串口输出 `[ENV] ...` |
+| `app/purrwatch_node/bh1750.c/.h` | BH1750 最小驱动：0x23 地址、上电 + 连续高分辨率模式、两字节读取与 raw/1.2 换算；不在主循环等待 180ms |
+| `app/purrwatch_node/sensor_transport.c/.h` | I2C1（GPIO15/16）初始化与 SHT30 传输层；转换等待使用 RTOS `osDelay` |
+| `app/purrwatch_node/sensor_service.c/.h` | SHT30 一次测量事务与最近有效值状态（N1 直接复用） |
+| `app/purrwatch_node/sht3x_codec.c/.h` | SHT3x 原始帧解码、CRC 校验（N1 直接复用） |
+| `app/purrwatch_node/BUILD.gn` | N1 构建配置：当前只编译本地采集 + SHT30/BH1750，不编译 MQTT/网络源码 |
+| `app/purrwatch_node/purrwatch_main.c` | 原 MQTT 节点任务（N5 预留，当前 N1 不参与编译） |
+| `app/purrwatch_node/pw_mqtt.c/.h` | 原本地 MQTT 3.1.1 客户端（N5 预留，当前 N1 不参与编译） |
+| `app/purrwatch_node/pw_net.c/.h` | 原 Wi-Fi/SNTP 支持（N5 预留，当前 N1 不参与编译） |
+| `app/purrwatch_node/purrwatch_config.example.h` | 原 MQTT 配置模板（N5 使用；N1 不需要真实配置） |
+| `build/purrwatch_n1_env.fwpkg` | 当前 N1 本地采集固件副本（本地生成，不提交 git） |
+| `build/purrwatch_env01_all.fwpkg` | 原 MQTT 节点固件副本（N5 参考，本地生成，不提交 git） |
 
-### 为什么不用 SDK 自带的 `mqtt_al`
+## N1 本地环境采集（当前构建）
 
-本 SDK 预编译的 `libiot_link.a` 中，`mqtt_al_publish` 对 QoS0 遥测也会阻塞约 **1000 ms**，实测导致 1Hz 变成约 2s、5Hz 变成约 1.2s，无法满足契约。因此节点改用 `pw_mqtt.c` 直接走 lwIP socket 实现最小 MQTT 3.1.1 客户端，发布耗时实测为 0ms 级；不再依赖 `third_party/paho_mqtt` 和 `mqtt_al`，也避免了链接期 Paho 符号重复。
+- **SHT30**：复用已有 SHT30 驱动，I2C1 地址 `0x44`；每轮执行单次高重复性测量（`0x24 0x00`）、20 ms 转换等待、6 字节读取和双 CRC 校验，按既有公式转换温湿度。
+- **BH1750**：I2C1 地址 `0x23`；初始化发送上电命令 `0x01` 和连续高分辨率模式命令 `0x10`。首次转换需要最长约 180 ms（SDK 示例用 `usleep(180000)`）；N1 不等待阻塞，而是**每秒读一次连续模式的最新两字节结果**，第一轮采样在初始化 1 s 后开始。换算公式 `lux = raw / 1.2`。
+- **异常处理**：
+  - I2C1 初始化失败时，两个传感器均报 `ERR_NO_BUS`，不输出伪造数值；
+  - SHT30 读写失败或 CRC 错误时输出 `sht30=ERR:<状态>`，温湿度显示 `--`，不复用旧值；
+  - BH1750 读失败输出 `bh1750=ERR_READ`（光照 `--lux`），下一轮会尝试重新初始化（初始化成功当轮显示 `STARTING`，随后恢复读取）；`0xFFFF` 视为饱和异常 `ERR_SATURATED`，不当作 lux；
+  - 单个传感器失败不影响另一个传感器的本轮采集。
+- **串口日志**（115200，正常每秒一行）：
+
+```text
+[ENV] temp=25.0C humidity=49.7% light=569.2lux sht30=OK bh1750=OK
+```
+
+失败示例（软件故障注入测试时实际观察到）：
+
+```text
+[ENV] temp=25.6C humidity=48.3% light=--lux sht30=OK bh1750=ERR_READ
+[ENV] temp=--C humidity=--% light=714.2lux sht30=ERR:READ bh1750=OK
+```
+
+- **N1 不启动 Wi-Fi/SNTP/MQTT**，因此不会向 Broker 上报，也不会受热点或 Broker 状态影响。
+
+### 为什么不用 SDK 自带的 `mqtt_al`（N5 预留说明）
+
+以下内容属于原 MQTT 节点设计，N1 本地采集构建不编译、不运行这些网络代码。本 SDK 预编译的 `libiot_link.a` 中，`mqtt_al_publish` 对 QoS0 遥测也会阻塞约 **1000 ms**，实测导致 1Hz 变成约 2s、5Hz 变成约 1.2s，无法满足契约。因此节点改用 `pw_mqtt.c` 直接走 lwIP socket 实现最小 MQTT 3.1.1 客户端，发布耗时实测为 0ms 级；不再依赖 `third_party/paho_mqtt` 和 `mqtt_al`，也避免了链接期 Paho 符号重复。
 
 SDK 的 `lwip_sntp_start` 未编入当前镜像，所以 `pw_net.c` 里用 UDP/123 实现了非阻塞 SNTP 状态机，主服务器 `203.107.6.88`，备选 `119.29.28.28`。
 
-## 通信行为
+## 通信行为（N5 预留，当前 N1 构建不启用）
 
 节点 ID：`env-01`；主题前缀：`pet`。
 
@@ -76,9 +106,9 @@ SDK 的 `lwip_sntp_start` 未编入当前镜像，所以 `pw_net.c` 里用 UDP/1
 - `PwEpochMs()` 带单调保护：若未来启用运行期间重新校时，新的时间基准不会让已输出时间戳回退。
 - LWT 的 `online:false` 报文中的 `ts_ms` 是建立连接时的值，不是断开时刻；后台/前端判定离线应使用 Broker 收到遗嘱的时间。这一点与模拟器的行为一致。
 
-## 配置
+## 配置（N5 预留）
 
-真实热点和 Broker 配置在 `purrwatch_config.h`，**不进 git**。从模板复制并填写：
+N1 本地采集固件不需要 `purrwatch_config.h`，也不依赖热点。后续 N5 启用 MQTT 节点时，真实热点和 Broker 配置写在 `purrwatch_config.h`，**不进 git**，从模板复制并填写：
 
 ```c
 #define PURRWATCH_WIFI_SSID "你的2.4GHz热点名"
@@ -104,7 +134,7 @@ SDK 路径：`/home/bearpi/project/bearpi-hm_nano_2`。
    "purrwatch_node:purrwatch_node",
    ```
    并注释掉原来的示例项（如 `lab02_board`）。
-3. 准备 `purrwatch_config.h`（见上）。
+3. N1 阶段无需准备 `purrwatch_config.h`（该文件仅 N5 MQTT 节点使用）。
 4. 构建：
 
 ```bash
@@ -119,19 +149,31 @@ hb build -f
 out/bearpi_hm_nano_2/bearpi_hm_nano_2/ws63-liteos-app/ws63-liteos-app_all.fwpkg
 ```
 
-本次验证固件副本已复制到 `firmware/bearpi-hm-nano2/build/purrwatch_env01_all.fwpkg`（SHA-256 见同目录 `.sha256` 文件）。不要直接从 `Z:` 映射路径选刚覆盖的文件，RaiDrive 可能仍缓存旧版本；烧录前核对文件大小和时间，或使用本地副本。
+N1 本地采集固件副本为 `firmware/bearpi-hm-nano2/build/purrwatch_n1_env.fwpkg`；原 MQTT 节点固件副本为 `build/purrwatch_env01_all.fwpkg`（SHA-256 见同目录 `.sha256` 文件）。不要直接从 `Z:` 映射路径选刚覆盖的文件，RaiDrive 可能仍缓存旧版本；烧录前核对文件大小和时间，或使用本地副本。
 
 ## 烧录
 
 1. 打开 BurnTool，Setting 里波特率设 `921600`，端口选 `COM3`。
-2. 选择本地 `purrwatch_env01_all.fwpkg`。
+2. 选择本地固件：N1 本地采集选 `purrwatch_n1_env.fwpkg`；N5 MQTT 节点选 `purrwatch_env01_all.fwpkg`。
 3. 勾选 **Auto burn** 和 **Auto disconnect**。
 4. 点 **Connect**，然后**短按一次开发板 Reset 键**进入下载握手。
 5. 烧录完成后再次短按 Reset，运行新固件。
 
 若出现 `CCWait zero ACK overtime`，说明下载模式握手超时：关闭/重开 BurnTool，重新选择 COM3 和固件，点 Connect 后立即短按 Reset；必要时重新插拔 USB。
 
-## 板级验证记录（2026-12-23）
+## N1 本地采集板级验证记录
+
+以下为 N1 本地采集固件在真实 BearPi-HM Nano 2 + E53_IA1 扩展板上的验证结果，不连接 Wi-Fi/SNTP/MQTT：
+
+- 编译：`hb build -f` 构建成功，无新增警告。
+- 正式固件：`purrwatch_n1_env.fwpkg`，大小 **1,492,908 bytes**。
+- 连续运行：串口记录 **660 秒**，共输出 **660 行** `[ENV]` 采样日志，采样间隔均值 **1.0001 秒**，期间无错误/警告日志。
+- SHT30：温度约 **23.8–25.0℃**，湿度约 **48.2–54.0%RH**，随环境正常变化。
+- BH1750：正常环境光照约 **565–718 lux**；遮挡传感器后约 **0–5 lux**；手机手电筒照射时约 **4000–5100 lux**，移开后恢复正常读数。
+- 传感器独立性：通过**受控软件故障注入**（仅在临时测试固件中注入错误，未修改正式源码，**不是真实硬件断线测试**）验证；SHT30 或 BH1750 任一方失败时，另一传感器仍正常输出，失败方输出 `--` 与明确错误状态，恢复后重新采集。
+- 数据说明：温湿度尚未与标准仪表比对；BH1750 暗场未进行零值标定，以上读数不作为计量级准确值。
+
+## 原 MQTT 节点固件板级验证记录（2026-12-23，PR #5）
 
 环境：BearPi-HM Nano 2 + E53_IA1，2.4GHz 热点 `14`，笔记本 `10.186.25.124`，本地 Mosquitto（Docker），串口 115200。
 
@@ -155,7 +197,7 @@ out/bearpi_hm_nano_2/bearpi_hm_nano_2/ws63-liteos-app/ws63-liteos-app_all.fwpkg
 
 - 未做 24 小时连续运行、热点 IP 变化后的恢复测试。
 - 手机热点关闭移动数据导致 Wi-Fi 断开后，板子自身的 Wi-Fi 重连循环未能恢复连接（日志持续 `connect failed or timed out`），需短按 Reset 才重新上线；Wi-Fi 断线自恢复仍需后续单独修复（不属于本次 SNTP 重试改动）。
-- E53_IA1 的 BH1750 光照未接入；IS1 红外、SF1 烟雾、SC2 六轴等其他扩展板未写固件。
+- N1 本地采集固件已接入 E53_IA1 的 BH1750 光照（见上节）；原 MQTT 节点尚未接入光照（N5 集成）；IS1 红外、SF1 烟雾、SC2 六轴等其他扩展板未写固件。
 - 无称重传感器，`food_g`/`water_g` 为 `null`，进食饮水联动未在实物上实现。
 - 后台 main 已具备 MQTT 订阅和遥测入库（`PURRWATCH_MQTT_ENABLED=true`）；本次已验证真实节点遥测可入库并经 `/api/telemetry/latest` 查询，但前端页面展示、`status`/LWT 离线状态在后台侧的持久化行为尚未核对。
 - 当前时间戳来自公共 SNTP；若热点无外网，需要与后台约定局域网对时方式。
