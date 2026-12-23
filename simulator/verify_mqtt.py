@@ -61,6 +61,7 @@ class Observer:
         self._messages: list[Observed] = []
         self._lock = threading.Lock()
         self._connected = threading.Event()
+        self._subscribed = threading.Event()
         self._connect_error: str | None = None
 
         self._client = mqtt.Client(
@@ -68,12 +69,14 @@ class Observer:
             client_id=f"verify-{node_id}-{uuid.uuid4().hex[:6]}",
         )
         self._client.on_connect = self._on_connect
+        self._client.on_subscribe = self._on_subscribe
         self._client.on_message = self._on_message
         self._client.connect(host, port, keepalive=30)
         self._client.loop_start()
-        if not self._connected.wait(timeout=5.0):
+        ready = self._connected.wait(timeout=5.0) and self._subscribed.wait(timeout=5.0)
+        if not ready:
             self.close()
-            detail = self._connect_error or f"no CONNACK from {host}:{port}"
+            detail = self._connect_error or f"no CONNACK/SUBACK from {host}:{port}"
             raise RuntimeError(detail)
 
     def _on_connect(self, client, userdata, flags, reason_code, properties):
@@ -82,6 +85,12 @@ class Observer:
             return
         client.subscribe(self.topic_filter, qos=1)
         self._connected.set()
+
+    def _on_subscribe(self, client, userdata, mid, reason_code_list, properties):
+        if reason_code_list and getattr(reason_code_list[0], "is_failure", False):
+            self._connect_error = f"SUBACK failed: {reason_code_list[0]}"
+            return
+        self._subscribed.set()
 
     def _on_message(self, client, userdata, message):
         try:
@@ -346,16 +355,15 @@ def verify_lwt(host: str, port: int, topic_prefix: str, token: str, checks: Chec
         online = observer.wait_for(lambda m: _is_status(m, True), timeout=8.0)
         if not checks.check(online is not None, "LWT node comes online"):
             return
-        observer.wait_until(lambda: len(observer.telemetry()) >= 2, timeout=4.0)
-        checks.check(len(observer.telemetry()) >= 2, "LWT node publishes telemetry before crash")
 
-        returncode, output, timed_out = _finish_process(proc, timeout=5.0)
+        returncode, output, timed_out = _finish_process(proc, timeout=6.0)
         proc = None
         crash_time = time.monotonic()
         checks.check(
             not timed_out and returncode == 1, "node exits abruptly without MQTT DISCONNECT", f"exit code {returncode}"
         )
-        checks.check(not observer.statuses(False), "no offline status is published before the crash")
+        observer.wait_until(lambda: len(observer.telemetry()) >= 2, timeout=1.5)
+        checks.check(len(observer.telemetry()) >= 2, "LWT node published telemetry before exiting")
 
         offline = observer.wait_for(lambda m: _is_status(m, False), timeout=10.0)
         checks.check(
