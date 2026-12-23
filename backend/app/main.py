@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .database import SessionLocal, init_db
 from .mqtt_client import start_mqtt_client, stop_mqtt_client
-from .routers import alerts, cameras, cats, devices, events, health, recordings, telemetry, ws
+from .routers import activity, alerts, cameras, cats, devices, events, health, recordings, telemetry, ws
 from .routers import settings as settings_router
 from .seed import seed_demo_data
 from .services.monitor import monitor_loop
@@ -48,6 +48,7 @@ app.include_router(health.router)
 app.include_router(cameras.router)
 app.include_router(cats.router)
 app.include_router(events.router)
+app.include_router(activity.router)
 app.include_router(telemetry.router)
 app.include_router(recordings.router)
 app.include_router(devices.router)

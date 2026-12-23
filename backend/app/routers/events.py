@@ -15,9 +15,15 @@ def list_events(
     camera_id: Optional[str] = None,
     category: Optional[str] = None,
     event_type: Optional[str] = None,
+    cat_id: Optional[str] = None,
+    from_ts_ms: Optional[int] = Query(default=None, ge=0),
+    to_ts_ms: Optional[int] = Query(default=None, ge=0),
     limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
+    if from_ts_ms is not None and to_ts_ms is not None and from_ts_ms > to_ts_ms:
+        raise HTTPException(status_code=422, detail="from_ts_ms must be <= to_ts_ms")
     query = db.query(Event)
     if camera_id:
         query = query.filter(Event.camera_id == camera_id)
@@ -25,7 +31,13 @@ def list_events(
         query = query.filter(Event.category == category)
     if event_type:
         query = query.filter(Event.event_type == event_type)
-    return query.order_by(Event.start_ts_ms.desc()).limit(limit).all()
+    if cat_id:
+        query = query.filter(Event.cat_id == cat_id)
+    if from_ts_ms is not None:
+        query = query.filter(Event.end_ts_ms >= from_ts_ms)
+    if to_ts_ms is not None:
+        query = query.filter(Event.start_ts_ms <= to_ts_ms)
+    return query.order_by(Event.start_ts_ms.desc(), Event.id.desc()).offset(offset).limit(limit).all()
 
 
 @router.get("/{event_id}", response_model=EventOut)
