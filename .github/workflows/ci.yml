@@ -33,6 +33,21 @@ jobs:
           subjectPatternError: |
             PR 标题的 subject 不能以大写字母开头，例如：feat(backend): 新增设置接口
 
+  pr-body:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Check PR description
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python scripts/check_pr_body.py
+
   backend:
     runs-on: ubuntu-latest
     steps:
