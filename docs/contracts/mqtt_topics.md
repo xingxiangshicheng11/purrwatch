@@ -31,6 +31,8 @@
 
 - `sampling_mode`: `normal` 或 `focus`
 - 平时约 1Hz 上传；重点采样 5～10Hz
+- `food_g`、`water_g`：未接入对应称重传感器的节点（如仅带温湿度的 `env-01`）上报 `null`，后台按可空字段处理
+- 超出当前称重能力范围的可选测量字段（如光照、红外等）需先同步契约后再扩展，后台应忽略未知字段
 
 ## sensor status
 
@@ -52,7 +54,7 @@
 }
 ```
 
-- ESP32 收到 `focus` 后提高采样频率，超过 `duration_s` 自动恢复 `normal`
+- 传感器节点收到 `focus` 后提高采样频率，超过 `duration_s` 自动恢复 `normal`；收到 `normal` 可提前恢复，`duration_s` 上限由节点配置
 
 ## AI zone
 

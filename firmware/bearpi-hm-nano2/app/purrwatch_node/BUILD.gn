@@ -1,0 +1,29 @@
+static_library("purrwatch_node") {
+  sources = [
+    "purrwatch_main.c",
+    "pw_net.c",
+    "pw_mqtt.c",
+    "sensor_transport.c",
+    "sensor_service.c",
+    "sht3x_codec.c",
+  ]
+
+  include_dirs = [
+    "//base/iothardware/peripheral/interfaces/inner_api",
+    "//device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/include",
+    "//foundation/communication/wifi_lite/interfaces/wifiservice",
+    "//device/soc/hisilicon/ws63v100/sdk/open_source/lwip/lwip_v2.1.3/src/include",
+    "//device/soc/hisilicon/ws63v100/sdk/open_source/lwip/lwip_adapter/liteos_207/src/include",
+    "//device/soc/hisilicon/ws63v100/sdk/kernel/liteos/liteos_v208.5.0/Huawei_LiteOS/compat/linux/include",
+    "//device/soc/hisilicon/ws63v100/sdk/kernel/osal/include/lock",
+    "//device/soc/hisilicon/ws63v100/sdk/kernel/osal/include/schedule",
+    "//third_party/cJSON",
+  ]
+
+  cflags = [
+    "-Wno-unused-variable",
+    "-Wno-unused-but-set-variable",
+  ]
+
+  defines = [ "LWIP_CONFIG_FILE=\"lwip/lwipopts_default.h\"" ]
+}

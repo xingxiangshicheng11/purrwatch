@@ -34,3 +34,6 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Locally built firmware artifacts
+firmware/bearpi-hm-nano2/build/

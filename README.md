@@ -80,13 +80,37 @@ cd backend
 .\.venv\Scripts\python.exe ai-service\app\demo.py --camera cam_bowls
 ```
 
+### 6. 本地 MQTT 联调（无需硬件）
+
+先启动本地 Mosquitto，再运行具备完整协议行为的模拟节点（在线/LWT、心跳、`focus` 与 `normal` 采样切换）：
+
+```powershell
+docker compose -f deploy/docker-compose.yml up -d mosquitto
+docker exec -i purrwatch-mosquitto mosquitto_sub -h 127.0.0.1 -t "pet/#" -v
+.\.venv\Scripts\python.exe simulator\sensor_sim.py --node-id bowls-01 --count 0
+```
+
+另开终端模拟后台下发重点采样，并运行一键协议验证：
+
+```powershell
+docker exec -i purrwatch-mosquitto mosquitto_pub -h 127.0.0.1 -t "pet/sensor/bowls-01/cmd/sampling" -m '{"ts_ms":1797840000000,"mode":"focus","duration_s":5}'
+.\.venv\Scripts\python.exe simulator\verify_mqtt.py
+.\.venv\Scripts\python.exe -m pytest simulator\tests -q
+```
+
+模拟器说明见 `simulator/README.md`。后台已提供 MQTT 订阅与遥测入库：设置 `PURRWATCH_MQTT_ENABLED=true` 并启动后端后，可同时验证 Broker–节点链路和后台入库/接口查询。
+
+### 7. 实际硬件节点（BearPi-HM Nano 2 + E53_IA1）
+
+`firmware/bearpi-hm-nano2/` 是实际板端固件（节点 `env-01`）：读取 SHT30 温湿度，通过热点连接本地 Mosquitto，支持 1Hz 遥测、5Hz `focus`、SNTP 时间戳、在线心跳与 LWT 离线；因暂无称重硬件，`food_g`/`water_g` 为 `null`。接线、配置、构建、烧录步骤与板级测试记录见 `firmware/bearpi-hm-nano2/README.md`。
+
 ## 当前框架边界
 
 - 后端: 已提供演示数据、基础 CRUD/查询、事件/告警/设备授权与指令记录接口、WebSocket 占位
 - 前端: 已提供首页、实时监控、回放、事件告警、猫档案、环境曲线、设备控制与授权页面骨架
-- 模拟器: 可生成符合 MQTT 契约的遥测、设备状态与控制回执 JSON
+- 模拟器: 遥测模拟器已支持在线/LWT、心跳、`focus`/`normal` 采样切换；虚拟设备可生成状态与控制回执 JSON；可通过 `simulator/verify_mqtt.py` 一键验证本地 MQTT 协议行为
 - AI 服务: 提供区域判断工具与事件 demo 输出；YOLO/OpenCV/Ultralytics 依赖与检测实现留待后续接入
-- 固件: 仅保留目录与接口约定，不包含真实驱动实现
+- 固件: `firmware/esp32-s3-sensor/` 仍是 ESP32-S3 骨架；实际硬件固件位于 `firmware/bearpi-hm-nano2/`，已在 BearPi-HM Nano 2 + E53_IA1 上完成 MQTT 与温湿度验证；其他扩展板、称重模块尚未实现
 - 录像/回放: 已提供存储路径、接口与前端时间轴骨架，真实 FFmpeg/MediaMTX 接入留待后续
 
 ## 团队协作与自动检查
