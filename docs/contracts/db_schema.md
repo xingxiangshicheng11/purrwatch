@@ -149,7 +149,7 @@
 | value | JSON | 设置项 JSON：温湿度上下限、食水低重量提醒值、离线阈值、录像保留天数、码率上限等 |
 | updated_ts_ms | INTEGER | 更新时间 |
 
-默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`recording_retention_days=7`、`recording_bitrate_limit_mbps=3.0`。
+默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`command_ack_timeout_s=30`、`recording_retention_days=7`、`recording_bitrate_limit_mbps=3.0`。
 
 ## roi_configs
 

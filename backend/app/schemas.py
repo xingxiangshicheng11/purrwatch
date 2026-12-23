@@ -211,6 +211,7 @@ class SettingsOut(BaseModel):
     food_low_g: float
     water_low_g: float
     offline_threshold_s: int
+    command_ack_timeout_s: int
     recording_retention_days: int
     recording_bitrate_limit_mbps: float
 
@@ -223,6 +224,7 @@ class SettingsUpdate(BaseModel):
     food_low_g: Optional[float] = None
     water_low_g: Optional[float] = None
     offline_threshold_s: Optional[int] = Field(default=None, ge=1)
+    command_ack_timeout_s: Optional[int] = Field(default=None, ge=1)
     recording_retention_days: Optional[int] = Field(default=None, ge=1)
     recording_bitrate_limit_mbps: Optional[float] = Field(default=None, gt=0)
 

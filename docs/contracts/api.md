@@ -120,12 +120,14 @@
 
 离线检测约定：后台按设置项 `offline_threshold_s` 定时检查传感器节点与智能设备的最近上报时间，超时后标记离线并生成离线告警（同一次离线不重复告警）；收到 `pet/sensor/{node}/status` 的离线状态或设备状态上报 `online: false` 时也立即标记离线并告警。前端可通过 WebSocket 收到 `alert` 与 `device_state` 推送。
 
+指令超时约定：MQTT 启用时控制指令处于 `pending` 后，超过设置项 `command_ack_timeout_s`（默认 30 秒）仍未收到设备 ack，后台将该指令更新为 `failed`、写入超时原因和 `acked_ts_ms`，生成“智能设备控制失败”告警并通过 WebSocket 推送 `device_ack`；超时后的迟到 ack 不覆盖超时结果。
+
 ## 设置与 ROI 配置
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/settings` | 获取当前提醒阈值、设备离线阈值、录像保留天数（默认 7 天）、码率上限等设置 |
-| PUT / PATCH | `/api/settings` | 修改设置（温湿度范围、食水低重量提醒值、设备离线阈值、录像保留天数与码率上限等） |
+| GET | `/api/settings` | 获取当前提醒阈值、设备离线阈值、指令 ack 超时阈值、录像保留天数（默认 7 天）、码率上限等设置 |
+| PUT / PATCH | `/api/settings` | 修改设置（温湿度范围、食水低重量提醒值、设备离线阈值、指令 ack 超时阈值、录像保留天数与码率上限等） |
 | GET | `/api/settings/roi?camera_id=` | 获取指定摄像头的食盆/水盆/禁区 ROI 配置 |
 | PUT | `/api/settings/roi` | 保存 ROI 配置；持久化成功后向 `pet/ai/{camera_id}/config/roi` 发布最新 ROI，MQTT 发布失败不影响保存；AI 也可轮询 `GET /api/settings/roi` 刷新 |
 
