@@ -124,6 +124,8 @@ class RecordingOut(ORMModel):
     end_ts_ms: int
     size_mb: Optional[float] = None
     status: str
+    available: bool = False
+    play_url: Optional[str] = None
 
 
 class DeviceOut(BaseModel):

@@ -23,6 +23,14 @@ storage/
 - 进食、饮水、异常事件关联片段单独保存到 `storage/clips/{event_id}.mp4`
 - 不随 7 天普通录像清理而删除
 - 事件记录中保存 `clip_path`，回放页点击事件或时间轴标记时使用
+- 后台通过 `/api/events/{event_id}/clip` 返回片段是否可用及播放地址，通过 `/api/events/{event_id}/clip/file` 提供 MP4 文件
+
+## 清理与文件访问
+
+- 录像保留天数读取数据库设置 `recording_retention_days`（默认 7 天），修改设置后下一次清理生效
+- 后台定时清理只处理 `storage/recordings/` 下的过期 `.mp4` 文件和对应过期记录，不清理 `storage/clips/`、`storage/snapshots/`、`storage/reference_images/`
+- 清理时删除过期录像文件，但保留数据库 `recordings` 记录并将其 `status` 更新为 `deleted`；默认查询不返回已删除记录
+- 录像与片段文件只通过后台接口访问，后台校验路径必须位于 `storage_dir` 对应子目录内，不暴露服务器任意路径
 
 ## 码率与容量
 

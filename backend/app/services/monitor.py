@@ -14,6 +14,7 @@ from .event_engine import (
     detect_activity_drop,
     detect_inactivity,
 )
+from .recording_manager import run_recording_cleanup
 from .settings_manager import get_settings
 
 MS_PER_DAY = 24 * 3600 * 1000
@@ -208,3 +209,19 @@ async def monitor_loop(interval_s: float = 10.0) -> None:
             await asyncio.to_thread(run_monitor_cycle)
         except Exception:
             continue
+
+
+def run_recording_cleanup_cycle() -> None:
+    from ..database import SessionLocal
+
+    with SessionLocal() as db:
+        run_recording_cleanup(db, _now_ms())
+
+
+async def recording_cleanup_loop(interval_s: float = 3600.0) -> None:
+    while True:
+        try:
+            await asyncio.to_thread(run_recording_cleanup_cycle)
+        except Exception:
+            pass
+        await asyncio.sleep(interval_s)

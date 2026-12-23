@@ -10,7 +10,7 @@ from .mqtt_client import start_mqtt_client, stop_mqtt_client
 from .routers import activity, alerts, cameras, cats, devices, events, health, recordings, telemetry, ws
 from .routers import settings as settings_router
 from .seed import seed_demo_data
-from .services.monitor import monitor_loop
+from .services.monitor import monitor_loop, recording_cleanup_loop
 
 
 @asynccontextmanager
@@ -20,12 +20,14 @@ async def lifespan(app: FastAPI):
         seed_demo_data(db)
     start_mqtt_client()
     monitor_task = asyncio.create_task(monitor_loop())
+    cleanup_task = asyncio.create_task(recording_cleanup_loop())
     try:
         yield
     finally:
         monitor_task.cancel()
+        cleanup_task.cancel()
         with suppress(asyncio.CancelledError):
-            await monitor_task
+            await asyncio.gather(monitor_task, cleanup_task)
         stop_mqtt_client()
 
 

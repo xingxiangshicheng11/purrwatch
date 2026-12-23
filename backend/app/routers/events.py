@@ -1,11 +1,13 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import Event
 from ..schemas import EventOut
+from ..services.recording_manager import resolve_storage_file
 
 router = APIRouter(prefix="/api/events", tags=["events"])
 
@@ -55,9 +57,25 @@ def get_event_clip(event_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="event not found")
     if not event.clip_path:
         raise HTTPException(status_code=404, detail="clip not available for this event")
+    clip_file = resolve_storage_file(event.clip_path, allowed_subdirs=("clips",))
+    available = clip_file is not None
     return {
         "event_id": event.id,
         "clip_path": event.clip_path,
-        "available": False,
-        "message": "framework demo: real clip not generated yet",
+        "available": available,
+        "clip_url": f"/api/events/{event.id}/clip/file" if available else None,
+        "message": "clip ready" if available else "clip file not found",
     }
+
+
+@router.get("/{event_id}/clip/file")
+def get_event_clip_file(event_id: str, db: Session = Depends(get_db)):
+    event = db.get(Event, event_id)
+    if not event:
+        raise HTTPException(status_code=404, detail="event not found")
+    if not event.clip_path:
+        raise HTTPException(status_code=404, detail="clip not available for this event")
+    clip_file = resolve_storage_file(event.clip_path, allowed_subdirs=("clips",))
+    if clip_file is None:
+        raise HTTPException(status_code=404, detail="clip file not found")
+    return FileResponse(path=clip_file, media_type="video/mp4")
