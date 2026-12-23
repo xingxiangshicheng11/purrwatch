@@ -52,6 +52,14 @@
 
 事件响应字段：`id`、`camera_id`、`type`、`category`、`cat_id`、`identity`、`confidence`、`start_ts_ms`、`end_ts_ms`、`weight_change_g`、`clip_path`、`meta`。
 
+## 事件融合与关注提醒约定
+
+- 后台根据 `pet/ai/{camera}/zone` 的进入/离开事件记录活动记录（`activity_records`），保存区域、猫身份与停留时长。
+- 疑似水盆倾倒：水盆区域离开事件期间水盆重量下降 ≥ 100g 时，生成 `event_type=anomaly_bowl_tipped`、`category=anomaly` 事件，并生成 `critical` 告警“疑似水盆倾倒”；该次不再生成疑似饮水事件。
+- 长时间未检测到活动：最近一次活动（活动记录或事件）距今 ≥ 6 小时时，生成 `warning` 告警“长时间未检测到活动”；同一次无活动期间不重复告警，有新活动后重新计时。
+- 活动量明显下降：最近 24 小时活动次数 ≤ 前 7 天日均活动次数 × 50% 时，生成 `warning` 告警“活动量明显下降”；近 7 天日均活动次数为 0 时不提醒，24 小时内不重复告警。
+- 上述关注提醒仅作为日常关注提示，不作为疾病诊断结论。
+
 ## 遥测与历史曲线
 
 | 方法 | 路径 | 说明 |

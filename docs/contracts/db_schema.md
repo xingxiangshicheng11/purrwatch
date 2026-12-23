@@ -102,6 +102,21 @@
 | meta | JSON/TEXT | 附加信息 |
 | created_ts_ms | INTEGER | 入库时间 |
 
+## activity_records
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 自增 ID |
+| camera_id | TEXT | 摄像头 ID |
+| zone | TEXT | 活动区域：`food` / `water` / `forbidden` |
+| cat_id | TEXT | 猫 ID，可空；身份不确定时为 NULL |
+| identity | TEXT | `confirmed` / `uncertain` |
+| track_id | TEXT | AI 跟踪 ID，可空 |
+| enter_ts_ms | INTEGER | 进入区域时间 |
+| leave_ts_ms | INTEGER | 离开区域时间，可空（进行中或异常中断时为空） |
+| duration_s | FLOAT | 停留时长（秒），可空 |
+| created_ts_ms | INTEGER | 入库时间 |
+
 ## recordings
 
 | 字段 | 类型 | 说明 |
