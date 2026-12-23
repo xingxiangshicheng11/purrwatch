@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import settings
@@ -24,6 +24,13 @@ def get_db():
         db.close()
 
 
+def _ensure_device_columns() -> None:
+    columns = {column["name"] for column in inspect(engine).get_columns("devices")}
+    if "last_seen_ts_ms" not in columns:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE devices ADD COLUMN last_seen_ts_ms INTEGER"))
+
+
 def init_db() -> None:
     settings.db_path.parent.mkdir(parents=True, exist_ok=True)
     for sub in ("recordings", "clips", "snapshots", "reference_images"):
@@ -31,3 +38,4 @@ def init_db() -> None:
     from . import models  # noqa: F401  # ensure models are registered before create_all
 
     Base.metadata.create_all(bind=engine)
+    _ensure_device_columns()

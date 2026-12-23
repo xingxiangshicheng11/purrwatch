@@ -339,17 +339,77 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     return event
 
 
+def ingest_sensor_status(db: Session, payload: dict[str, Any]) -> Optional[SensorNode]:
+    node_id = str(payload.get("node_id") or "")
+    if not node_id:
+        return None
+    now = _now_ms()
+    ts_ms = int(payload.get("ts_ms") or now)
+    online = bool(payload.get("online", True))
+    node = db.get(SensorNode, node_id)
+    was_online = bool(node.online) if node is not None else False
+    if node is None:
+        node = SensorNode(
+            node_id=node_id,
+            online=online,
+            last_seen_ts_ms=ts_ms if online else None,
+            sampling_mode="normal",
+            updated_ts_ms=now,
+        )
+        db.add(node)
+    else:
+        node.online = online
+        if online:
+            node.last_seen_ts_ms = ts_ms
+        node.updated_ts_ms = now
+    alert = None
+    if not online and was_online:
+        alert = Alert(
+            event_id=None,
+            level="warning",
+            title="传感器离线",
+            message=f"传感器节点 {node_id} 上报离线或连接断开",
+            created_ts_ms=now,
+            read=False,
+        )
+        db.add(alert)
+    db.commit()
+    db.refresh(node)
+    if alert is not None:
+        db.refresh(alert)
+        _broadcast_alert(alert)
+    return node
+
+
 def ingest_device_state(db: Session, payload: dict[str, Any]) -> Optional[Device]:
     device_id = str(payload.get("device_id") or "")
     device = db.get(Device, device_id)
     if not device:
         return None
+    now = _now_ms()
+    ts_ms = int(payload.get("ts_ms") or now)
+    was_online = bool(device.online)
     if "online" in payload:
         device.online = bool(payload.get("online"))
     if isinstance(payload.get("state"), dict):
         device.state = dict(payload["state"])
+    device.last_seen_ts_ms = ts_ms
+    alert = None
+    if "online" in payload and not device.online and was_online:
+        alert = Alert(
+            event_id=None,
+            level="warning",
+            title="智能设备离线",
+            message=f"设备 {device.name}（{device.id}）上报离线",
+            created_ts_ms=now,
+            read=False,
+        )
+        db.add(alert)
     db.commit()
     db.refresh(device)
+    if alert is not None:
+        db.refresh(alert)
+        _broadcast_alert(alert)
     manager.broadcast_sync(
         {"type": "device_state", "data": {"device_id": device.id, "online": device.online, "state": device.state}}
     )
@@ -363,7 +423,10 @@ def ingest_device_ack(db: Session, payload: dict[str, Any]) -> Optional[ControlC
     command = db.query(ControlCommand).filter(ControlCommand.command_id == command_id).first()
     if not command:
         return None
-    status = str(payload.get("status") or "failed")
+    if command.acked_ts_ms is not None and command.status in {"success", "failed"}:
+        return command
+    raw_status = str(payload.get("status") or "failed").strip().lower()
+    status = raw_status if raw_status in {"success", "failed"} else "failed"
     command.status = status
     command.message = str(payload.get("message") or command.message or "")
     command.acked_ts_ms = int(payload.get("ts_ms") or _now_ms())

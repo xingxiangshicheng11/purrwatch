@@ -75,7 +75,7 @@
 |---|---|---|
 | GET | `/api/devices` | 设备列表，包含在线状态、`state` 和授权状态 |
 | PATCH | `/api/devices/{device_id}/authorization` | 设置自动控制授权，body: `{"authorized": true}` |
-| POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；返回指令状态与回执 |
+| POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；MQTT 启用时发布控制指令并先返回 `pending`，收到回执后更新为 `success`/`failed`；MQTT 未启用时保持演示模式立即成功 |
 | GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录、执行回执与失败信息 |
 | PATCH | `/api/devices/{device_id}/limits` | 设置现有智能宠物设备操作限制，body 示例：`{"daily_operation_limit": 5, "single_feed_limit": 1}`；超限指令拒绝并返回失败原因 |
 | GET | `/api/auto-rules` | 自动控制规则列表 |
@@ -84,6 +84,8 @@
 | DELETE | `/api/auto-rules/{rule_id}` | 删除自动控制规则 |
 
 自动控制执行约定：系统默认不自动控制设备；只有设备已获得自动控制授权且规则启用时才执行规则；取消授权后立即停止自动控制。现有智能出粮器/饮水机等设备的指令执行前必须校验操作限制（每日操作次数、单次出粮量/出水量等），超限拒绝并记录失败原因。
+
+离线检测约定：后台按设置项 `offline_threshold_s` 定时检查传感器节点与智能设备的最近上报时间，超时后标记离线并生成离线告警（同一次离线不重复告警）；收到 `pet/sensor/{node}/status` 的离线状态或设备状态上报 `online: false` 时也立即标记离线并告警。前端可通过 WebSocket 收到 `alert` 与 `device_state` 推送。
 
 ## 设置与 ROI 配置
 
