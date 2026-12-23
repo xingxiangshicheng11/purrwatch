@@ -37,3 +37,14 @@ Thumbs.db
 
 # Locally built firmware artifacts
 firmware/bearpi-hm-nano2/build/
+
+# AI model weights & local media assets (keep clips_index.csv / README / .gitkeep)
+ai-service/weights/
+ai-service/assets/**/*.mp4
+ai-service/assets/**/*.avi
+ai-service/assets/**/*.mov
+ai-service/assets/**/*.mkv
+ai-service/assets/**/*.jpg
+ai-service/assets/**/*.jpeg
+ai-service/assets/**/*.png
+ai-service/outputs/

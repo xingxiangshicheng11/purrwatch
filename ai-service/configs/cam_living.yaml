@@ -1,0 +1,102 @@
+# ============================================================
+# PurrWatch AI 视觉服务配置模板 —— 摄像头 cam_living（客厅活动区，第 2 台摄像头示例）
+# 与 cam_bowls.yaml 字段完全一致；此配置无食盆/水盆联动，只做活动、禁入与异常规则。
+# ============================================================
+version: 1
+
+camera_id: cam_living
+camera_name: "客厅活动区"
+# 真摄像头 RTSP 地址占位：网线直连静态 IP 后按实际地址修改
+source: "rtsp://192.168.10.12:554/Streaming/Channels/101"
+source_type: rtsp
+realtime: true
+rtsp_transport: tcp
+
+model:
+  weights: "weights/yolo11n.pt"
+  device: cuda
+  imgsz: 640
+  conf: 0.30
+  iou: 0.50
+  max_det: 20
+  classes: [15]
+  min_box_px: 24
+
+inference:
+  infer_fps: 2                    # 第 2 路可略降，3 路并发时保持每路 2~3 FPS
+  tracker: "bytetrack.yaml"
+
+zones:
+  # 示例：厨房门口禁入区（按实际画面修改）
+  forbidden:
+    - [0.75, 0.55]
+    - [0.98, 0.55]
+    - [0.98, 0.95]
+    - [0.75, 0.95]
+
+zone_rules:
+  anchor: bottom_center
+  enter_confirm_s: 0.6
+  leave_grace_s: 1.2
+  track_lost_s: 3.0
+  emit_leave_on_lost: true
+
+feeding:
+  enabled: false                  # 本摄像头不负责进食饮水联动
+  zones: {}
+  min_dwell_s: 5
+  confidence_weight: 0.5
+
+identity:
+  enabled: false
+  gallery_dir: "assets/refs"
+  model: "resnet50"
+  embedding_dim: 2048
+  top1_threshold: 0.75
+  margin: 0.08
+  min_frames: 5
+  ema_alpha: 0.3
+  min_box_px: 48
+  blur_laplacian_min: 40.0
+  shared_zone_policy: uncertain
+
+anomalies:
+  cooldown_s: 60
+  zone_intrusion:
+    enabled: true
+    zones: [forbidden]
+    min_dwell_s: 1.0
+  prolonged_stay:
+    enabled: true
+    radius_norm: 0.05
+    duration_s: 600
+  cat_conflict:
+    enabled: true
+    min_cats: 2
+    max_centroid_dist_norm: 0.18
+    min_speed_norm: 0.15
+    duration_s: 2.0
+  abnormal_activity:
+    enabled: true
+    speed_norm: 0.35
+    duration_s: 1.5
+
+mqtt:
+  enabled: true
+  host: "127.0.0.1"
+  port: 1883
+  username: null
+  password: null
+  client_id: "purrwatch-ai-cam_living"
+  qos: 1
+  keepalive: 30
+  retain: false
+  topics:
+    zone: "pet/ai/{camera_id}/zone"
+    event: "pet/ai/{camera_id}/event"
+
+output:
+  jsonl_path: null
+  annotated_video: null
+  snapshot_dir: null
+  log_level: INFO

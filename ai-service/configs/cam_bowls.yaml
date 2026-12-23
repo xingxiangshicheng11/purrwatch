@@ -1,0 +1,119 @@
+# ============================================================
+# PurrWatch AI 视觉服务配置模板 —— 摄像头 cam_bowls（食盆/水盆区）
+# 每路摄像头一份配置，复制后修改 camera_id / source / zones 即可。
+# 坐标统一使用归一化值（0~1，原点左上角），换分辨率无需改配置。
+# ============================================================
+version: 1
+
+camera_id: cam_bowls
+camera_name: "食盆/水盆区"
+# 测试阶段填本地视频（相对 ai-service/ 或绝对路径）；接真摄像头时改为 rtsp://<user>:<pwd>@<ip>:554/...
+source: "assets/videos/C001_single_cat_eat.mp4"
+source_type: file            # file | rtsp
+realtime: true               # 文件源按原速播放，模拟实时；离线跑评测时用 --realtime false 覆盖
+rtsp_transport: tcp          # source_type=rtsp 时生效
+
+model:
+  weights: "weights/yolo11n.pt"   # 可选 yolo11s.pt；权重文件不入库
+  device: cuda                    # cuda | cpu
+  imgsz: 640
+  conf: 0.30
+  iou: 0.50
+  max_det: 20
+  classes: [15]                   # COCO 类别 id：cat = 15，只检测猫
+  min_box_px: 24                  # 小于该像素（原图尺度）的框视为误检丢弃
+
+inference:
+  infer_fps: 3                    # 每路每秒抽帧推理次数，建议 2~5，按 GPU/多路并发情况调整
+  tracker: "bytetrack.yaml"       # Ultralytics 内置 ByteTrack 配置；每路摄像头独立 tracker 状态
+
+# 区域 ROI：归一化多边形顶点 [x, y]，按顺序首尾相连；区域名需与契约一致：food / water / forbidden
+# 当前坐标为示例占位，接入真实画面后按实际碗位修改
+zones:
+  food:
+    - [0.10, 0.55]
+    - [0.40, 0.55]
+    - [0.42, 0.95]
+    - [0.08, 0.95]
+  water:
+    - [0.55, 0.55]
+    - [0.85, 0.55]
+    - [0.88, 0.95]
+    - [0.52, 0.95]
+  forbidden:
+    - [0.70, 0.05]
+    - [0.98, 0.05]
+    - [0.98, 0.40]
+    - [0.70, 0.40]
+
+zone_rules:
+  anchor: bottom_center           # 判定点：bottom_center（猫框底边中点，适合地面碗位）| center（框中心）
+  enter_confirm_s: 0.6            # 连续在区域内达到该时长才确认 enter，防止边界抖动
+  leave_grace_s: 1.2              # 离开区域超过该时长才确认 leave，防止遮挡/漏检造成假离开
+  track_lost_s: 3.0               # 轨迹连续丢失超过该时长则清理该 track 状态
+  emit_leave_on_lost: true        # track 丢失时补发未关闭区域的 leave 事件
+
+# 疑似进食/饮水：离开区域时生成候选事件；weight_change_g 由后台结合称重遥测回填，AI 固定输出 null
+feeding:
+  enabled: true
+  zones:
+    food: suspected_eating        # zone -> 候选事件类型
+    water: suspected_drinking
+  min_dwell_s: 5                  # 区域内停留不足该时长不生成事件（过滤路过）
+  confidence_weight: 0.5          # 置信度 = 检测置信度均值 * confidence_weight + 停留时长因子 * (1 - confidence_weight)
+
+# 个体识别原型（P3 启用）：未启用时所有事件输出 cat_id=unknown、identity=uncertain
+identity:
+  enabled: false
+  gallery_dir: "assets/refs"      # 读取 {gallery_dir}/{cat_id}/*.jpg|png，只读，不修改
+  model: "resnet50"               # 外观特征模型：resnet50 | osnet_x0_25（P3 定版）
+  embedding_dim: 2048
+  top1_threshold: 0.75            # top1 相似度 >= 该值才可能确认
+  margin: 0.08                    # 且 top1 - top2 >= 该值才可能确认
+  min_frames: 5                   # 同一 track 累计有效特征帧数达到后才确认
+  ema_alpha: 0.3                  # 同一 track 特征向量的 EMA 平滑系数
+  min_box_px: 48                  # 猫框小于该像素不做身份判定（直接 unknown）
+  blur_laplacian_min: 40.0        # 模糊度低于该值不做身份判定（直接 unknown）
+  shared_zone_policy: uncertain   # 同一区域同时 >=2 只猫时强制 cat_id=unknown / identity=uncertain
+
+# 异常规则（全部标注为“疑似/需关注”，不作为疾病诊断；阈值待素材标定后调整）
+anomalies:
+  cooldown_s: 60                  # 同类异常事件的最短重复上报间隔
+  zone_intrusion:                 # 进入禁入区
+    enabled: true
+    zones: [forbidden]
+    min_dwell_s: 1.0
+  prolonged_stay:                 # 疑似被困：质心在小范围内长时间停留
+    enabled: true
+    radius_norm: 0.05             # 允许的活动半径（按画面宽度归一化）
+    duration_s: 600               # 持续停留阈值（秒），测试可临时调小
+  cat_conflict:                   # 多猫明显冲突：>=2 只猫近距离 + 持续运动
+    enabled: true
+    min_cats: 2
+    max_centroid_dist_norm: 0.18  # 两猫质心距离阈值（按画面宽度归一化）
+    min_speed_norm: 0.15          # 速度阈值（画面宽度/秒）
+    duration_s: 2.0
+  abnormal_activity:              # 异常剧烈活动：单只猫速度持续超阈值
+    enabled: true
+    speed_norm: 0.35              # 速度阈值（画面宽度/秒）
+    duration_s: 1.5
+
+mqtt:
+  enabled: true                   # --dry-run / --jsonl 模式下不连接 Broker
+  host: "127.0.0.1"
+  port: 1883
+  username: null
+  password: null
+  client_id: "purrwatch-ai-cam_bowls"   # 必须全局唯一；多实例部署时每路一个
+  qos: 1
+  keepalive: 30
+  retain: false
+  topics:
+    zone: "pet/ai/{camera_id}/zone"     # 契约见 docs/contracts/mqtt_topics.md
+    event: "pet/ai/{camera_id}/event"
+
+output:
+  jsonl_path: null                # 非空时同时落盘 JSONL，如 "outputs/cam_bowls.jsonl"
+  annotated_video: null           # 非空时输出标注视频，如 "outputs/cam_bowls_annotated.mp4"
+  snapshot_dir: null              # 非空时保存事件关键帧，如 "storage/snapshots/cam_bowls"
+  log_level: INFO

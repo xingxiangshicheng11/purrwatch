@@ -1,40 +1,144 @@
+"""猫检测 + 多目标跟踪（Ultralytics YOLO + ByteTrack）。
+
+- 只保留 COCO 类别 cat（id=15）的检测框
+- 每路摄像头使用独立的 Detector / YOLO 实例，避免 ByteTrack 的 track_id 串台
+- track_id 仅在单路摄像头、单次运行内有效；跨重启不保证一致
+"""
+
+from __future__ import annotations
+
+import logging
 from dataclasses import dataclass
+from typing import Any, Sequence
+
+logger = logging.getLogger(__name__)
+
+COCO_CAT_CLASS_ID = 15
 
 
 @dataclass
 class Detection:
-    bbox: tuple[float, float, float, float]
+    bbox: tuple[float, float, float, float]  # 原图像素坐标 x1, y1, x2, y2
     confidence: float
     track_id: int | None = None
     cat_id: str | None = None
 
 
 class Detector:
-    def __init__(self, model_path: str = "yolov8n.pt", device: str = "cuda"):
-        self.model_path = model_path
-        self.device = device
-        self._model = None
+    def __init__(
+        self,
+        weights: str = "weights/yolo11n.pt",
+        device: str | int = "cuda",
+        imgsz: int = 640,
+        conf: float = 0.30,
+        iou: float = 0.50,
+        max_det: int = 20,
+        classes: Sequence[int] = (COCO_CAT_CLASS_ID,),
+        min_box_px: float = 24,
+        tracker: str = "bytetrack.yaml",
+    ) -> None:
+        self.weights = weights
+        self.device = self._normalize_device(device)
+        self.imgsz = int(imgsz)
+        self.conf = float(conf)
+        self.iou = float(iou)
+        self.max_det = int(max_det)
+        self.classes = [int(c) for c in classes]
+        self.min_box_px = float(min_box_px)
+        self.tracker = tracker
+        self._model: Any = None
 
-    def load(self):
-        try:
-            from ultralytics import YOLO
-        except ImportError as exc:
-            raise RuntimeError(
-                "AI heavy dependencies are not installed. Install ai-service/requirements-heavy.txt first."
-            ) from exc
-        self._model = YOLO(self.model_path)
+    @staticmethod
+    def _normalize_device(device: str | int) -> int | str:
+        if isinstance(device, int):
+            return device
+        if device == "cpu":
+            return "cpu"
+        if device == "cuda":
+            return 0
+        if device.startswith("cuda:"):
+            return int(device.split(":", 1)[1])
+        return device
+
+    def load(self) -> Any:
+        if self._model is None:
+            try:
+                from ultralytics import YOLO
+            except ImportError as exc:
+                raise RuntimeError(
+                    "AI heavy dependencies are not installed. Install ai-service/requirements-heavy.txt first."
+                ) from exc
+            logger.info("加载 YOLO 权重: %s (device=%s)", self.weights, self.device)
+            self._model = YOLO(self.weights)
         return self._model
 
-    def detect_cats(self, frame) -> list[Detection]:
-        if self._model is None:
-            self.load()
-        results = self._model.predict(frame, conf=0.25, verbose=False)
+    def track(self, frame: Any) -> list[Detection]:
+        """对单帧做检测 + ByteTrack 跟踪，返回带 track_id 的猫检测框。"""
+        model = self.load()
+        results = model.track(
+            frame,
+            persist=True,
+            classes=self.classes,
+            conf=self.conf,
+            iou=self.iou,
+            imgsz=self.imgsz,
+            max_det=self.max_det,
+            device=self.device,
+            tracker=self.tracker,
+            verbose=False,
+        )
         detections: list[Detection] = []
         for result in results:
-            for box in result.boxes:
-                cls_id = int(box.cls[0])
-                if result.names.get(cls_id) != "cat":
+            boxes = getattr(result, "boxes", None)
+            if boxes is None or len(boxes) == 0:
+                continue
+            xyxy = boxes.xyxy.detach().cpu().numpy()
+            confs = boxes.conf.detach().cpu().numpy()
+            ids = boxes.id.detach().cpu().numpy().astype(int) if boxes.id is not None else None
+            clss = boxes.cls.detach().cpu().numpy().astype(int) if boxes.cls is not None else None
+            for i, (x1, y1, x2, y2) in enumerate(xyxy):
+                if clss is not None and int(clss[i]) not in self.classes:
                     continue
-                x1, y1, x2, y2 = [float(v) for v in box.xyxy[0]]
-                detections.append(Detection(bbox=(x1, y1, x2, y2), confidence=float(box.conf[0])))
+                width, height = float(x2 - x1), float(y2 - y1)
+                if max(width, height) < self.min_box_px:
+                    continue
+                track_id = int(ids[i]) if ids is not None else None
+                detections.append(
+                    Detection(
+                        bbox=(float(x1), float(y1), float(x2), float(y2)),
+                        confidence=float(confs[i]),
+                        track_id=track_id,
+                    )
+                )
+        return detections
+
+    def detect_cats(self, frame: Any) -> list[Detection]:
+        """仅检测（不跟踪），保留给离线评测/调试使用。"""
+        model = self.load()
+        results = model.predict(
+            frame,
+            classes=self.classes,
+            conf=self.conf,
+            iou=self.iou,
+            imgsz=self.imgsz,
+            max_det=self.max_det,
+            device=self.device,
+            verbose=False,
+        )
+        detections: list[Detection] = []
+        for result in results:
+            boxes = getattr(result, "boxes", None)
+            if boxes is None or len(boxes) == 0:
+                continue
+            xyxy = boxes.xyxy.detach().cpu().numpy()
+            confs = boxes.conf.detach().cpu().numpy()
+            clss = boxes.cls.detach().cpu().numpy().astype(int) if boxes.cls is not None else None
+            for i, (x1, y1, x2, y2) in enumerate(xyxy):
+                if clss is not None and int(clss[i]) not in self.classes:
+                    continue
+                if max(float(x2 - x1), float(y2 - y1)) < self.min_box_px:
+                    continue
+                detections.append(
+                    Detection(bbox=(float(x1), float(y1), float(x2), float(y2)), confidence=float(confs[i]))
+                )
         return detections
