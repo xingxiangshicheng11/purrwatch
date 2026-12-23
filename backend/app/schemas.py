@@ -83,6 +83,39 @@ class TelemetryOut(ORMModel):
     sampling_mode: str
 
 
+class ActivityRecordOut(ORMModel):
+    id: int
+    camera_id: str
+    zone: str
+    cat_id: Optional[str] = None
+    identity: str
+    track_id: Optional[str] = None
+    enter_ts_ms: int
+    leave_ts_ms: Optional[int] = None
+    duration_s: Optional[float] = None
+    created_ts_ms: int
+
+
+class ActivityBucketOut(BaseModel):
+    bucket_start_ts_ms: int
+    bucket_end_ts_ms: int
+    count: int
+    total_duration_s: float
+    counts_by_zone: dict[str, int] = Field(default_factory=dict)
+    counts_by_cat: dict[str, int] = Field(default_factory=dict)
+
+
+class ActivitySummaryOut(BaseModel):
+    from_ts_ms: int
+    to_ts_ms: int
+    bucket: str
+    total_count: int
+    total_duration_s: float
+    counts_by_zone: dict[str, int] = Field(default_factory=dict)
+    counts_by_cat: dict[str, int] = Field(default_factory=dict)
+    buckets: list[ActivityBucketOut] = Field(default_factory=list)
+
+
 class RecordingOut(ORMModel):
     id: int
     camera_id: str

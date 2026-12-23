@@ -44,13 +44,30 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/events` | 事件列表，可按 `camera_id`、`category`、`event_type`、`limit` 过滤 |
+| GET | `/api/events` | 事件列表，可按 `camera_id`、`category`、`event_type`、`cat_id`、`from_ts_ms`、`to_ts_ms` 过滤，支持 `limit`、`offset` 分页 |
 | GET | `/api/events/{event_id}` | 事件详情 |
 | GET | `/api/events/{event_id}/clip` | 事件片段地址（演示阶段返回占位/404） |
 | GET | `/api/alerts` | 告警列表 |
 | POST | `/api/alerts/{alert_id}/read` | 标记告警已读 |
 
-事件响应字段：`id`、`camera_id`、`type`、`category`、`cat_id`、`identity`、`confidence`、`start_ts_ms`、`end_ts_ms`、`weight_change_g`、`clip_path`、`meta`。
+事件响应字段：`id`、`camera_id`、`event_type`、`category`、`cat_id`、`identity`、`confidence`、`start_ts_ms`、`end_ts_ms`、`weight_change_g`、`clip_path`、`meta`。
+
+`GET /api/events` 时间范围按“事件时间段与查询范围有交集”过滤：`end_ts_ms >= from_ts_ms` 且 `start_ts_ms <= to_ts_ms`；`from_ts_ms > to_ts_ms` 返回 `422`；结果按 `start_ts_ms` 倒序、`id` 倒序排列。
+
+## 活动记录与历史统计
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/activity/records` | 活动记录列表，可按 `camera_id`、`cat_id`、`zone`、`from_ts_ms`、`to_ts_ms` 过滤，支持 `limit`、`offset` 分页 |
+| GET | `/api/activity/summary` | 活动统计/趋势汇总，支持 `from_ts_ms`、`to_ts_ms`、`bucket=day\|hour`、`camera_id`、`cat_id`、`zone` |
+
+活动记录响应字段：`id`、`camera_id`、`zone`、`cat_id`、`identity`、`track_id`、`enter_ts_ms`、`leave_ts_ms`、`duration_s`、`created_ts_ms`。
+
+- `GET /api/activity/records` 时间范围按“活动时段与查询范围有交集”过滤，未离开的记录 `leave_ts_ms` 为 `null`；结果按 `enter_ts_ms` 倒序、`id` 倒序排列。
+- `GET /api/activity/summary` 不传时间范围时默认统计最近 7 天；`bucket` 默认 `day`，按 `enter_ts_ms` 落入的时间桶统计；`bucket` 数组会补齐没有活动的空桶。
+- 汇总响应字段：`from_ts_ms`、`to_ts_ms`、`bucket`、`total_count`、`total_duration_s`、`counts_by_zone`、`counts_by_cat`、`buckets`；每个桶包含 `bucket_start_ts_ms`、`bucket_end_ts_ms`、`count`、`total_duration_s`、`counts_by_zone`、`counts_by_cat`。
+- 时长 `total_duration_s` 只累加已有 `duration_s` 的记录，未结束记录不计入时长但计入次数；未知猫身份归类到 `counts_by_cat.unknown`。
+- `from_ts_ms > to_ts_ms` 返回 `422`；一次请求产生的桶数量超过 2000 时返回 `422`，请缩小时间范围或改用 `day` 桶。
 
 ## 事件融合与关注提醒约定
 
