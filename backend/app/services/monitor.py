@@ -4,7 +4,7 @@ import time
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import ActivityRecord, Alert, Device, Event, SensorNode
+from ..models import ActivityRecord, Alert, ControlCommand, Device, Event, SensorNode
 from ..ws_manager import manager
 from .event_engine import (
     ACTIVITY_BASELINE_DAYS,
@@ -35,6 +35,20 @@ def _broadcast_alert(alert: Alert) -> None:
                 "title": alert.title,
                 "message": alert.message,
                 "created_ts_ms": alert.created_ts_ms,
+            },
+        }
+    )
+
+
+def _broadcast_device_ack(command: ControlCommand) -> None:
+    manager.broadcast_sync(
+        {
+            "type": "device_ack",
+            "data": {
+                "command_id": command.command_id,
+                "device_id": command.device_id,
+                "status": command.status,
+                "message": command.message,
             },
         }
     )
@@ -102,6 +116,41 @@ def check_offline_devices(db: Session, now_ms: int, threshold_s: int) -> list[Al
                     "data": {"device_id": device.id, "online": device.online, "state": device.state},
                 }
             )
+    return alerts
+
+
+def check_command_ack_timeouts(db: Session, now_ms: int, timeout_s: int) -> list[Alert]:
+    cutoff_ms = now_ms - timeout_s * 1000
+    alerts: list[Alert] = []
+    timed_out: list[ControlCommand] = []
+    commands = (
+        db.query(ControlCommand)
+        .filter(ControlCommand.status == "pending", ControlCommand.issued_ts_ms <= cutoff_ms)
+        .all()
+    )
+    for command in commands:
+        command.status = "failed"
+        command.message = f"device ack timeout ({timeout_s}s)"
+        command.acked_ts_ms = now_ms
+        alert = Alert(
+            event_id=None,
+            level="warning",
+            title="智能设备控制失败",
+            message=f"设备 {command.device_id} 指令 {command.command} 执行超时：超过 {timeout_s} 秒未收到设备回执",
+            created_ts_ms=now_ms,
+            read=False,
+        )
+        db.add(alert)
+        alerts.append(alert)
+        timed_out.append(command)
+    if alerts:
+        db.commit()
+        for alert in alerts:
+            db.refresh(alert)
+            _broadcast_alert(alert)
+        for command in timed_out:
+            db.refresh(command)
+            _broadcast_device_ack(command)
     return alerts
 
 
@@ -194,12 +243,20 @@ def run_attention_checks(db: Session, now_ms: int | None = None) -> list[Alert]:
     return alerts
 
 
+def run_command_timeout_checks(db: Session, now_ms: int | None = None) -> list[Alert]:
+    now = int(now_ms if now_ms is not None else _now_ms())
+    values = get_settings(db)
+    timeout_s = int(values.get("command_ack_timeout_s", 30))
+    return check_command_ack_timeouts(db, now, timeout_s)
+
+
 def run_monitor_cycle() -> None:
     from ..database import SessionLocal
 
     with SessionLocal() as db:
         run_offline_checks(db)
         run_attention_checks(db)
+        run_command_timeout_checks(db)
 
 
 async def monitor_loop(interval_s: float = 10.0) -> None:
