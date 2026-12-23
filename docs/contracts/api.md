@@ -127,7 +127,7 @@
 | GET | `/api/settings` | 获取当前提醒阈值、设备离线阈值、录像保留天数（默认 7 天）、码率上限等设置 |
 | PUT / PATCH | `/api/settings` | 修改设置（温湿度范围、食水低重量提醒值、设备离线阈值、录像保留天数与码率上限等） |
 | GET | `/api/settings/roi?camera_id=` | 获取指定摄像头的食盆/水盆/禁区 ROI 配置 |
-| PUT | `/api/settings/roi` | 保存 ROI 配置；后台持久化后通知/供 AI 服务读取，AI 收到变更或轮询时刷新 ROI |
+| PUT | `/api/settings/roi` | 保存 ROI 配置；持久化成功后向 `pet/ai/{camera_id}/config/roi` 发布最新 ROI，MQTT 发布失败不影响保存；AI 也可轮询 `GET /api/settings/roi` 刷新 |
 
 ROI 配置示例：
 
