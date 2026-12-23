@@ -11,6 +11,7 @@
 | `pet/sensor/{node}/cmd/sampling` | 后台 → ESP32 | 采样模式指令 |
 | `pet/ai/{camera}/zone` | AI → 后台 | 猫进入/离开区域事件 |
 | `pet/ai/{camera}/event` | AI → 后台 | 疑似进食、疑似饮水、异常事件 |
+| `pet/ai/{camera}/config/roi` | 后台 → AI | ROI 配置变更通知，AI 收到后刷新区域配置 |
 | `pet/device/{device_id}/state` | 设备 → 后台 | 智能设备状态上报 |
 | `pet/device/{device_id}/command` | 后台 → 设备 | 手动/自动控制指令 |
 | `pet/device/{device_id}/ack` | 设备 → 后台 | 指令执行回执 |
@@ -102,6 +103,27 @@
 - 事件类型示例：`suspected_eating`、`suspected_drinking`、`cat_conflict`、`zone_intrusion`、`prolonged_stay`、`abnormal_activity`
 - 多猫共用容器或身份不确定时：`identity: uncertain`，`cat_id: unknown`
 - 异常事件统一作为“疑似/需关注”，不作为疾病诊断
+
+## AI ROI config
+
+后台保存 `PUT /api/settings/roi` 成功后发布最新 ROI；MQTT 发布失败不影响保存结果。
+
+```json
+{
+  "camera_id": "cam_bowls",
+  "ts_ms": 1797840000000,
+  "updated_ts_ms": 1797840000000,
+  "zones": {
+    "food": [0.1, 0.45, 0.35, 0.4],
+    "water": [0.55, 0.45, 0.35, 0.4],
+    "forbidden": []
+  }
+}
+```
+
+- AI 服务可订阅 `pet/ai/+/config/roi` 或单个摄像头主题，收到后刷新对应摄像头 ROI
+- AI 服务启动、断线重连或未收到推送时，可调用 `GET /api/settings/roi` 主动拉取配置
+- `zones` 结构与 `GET /api/settings/roi` 返回的 `zones` 一致
 
 ## 智能设备
 

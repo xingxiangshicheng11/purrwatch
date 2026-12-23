@@ -53,4 +53,18 @@ def write_roi(payload: ROIUpdate, db: Session = Depends(get_db)):
         row.updated_ts_ms = now
     db.commit()
     db.refresh(row)
+    try:
+        from ..mqtt_client import publish_message
+
+        publish_message(
+            f"pet/ai/{row.camera_id}/config/roi",
+            {
+                "camera_id": row.camera_id,
+                "ts_ms": now,
+                "updated_ts_ms": row.updated_ts_ms,
+                "zones": row.zones or {},
+            },
+        )
+    except Exception:
+        pass
     return ROIOut(camera_id=row.camera_id, zones=row.zones or {}, updated_ts_ms=row.updated_ts_ms)
