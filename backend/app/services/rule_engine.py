@@ -75,10 +75,18 @@ def _has_pending_command(db: Session, device_id: str) -> bool:
     )
 
 
-def execute_auto_rules(db: Session, values: dict[str, Any], now_ms: int | None = None) -> list[dict[str, Any]]:
+def execute_auto_rules(
+    db: Session,
+    values: dict[str, Any],
+    now_ms: int | None = None,
+    owner_id: int | None = None,
+) -> list[dict[str, Any]]:
     now = int(now_ms if now_ms is not None else time.time() * 1000)
     results: list[dict[str, Any]] = []
-    rules = db.query(AutoRule).order_by(AutoRule.id).all()
+    query = db.query(AutoRule)
+    if owner_id is not None:
+        query = query.filter(AutoRule.owner_id == owner_id)
+    rules = query.order_by(AutoRule.id).all()
     current_rule_ids = {rule.id for rule in rules}
     for rule_id in list(_rule_state):
         if rule_id not in current_rule_ids:

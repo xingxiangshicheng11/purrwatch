@@ -5,13 +5,14 @@ import pytest
 from sqlalchemy import func
 
 from app.database import SessionLocal, init_db
-from app.models import ActivityRecord, Alert, Event, SensorReading
+from app.models import ActivityRecord, Alert, Camera, Event, SensorReading
 from app.services import ingest, monitor
 from app.services.event_engine import (
     INACTIVITY_THRESHOLD_MS,
     detect_activity_drop,
     detect_water_bowl_tipped_in_zone,
 )
+from tests.helpers import demo_user_id
 
 MS_PER_DAY = 24 * 3600 * 1000
 
@@ -35,11 +36,29 @@ def alert_guard():
 def zone_env():
     camera_id = f"test-cam-{uuid.uuid4().hex[:8]}"
     node_id = f"test-node-{uuid.uuid4().hex[:8]}"
+    owner_id = demo_user_id()
+    with SessionLocal() as db:
+        db.add(
+            Camera(
+                id=camera_id,
+                owner_id=owner_id,
+                name="测试摄像头",
+                location="测试区域",
+                rtsp_url=None,
+                hls_url=None,
+                status="online",
+                created_ts_ms=int(time.time() * 1000),
+            )
+        )
+        db.commit()
     yield camera_id, node_id
     with SessionLocal() as db:
         db.query(Event).filter(Event.camera_id == camera_id).delete(synchronize_session=False)
         db.query(ActivityRecord).filter(ActivityRecord.camera_id == camera_id).delete(synchronize_session=False)
         db.query(SensorReading).filter(SensorReading.node_id == node_id).delete(synchronize_session=False)
+        camera = db.get(Camera, camera_id)
+        if camera is not None:
+            db.delete(camera)
         db.commit()
     for key in list(ingest._active_zones):
         if key[0] == camera_id:
@@ -49,7 +68,8 @@ def zone_env():
 @pytest.fixture
 def activity_camera():
     camera_id = f"test-cam-activity-{uuid.uuid4().hex[:8]}"
-    yield camera_id
+    owner_id = demo_user_id()
+    yield camera_id, owner_id
     with SessionLocal() as db:
         db.query(ActivityRecord).filter(ActivityRecord.camera_id == camera_id).delete(synchronize_session=False)
         db.commit()
@@ -160,11 +180,13 @@ def test_water_zone_small_drop_creates_no_event(zone_env):
 
 
 def test_inactivity_reminder_dedupe_and_recovery(activity_camera):
+    camera_id, owner_id = activity_camera
     base = int(time.time() * 1000)
     with SessionLocal() as db:
         db.add(
             ActivityRecord(
-                camera_id=activity_camera,
+                owner_id=owner_id,
+                camera_id=camera_id,
                 zone="food",
                 cat_id="cat_a",
                 identity="confirmed",
@@ -188,7 +210,8 @@ def test_inactivity_reminder_dedupe_and_recovery(activity_camera):
         new_activity_ts = first_check + 120_000
         db.add(
             ActivityRecord(
-                camera_id=activity_camera,
+                owner_id=owner_id,
+                camera_id=camera_id,
                 zone="food",
                 cat_id="cat_a",
                 identity="confirmed",
@@ -209,13 +232,15 @@ def test_inactivity_reminder_dedupe_and_recovery(activity_camera):
 
 
 def test_activity_drop_reminder_and_dedupe(activity_camera):
+    camera_id, owner_id = activity_camera
     base = int(time.time() * 1000)
     with SessionLocal() as db:
         for day in range(1, 8):
             ts = base - day * MS_PER_DAY - 3600_000
             db.add(
                 ActivityRecord(
-                    camera_id=activity_camera,
+                    owner_id=owner_id,
+                    camera_id=camera_id,
                     zone="food",
                     cat_id="cat_a",
                     identity="confirmed",
@@ -237,6 +262,7 @@ def test_activity_drop_reminder_and_dedupe(activity_camera):
 
 
 def test_activity_drop_does_not_alert_without_baseline_or_when_normal(activity_camera):
+    camera_id, owner_id = activity_camera
     base = int(time.time() * 1000)
     with SessionLocal() as db:
         assert monitor.check_activity_drop(db, base) == []
@@ -245,7 +271,8 @@ def test_activity_drop_does_not_alert_without_baseline_or_when_normal(activity_c
             ts = base - day * MS_PER_DAY - 3600_000
             db.add(
                 ActivityRecord(
-                    camera_id=activity_camera,
+                    owner_id=owner_id,
+                    camera_id=camera_id,
                     zone="food",
                     cat_id="cat_a",
                     identity="confirmed",
@@ -258,7 +285,8 @@ def test_activity_drop_does_not_alert_without_baseline_or_when_normal(activity_c
             )
         db.add(
             ActivityRecord(
-                camera_id=activity_camera,
+                owner_id=owner_id,
+                camera_id=camera_id,
                 zone="food",
                 cat_id="cat_a",
                 identity="confirmed",

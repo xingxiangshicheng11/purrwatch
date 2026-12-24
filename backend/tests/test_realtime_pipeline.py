@@ -10,6 +10,7 @@ from app.database import SessionLocal, init_db
 from app.models import Alert, ControlCommand, Device, SensorNode
 from app.services import device_manager, ingest
 from app.services.monitor import check_offline_devices, check_offline_sensor_nodes
+from tests.helpers import demo_user_id
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -45,6 +46,20 @@ def preserve_offline_state():
 @pytest.fixture
 def temp_node():
     node_id = f"test-node-{uuid.uuid4().hex[:8]}"
+    owner_id = demo_user_id()
+    now = int(time.time() * 1000)
+    with SessionLocal() as db:
+        db.add(
+            SensorNode(
+                node_id=node_id,
+                owner_id=owner_id,
+                online=True,
+                last_seen_ts_ms=0,
+                sampling_mode="normal",
+                updated_ts_ms=now,
+            )
+        )
+        db.commit()
     yield node_id
     with SessionLocal() as db:
         node = db.get(SensorNode, node_id)
@@ -56,11 +71,13 @@ def temp_node():
 @pytest.fixture
 def temp_device():
     device_id = f"test-device-{uuid.uuid4().hex[:8]}"
+    owner_id = demo_user_id()
     now = int(time.time() * 1000)
     with SessionLocal() as db:
         db.add(
             Device(
                 id=device_id,
+                owner_id=owner_id,
                 name="测试设备",
                 device_type="fan",
                 online=True,

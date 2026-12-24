@@ -8,22 +8,26 @@ from app import mqtt_client
 from app.database import SessionLocal
 from app.main import app
 from app.models import Camera, ROIConfig
+from tests.helpers import authenticate_demo, demo_user_id
 
 
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
+        authenticate_demo(test_client)
         yield test_client
 
 
 @pytest.fixture
 def temp_camera():
     camera_id = f"test-roi-cam-{uuid.uuid4().hex[:8]}"
+    owner_id = demo_user_id()
     now = int(time.time() * 1000)
     with SessionLocal() as db:
         db.add(
             Camera(
                 id=camera_id,
+                owner_id=owner_id,
                 name="ROI测试摄像头",
                 location="测试区域",
                 rtsp_url=None,

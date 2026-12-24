@@ -4,8 +4,9 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from ..auth import get_current_user
 from ..database import get_db
-from ..models import AutoRule, ControlCommand, Device, DeviceAuthorization, DeviceLimit
+from ..models import AutoRule, ControlCommand, Device, DeviceAuthorization, DeviceLimit, User
 from ..schemas import (
     AuthorizationUpdate,
     AutoRuleCreate,
@@ -51,15 +52,33 @@ def _generate_device_id(db: Session) -> str:
             return candidate
 
 
+def _get_owned_device(db: Session, device_id: str, user_id: int) -> Device:
+    device = db.get(Device, device_id)
+    if not device or device.owner_id != user_id:
+        raise HTTPException(status_code=404, detail="device not found")
+    return device
+
+
+def _get_owned_rule(db: Session, rule_id: int, user_id: int) -> AutoRule:
+    rule = db.get(AutoRule, rule_id)
+    if not rule or rule.owner_id != user_id:
+        raise HTTPException(status_code=404, detail="rule not found")
+    return rule
+
+
 @router.get("", response_model=list[DeviceOut])
-def list_devices(db: Session = Depends(get_db)):
-    devices = db.query(Device).order_by(Device.id).all()
+def list_devices(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    devices = db.query(Device).filter(Device.owner_id == current_user.id).order_by(Device.id).all()
     auths = {a.device_id: a for a in db.query(DeviceAuthorization).all()}
     return [_to_device_out(d, auths.get(d.id)) for d in devices]
 
 
 @router.post("", response_model=DeviceOut, status_code=201)
-def create_device(payload: DeviceCreate, db: Session = Depends(get_db)):
+def create_device(
+    payload: DeviceCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     name = _clean_required(payload.name, "name")
     device_type = _clean_required(payload.device_type, "device_type")
     device_id = payload.id or _generate_device_id(db)
@@ -68,6 +87,7 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db)):
     now = int(time.time() * 1000)
     device = Device(
         id=device_id,
+        owner_id=current_user.id,
         name=name,
         device_type=device_type,
         online=payload.online,
@@ -85,20 +105,25 @@ def create_device(payload: DeviceCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/{device_id}", response_model=DeviceOut)
-def get_device(device_id: str, db: Session = Depends(get_db)):
-    device = db.get(Device, device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="device not found")
+def get_device(
+    device_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    device = _get_owned_device(db, device_id, current_user.id)
     auth = db.get(DeviceAuthorization, device_id)
     return _to_device_out(device, auth)
 
 
 @router.put("/{device_id}", response_model=DeviceOut)
 @router.patch("/{device_id}", response_model=DeviceOut)
-def update_device(device_id: str, payload: DeviceUpdate, db: Session = Depends(get_db)):
-    device = db.get(Device, device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="device not found")
+def update_device(
+    device_id: str,
+    payload: DeviceUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    device = _get_owned_device(db, device_id, current_user.id)
     fields = payload.model_fields_set
     if "name" in fields and payload.name is not None:
         device.name = _clean_required(payload.name, "name")
@@ -117,10 +142,12 @@ def update_device(device_id: str, payload: DeviceUpdate, db: Session = Depends(g
 
 
 @router.delete("/{device_id}", status_code=204)
-def delete_device(device_id: str, db: Session = Depends(get_db)):
-    device = db.get(Device, device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="device not found")
+def delete_device(
+    device_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    device = _get_owned_device(db, device_id, current_user.id)
     db.query(AutoRule).filter(AutoRule.device_id == device_id).delete(synchronize_session=False)
     db.query(ControlCommand).filter(ControlCommand.device_id == device_id).delete(synchronize_session=False)
     db.query(DeviceLimit).filter(DeviceLimit.device_id == device_id).delete(synchronize_session=False)
@@ -131,10 +158,13 @@ def delete_device(device_id: str, db: Session = Depends(get_db)):
 
 
 @router.patch("/{device_id}/authorization", response_model=DeviceOut)
-def update_authorization(device_id: str, payload: AuthorizationUpdate, db: Session = Depends(get_db)):
-    device = db.get(Device, device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="device not found")
+def update_authorization(
+    device_id: str,
+    payload: AuthorizationUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    device = _get_owned_device(db, device_id, current_user.id)
     auth = db.get(DeviceAuthorization, device_id)
     if not auth:
         auth = DeviceAuthorization(
@@ -150,10 +180,12 @@ def update_authorization(device_id: str, payload: AuthorizationUpdate, db: Sessi
 
 
 @router.get("/{device_id}/limits", response_model=DeviceLimitOut)
-def get_device_limits(device_id: str, db: Session = Depends(get_db)):
-    device = db.get(Device, device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="device not found")
+def get_device_limits(
+    device_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _get_owned_device(db, device_id, current_user.id)
     row = db.get(DeviceLimit, device_id)
     if not row:
         return DeviceLimitOut(device_id=device_id, daily_operation_limit=None, single_feed_limit=None, updated_ts_ms=0)
@@ -166,10 +198,13 @@ def get_device_limits(device_id: str, db: Session = Depends(get_db)):
 
 
 @router.patch("/{device_id}/limits", response_model=DeviceLimitOut)
-def update_device_limits(device_id: str, payload: DeviceLimitUpdate, db: Session = Depends(get_db)):
-    device = db.get(Device, device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="device not found")
+def update_device_limits(
+    device_id: str,
+    payload: DeviceLimitUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _get_owned_device(db, device_id, current_user.id)
     row = db.get(DeviceLimit, device_id)
     now = int(time.time() * 1000)
     if not row:
@@ -196,10 +231,13 @@ def update_device_limits(device_id: str, payload: DeviceLimitUpdate, db: Session
 
 
 @router.post("/{device_id}/commands", response_model=CommandOut, status_code=201)
-def send_command(device_id: str, payload: CommandRequest, db: Session = Depends(get_db)):
-    device = db.get(Device, device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="device not found")
+def send_command(
+    device_id: str,
+    payload: CommandRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    device = _get_owned_device(db, device_id, current_user.id)
     command, ok, reason = execute_command(db, device, payload.command, payload.params, source="manual")
     if not ok:
         raise HTTPException(status_code=409, detail=reason)
@@ -207,13 +245,16 @@ def send_command(device_id: str, payload: CommandRequest, db: Session = Depends(
 
 
 @router.get("/{device_id}/commands", response_model=list[CommandOut])
-def list_commands(device_id: str, limit: int = 50, db: Session = Depends(get_db)):
-    device = db.get(Device, device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="device not found")
+def list_commands(
+    device_id: str,
+    limit: int = 50,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _get_owned_device(db, device_id, current_user.id)
     return (
         db.query(ControlCommand)
-        .filter(ControlCommand.device_id == device_id)
+        .filter(ControlCommand.device_id == device_id, ControlCommand.owner_id == current_user.id)
         .order_by(ControlCommand.issued_ts_ms.desc())
         .limit(limit)
         .all()
@@ -221,16 +262,21 @@ def list_commands(device_id: str, limit: int = 50, db: Session = Depends(get_db)
 
 
 @rules_router.get("", response_model=list[AutoRuleOut])
-def list_auto_rules(db: Session = Depends(get_db)):
-    return db.query(AutoRule).order_by(AutoRule.id).all()
+def list_auto_rules(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return db.query(AutoRule).filter(AutoRule.owner_id == current_user.id).order_by(AutoRule.id).all()
 
 
 @rules_router.post("", response_model=AutoRuleOut, status_code=201)
-def create_auto_rule(payload: AutoRuleCreate, db: Session = Depends(get_db)):
+def create_auto_rule(
+    payload: AutoRuleCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     device = db.get(Device, payload.device_id)
-    if not device:
+    if not device or device.owner_id != current_user.id:
         raise HTTPException(status_code=404, detail="device not found")
     rule = AutoRule(
+        owner_id=current_user.id,
         device_id=payload.device_id,
         description=payload.description,
         condition=payload.condition,
@@ -244,18 +290,22 @@ def create_auto_rule(payload: AutoRuleCreate, db: Session = Depends(get_db)):
 
 
 @rules_router.get("/{rule_id}", response_model=AutoRuleOut)
-def get_auto_rule(rule_id: int, db: Session = Depends(get_db)):
-    rule = db.get(AutoRule, rule_id)
-    if not rule:
-        raise HTTPException(status_code=404, detail="rule not found")
-    return rule
+def get_auto_rule(
+    rule_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return _get_owned_rule(db, rule_id, current_user.id)
 
 
 @rules_router.patch("/{rule_id}", response_model=AutoRuleOut)
-def update_auto_rule(rule_id: int, payload: AutoRuleUpdate, db: Session = Depends(get_db)):
-    rule = db.get(AutoRule, rule_id)
-    if not rule:
-        raise HTTPException(status_code=404, detail="rule not found")
+def update_auto_rule(
+    rule_id: int,
+    payload: AutoRuleUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rule = _get_owned_rule(db, rule_id, current_user.id)
     if "description" in payload.model_fields_set and payload.description is not None:
         rule.description = payload.description
     if "condition" in payload.model_fields_set and payload.condition is not None:
@@ -268,10 +318,12 @@ def update_auto_rule(rule_id: int, payload: AutoRuleUpdate, db: Session = Depend
 
 
 @rules_router.delete("/{rule_id}", status_code=204)
-def delete_auto_rule(rule_id: int, db: Session = Depends(get_db)):
-    rule = db.get(AutoRule, rule_id)
-    if not rule:
-        raise HTTPException(status_code=404, detail="rule not found")
+def delete_auto_rule(
+    rule_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rule = _get_owned_rule(db, rule_id, current_user.id)
     db.delete(rule)
     db.commit()
     return None

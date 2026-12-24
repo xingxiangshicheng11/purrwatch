@@ -2,6 +2,20 @@
 
 当前框架使用 SQLite（路径由 `PURRWATCH_DB_PATH` 控制，默认 `data/purrwatch.db`），后续可迁移 PostgreSQL。以下为表与主要字段约定。
 
+多用户隔离说明：`cats`、`cameras`、`devices`、`sensor_nodes`、`sensor_readings`、`events`、`activity_records`、`recordings`、`alerts`、`control_commands`、`auto_rules`、`roi_configs` 均包含 `owner_id` 字段指向所属用户；旧库启动时自动补列并把历史数据归属默认 `demo` 用户。
+
+## users
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 用户 ID |
+| username | TEXT UNIQUE | 登录用户名 |
+| password_hash | TEXT | 加盐密码哈希（PBKDF2-SHA256） |
+| role | TEXT | 角色，默认 `user`（预留给后续管理员扩展） |
+| created_ts_ms | INTEGER | 创建时间 |
+
+默认演示账号：`demo` / `demo123456`。
+
 ## cats
 
 | 字段 | 类型 | 说明 |
@@ -145,8 +159,8 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| key | TEXT PK | 设置分组键，当前固定为 `system` |
-| value | JSON | 设置项 JSON：温湿度上下限、食水低重量提醒值、离线阈值、录像保留天数、码率上限等 |
+| key | TEXT PK | 设置分组键：多用户下为 `user:{user_id}`；旧版 `system` 记录迁移给 `demo` 用户 |
+| value | JSON | 设置项 JSON：温湿度上下限、食水低重量提醒值、离线阈值、录像保留天数、码率上限等（每个用户独立） |
 | updated_ts_ms | INTEGER | 更新时间 |
 
 默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`command_ack_timeout_s=30`、`recording_retention_days=7`、`recording_bitrate_limit_mbps=3.0`。

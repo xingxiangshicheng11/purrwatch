@@ -4,51 +4,79 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from ..auth import get_current_user
 from ..database import get_db
-from ..models import Camera, ROIConfig
+from ..models import Camera, ROIConfig, User
 from ..schemas import ROIOut, ROIUpdate, SettingsOut, SettingsUpdate
 from ..services.settings_manager import get_settings, update_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 
+def _get_owned_camera(db: Session, camera_id: str, user_id: int) -> Camera:
+    camera = db.get(Camera, camera_id)
+    if not camera or camera.owner_id != user_id:
+        raise HTTPException(status_code=404, detail="camera not found")
+    return camera
+
+
 @router.get("", response_model=SettingsOut)
-def read_settings(db: Session = Depends(get_db)):
-    return get_settings(db)
+def read_settings(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return get_settings(db, user_id=current_user.id)
 
 
 @router.put("", response_model=SettingsOut)
 @router.patch("", response_model=SettingsOut)
-def write_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
+def write_settings(
+    payload: SettingsUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     updates = payload.model_dump(exclude_unset=True)
-    return update_settings(db, updates, int(time.time() * 1000))
+    return update_settings(db, updates, int(time.time() * 1000), user_id=current_user.id)
 
 
 @router.get("/roi", response_model=None)
-def get_roi(camera_id: Optional[str] = None, db: Session = Depends(get_db)):
+def get_roi(
+    camera_id: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     if camera_id:
-        camera = db.get(Camera, camera_id)
-        if not camera:
-            raise HTTPException(status_code=404, detail="camera not found")
+        _get_owned_camera(db, camera_id, current_user.id)
         row = db.get(ROIConfig, camera_id)
         if not row:
             return ROIOut(camera_id=camera_id, zones={}, updated_ts_ms=0)
         return ROIOut(camera_id=row.camera_id, zones=row.zones or {}, updated_ts_ms=row.updated_ts_ms)
-    rows = db.query(ROIConfig).order_by(ROIConfig.camera_id).all()
+    rows = (
+        db.query(ROIConfig)
+        .join(Camera, Camera.id == ROIConfig.camera_id)
+        .filter(Camera.owner_id == current_user.id)
+        .order_by(ROIConfig.camera_id)
+        .all()
+    )
     return [ROIOut(camera_id=row.camera_id, zones=row.zones or {}, updated_ts_ms=row.updated_ts_ms) for row in rows]
 
 
 @router.put("/roi", response_model=ROIOut)
-def write_roi(payload: ROIUpdate, db: Session = Depends(get_db)):
-    camera = db.get(Camera, payload.camera_id)
-    if not camera:
-        raise HTTPException(status_code=404, detail="camera not found")
+def write_roi(
+    payload: ROIUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _get_owned_camera(db, payload.camera_id, current_user.id)
     now = int(time.time() * 1000)
     row = db.get(ROIConfig, payload.camera_id)
     if not row:
-        row = ROIConfig(camera_id=payload.camera_id, zones=payload.zones, updated_ts_ms=now)
+        row = ROIConfig(
+            camera_id=payload.camera_id,
+            owner_id=current_user.id,
+            zones=payload.zones,
+            updated_ts_ms=now,
+        )
         db.add(row)
     else:
+        row.owner_id = current_user.id
         row.zones = payload.zones
         row.updated_ts_ms = now
     db.commit()

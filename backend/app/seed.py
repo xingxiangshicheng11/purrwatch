@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .models import (
+    ActivityRecord,
     Alert,
+    AppSetting,
     AutoRule,
     Camera,
     Cat,
@@ -18,26 +20,72 @@ from .models import (
     ROIConfig,
     SensorNode,
     SensorReading,
+    User,
 )
-from .services.settings_manager import ensure_default_settings
+from .services.auth import hash_password
+from .services.settings_manager import DEFAULT_SETTINGS, ensure_default_settings
+
+DEMO_USERNAME = "demo"
+DEMO_PASSWORD = "demo123456"
 
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _ensure_extended_defaults(db: Session, now: int) -> None:
-    ensure_default_settings(db, now)
-    if db.get(SensorNode, "bowls-01") is None:
+def _ensure_demo_user(db: Session, now: int) -> User:
+    user = db.query(User).filter(User.username == DEMO_USERNAME).first()
+    if user is None:
+        user = User(
+            username=DEMO_USERNAME,
+            password_hash=hash_password(DEMO_PASSWORD),
+            role="user",
+            created_ts_ms=now,
+        )
+        db.add(user)
+        db.flush()
+    return user
+
+
+def _backfill_owner_ids(db: Session, owner_id: int) -> None:
+    for model in (
+        Cat,
+        Camera,
+        Device,
+        SensorNode,
+        SensorReading,
+        Event,
+        ActivityRecord,
+        Recording,
+        Alert,
+        ControlCommand,
+        AutoRule,
+        ROIConfig,
+    ):
+        db.query(model).filter(model.owner_id.is_(None)).update({model.owner_id: owner_id}, synchronize_session=False)
+    legacy_settings = db.get(AppSetting, "system")
+    user_key = f"user:{owner_id}"
+    if legacy_settings is not None and db.get(AppSetting, user_key) is None:
+        value = legacy_settings.value if isinstance(legacy_settings.value, dict) else dict(DEFAULT_SETTINGS)
+        db.add(AppSetting(key=user_key, value=value, updated_ts_ms=legacy_settings.updated_ts_ms))
+
+
+def _ensure_extended_defaults(db: Session, now: int, owner_id: int) -> None:
+    ensure_default_settings(db, now, user_id=owner_id)
+    node = db.get(SensorNode, "bowls-01")
+    if node is None:
         db.add(
             SensorNode(
                 node_id="bowls-01",
+                owner_id=owner_id,
                 online=True,
                 last_seen_ts_ms=now,
                 sampling_mode="normal",
                 updated_ts_ms=now,
             )
         )
+    elif node.owner_id is None:
+        node.owner_id = owner_id
     default_rois = {
         "cam_bowls": {
             "food": [0.1, 0.45, 0.35, 0.4],
@@ -47,8 +95,11 @@ def _ensure_extended_defaults(db: Session, now: int) -> None:
         "cam_living": {"food": [], "water": [], "forbidden": []},
     }
     for camera_id, zones in default_rois.items():
-        if db.get(ROIConfig, camera_id) is None:
-            db.add(ROIConfig(camera_id=camera_id, zones=zones, updated_ts_ms=now))
+        row = db.get(ROIConfig, camera_id)
+        if row is None:
+            db.add(ROIConfig(camera_id=camera_id, owner_id=owner_id, zones=zones, updated_ts_ms=now))
+        elif row.owner_id is None:
+            row.owner_id = owner_id
     if db.get(DeviceLimit, "feeder_01") is None:
         db.add(
             DeviceLimit(
@@ -62,21 +113,29 @@ def _ensure_extended_defaults(db: Session, now: int) -> None:
 
 def seed_demo_data(db: Session) -> None:
     now = _now_ms()
+    demo_user = _ensure_demo_user(db, now)
+    owner_id = demo_user.id
     if db.query(Camera).count() > 0:
-        _ensure_extended_defaults(db, now)
+        _backfill_owner_ids(db, owner_id)
+        _ensure_extended_defaults(db, now, owner_id)
         db.commit()
         return
 
     cats = [
-        Cat(name="猫A", breed="橘猫", age=2, weight_kg=4.5, reference_images=[], created_ts_ms=now),
-        Cat(name="猫B", breed="奶牛猫", age=3, weight_kg=4.1, reference_images=[], created_ts_ms=now),
-        Cat(name="猫C", breed="三花猫", age=1, weight_kg=3.2, reference_images=[], created_ts_ms=now),
+        Cat(owner_id=owner_id, name="猫A", breed="橘猫", age=2, weight_kg=4.5, reference_images=[], created_ts_ms=now),
+        Cat(
+            owner_id=owner_id, name="猫B", breed="奶牛猫", age=3, weight_kg=4.1, reference_images=[], created_ts_ms=now
+        ),
+        Cat(
+            owner_id=owner_id, name="猫C", breed="三花猫", age=1, weight_kg=3.2, reference_images=[], created_ts_ms=now
+        ),
     ]
     db.add_all(cats)
 
     cameras = [
         Camera(
             id="cam_bowls",
+            owner_id=owner_id,
             name="食盆水盆区",
             location="餐厅食盆水盆附近",
             rtsp_url="rtsp://192.168.1.64:554/Streaming/Channels/101",
@@ -86,6 +145,7 @@ def seed_demo_data(db: Session) -> None:
         ),
         Camera(
             id="cam_living",
+            owner_id=owner_id,
             name="客厅活动区",
             location="客厅",
             rtsp_url="rtsp://192.168.1.65:554/Streaming/Channels/101",
@@ -99,6 +159,7 @@ def seed_demo_data(db: Session) -> None:
     devices = [
         Device(
             id="ac_living",
+            owner_id=owner_id,
             name="客厅空调",
             device_type="ac",
             online=True,
@@ -108,6 +169,7 @@ def seed_demo_data(db: Session) -> None:
         ),
         Device(
             id="fan_living",
+            owner_id=owner_id,
             name="客厅风扇",
             device_type="fan",
             online=True,
@@ -117,6 +179,7 @@ def seed_demo_data(db: Session) -> None:
         ),
         Device(
             id="humidifier_living",
+            owner_id=owner_id,
             name="加湿器",
             device_type="humidifier",
             online=False,
@@ -126,6 +189,7 @@ def seed_demo_data(db: Session) -> None:
         ),
         Device(
             id="feeder_01",
+            owner_id=owner_id,
             name="智能出粮器",
             device_type="pet_feeder",
             online=True,
@@ -135,6 +199,7 @@ def seed_demo_data(db: Session) -> None:
         ),
         Device(
             id="dispenser_01",
+            owner_id=owner_id,
             name="智能饮水机",
             device_type="water_fountain",
             online=True,
@@ -163,6 +228,7 @@ def seed_demo_data(db: Session) -> None:
         humidity = 48.0 + (i % 7) * 1.5
         readings.append(
             SensorReading(
+                owner_id=owner_id,
                 node_id="bowls-01",
                 ts_ms=ts,
                 food_g=round(food, 1),
@@ -192,6 +258,7 @@ def seed_demo_data(db: Session) -> None:
         end = start + duration_min * 60 * 1000
         return Event(
             id=event_id,
+            owner_id=owner_id,
             camera_id=camera_id,
             event_type=event_type,
             category=category,
@@ -302,6 +369,7 @@ def seed_demo_data(db: Session) -> None:
             start = end - 120 * 1000
             recordings.append(
                 Recording(
+                    owner_id=owner_id,
                     camera_id=cam_id,
                     file_path=f"storage/recordings/{cam_id}/{today}/{cam_id}_{i + 1}.mp4",
                     start_ts_ms=start,
@@ -314,6 +382,7 @@ def seed_demo_data(db: Session) -> None:
 
     alerts = [
         Alert(
+            owner_id=owner_id,
             event_id="evt-demo-0004",
             level="warning",
             title="室内温度过高",
@@ -322,6 +391,7 @@ def seed_demo_data(db: Session) -> None:
             read=False,
         ),
         Alert(
+            owner_id=owner_id,
             event_id="evt-demo-0005",
             level="critical",
             title="疑似水盆倾倒",
@@ -330,6 +400,7 @@ def seed_demo_data(db: Session) -> None:
             read=False,
         ),
         Alert(
+            owner_id=owner_id,
             event_id="evt-demo-0001",
             level="info",
             title="猫A疑似进食",
@@ -342,6 +413,7 @@ def seed_demo_data(db: Session) -> None:
 
     rules = [
         AutoRule(
+            owner_id=owner_id,
             device_id="ac_living",
             description="室内温度高于 30℃ 自动开启空调",
             condition={"metric": "temp_c", "operator": ">=", "value": 30, "action": "turn_on"},
@@ -349,6 +421,7 @@ def seed_demo_data(db: Session) -> None:
             created_ts_ms=now,
         ),
         AutoRule(
+            owner_id=owner_id,
             device_id="fan_living",
             description="室内温度高于 28℃ 自动开启风扇",
             condition={"metric": "temp_c", "operator": ">=", "value": 28, "action": "turn_on"},
@@ -360,6 +433,7 @@ def seed_demo_data(db: Session) -> None:
 
     db.add(
         ControlCommand(
+            owner_id=owner_id,
             command_id="cmd-demo-0001",
             device_id="ac_living",
             command="turn_off",
@@ -371,5 +445,5 @@ def seed_demo_data(db: Session) -> None:
         )
     )
 
-    _ensure_extended_defaults(db, now)
+    _ensure_extended_defaults(db, now, owner_id)
     db.commit()

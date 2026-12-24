@@ -6,22 +6,35 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from ..auth import get_current_user
 from ..config import settings
 from ..database import get_db
-from ..models import Cat
+from ..models import Cat, User
 from ..schemas import CatCreate, CatOut, CatRegisterOut, CatUpdate
 
 router = APIRouter(prefix="/api/cats", tags=["cats"])
 
 
+def _get_owned_cat(db: Session, cat_id: int, user_id: int) -> Cat:
+    cat = db.get(Cat, cat_id)
+    if not cat or cat.owner_id != user_id:
+        raise HTTPException(status_code=404, detail="cat not found")
+    return cat
+
+
 @router.get("", response_model=list[CatOut])
-def list_cats(db: Session = Depends(get_db)):
-    return db.query(Cat).order_by(Cat.id).all()
+def list_cats(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return db.query(Cat).filter(Cat.owner_id == current_user.id).order_by(Cat.id).all()
 
 
 @router.post("", response_model=CatOut, status_code=201)
-def create_cat(payload: CatCreate, db: Session = Depends(get_db)):
+def create_cat(
+    payload: CatCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     cat = Cat(
+        owner_id=current_user.id,
         name=payload.name,
         breed=payload.breed,
         age=payload.age,
@@ -36,19 +49,19 @@ def create_cat(payload: CatCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/{cat_id}", response_model=CatOut)
-def get_cat(cat_id: int, db: Session = Depends(get_db)):
-    cat = db.get(Cat, cat_id)
-    if not cat:
-        raise HTTPException(status_code=404, detail="cat not found")
-    return cat
+def get_cat(cat_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _get_owned_cat(db, cat_id, current_user.id)
 
 
 @router.put("/{cat_id}", response_model=CatOut)
 @router.patch("/{cat_id}", response_model=CatOut)
-def update_cat(cat_id: int, payload: CatUpdate, db: Session = Depends(get_db)):
-    cat = db.get(Cat, cat_id)
-    if not cat:
-        raise HTTPException(status_code=404, detail="cat not found")
+def update_cat(
+    cat_id: int,
+    payload: CatUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cat = _get_owned_cat(db, cat_id, current_user.id)
     for field in payload.model_fields_set:
         value = getattr(payload, field)
         if field == "name" and not value:
@@ -60,10 +73,8 @@ def update_cat(cat_id: int, payload: CatUpdate, db: Session = Depends(get_db)):
 
 
 @router.delete("/{cat_id}", status_code=204)
-def delete_cat(cat_id: int, db: Session = Depends(get_db)):
-    cat = db.get(Cat, cat_id)
-    if not cat:
-        raise HTTPException(status_code=404, detail="cat not found")
+def delete_cat(cat_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    cat = _get_owned_cat(db, cat_id, current_user.id)
     db.delete(cat)
     db.commit()
     folder = settings.storage_dir / "reference_images" / str(cat_id)
@@ -76,11 +87,10 @@ def delete_cat(cat_id: int, db: Session = Depends(get_db)):
 def upload_reference_images(
     cat_id: int,
     files: list[UploadFile] = File(...),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    cat = db.get(Cat, cat_id)
-    if not cat:
-        raise HTTPException(status_code=404, detail="cat not found")
+    cat = _get_owned_cat(db, cat_id, current_user.id)
     target_dir = settings.storage_dir / "reference_images" / str(cat_id)
     target_dir.mkdir(parents=True, exist_ok=True)
     saved: list[str] = []
@@ -100,10 +110,12 @@ def upload_reference_images(
 
 
 @router.post("/{cat_id}/register", response_model=CatRegisterOut)
-def register_cat_features(cat_id: int, db: Session = Depends(get_db)):
-    cat = db.get(Cat, cat_id)
-    if not cat:
-        raise HTTPException(status_code=404, detail="cat not found")
+def register_cat_features(
+    cat_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cat = _get_owned_cat(db, cat_id, current_user.id)
     count = len(cat.reference_images or [])
     status = "pending" if count == 0 else "accepted"
     message = (

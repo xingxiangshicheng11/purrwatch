@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from ..auth import get_current_user
 from ..database import get_db
-from ..models import ActivityRecord
+from ..models import ActivityRecord, User
 from ..schemas import ActivityBucketOut, ActivityRecordOut, ActivitySummaryOut
 from ..services.cat_refs import cat_id_aliases
 
@@ -29,14 +30,16 @@ def _validate_range(from_ts_ms: Optional[int], to_ts_ms: Optional[int]) -> tuple
 def _apply_filters(
     db: Session,
     query,
+    owner_id: int,
     camera_id: Optional[str],
     cat_id: Optional[str],
     zone: Optional[str],
 ):
+    query = query.filter(ActivityRecord.owner_id == owner_id)
     if camera_id:
         query = query.filter(ActivityRecord.camera_id == camera_id)
     if cat_id:
-        query = query.filter(ActivityRecord.cat_id.in_(cat_id_aliases(db, cat_id)))
+        query = query.filter(ActivityRecord.cat_id.in_(cat_id_aliases(db, cat_id, owner_id=owner_id)))
     if zone:
         query = query.filter(ActivityRecord.zone == zone)
     return query
@@ -61,11 +64,12 @@ def list_activity_records(
     to_ts_ms: Optional[int] = Query(default=None, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     if from_ts_ms is not None and to_ts_ms is not None and from_ts_ms > to_ts_ms:
         raise HTTPException(status_code=422, detail="from_ts_ms must be <= to_ts_ms")
-    query = _apply_filters(db, db.query(ActivityRecord), camera_id, cat_id, zone)
+    query = _apply_filters(db, db.query(ActivityRecord), current_user.id, camera_id, cat_id, zone)
     if from_ts_ms is not None:
         query = query.filter(or_(ActivityRecord.leave_ts_ms.is_(None), ActivityRecord.leave_ts_ms >= from_ts_ms))
     if to_ts_ms is not None:
@@ -81,6 +85,7 @@ def activity_summary(
     camera_id: Optional[str] = None,
     cat_id: Optional[str] = None,
     zone: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     resolved_from, resolved_to = _validate_range(from_ts_ms, to_ts_ms)
@@ -93,7 +98,7 @@ def activity_summary(
     if bucket_count > MAX_BUCKETS:
         raise HTTPException(status_code=422, detail="requested range produces too many buckets")
 
-    query = _apply_filters(db, db.query(ActivityRecord), camera_id, cat_id, zone)
+    query = _apply_filters(db, db.query(ActivityRecord), current_user.id, camera_id, cat_id, zone)
     records = (
         query.filter(
             ActivityRecord.enter_ts_ms >= resolved_from,

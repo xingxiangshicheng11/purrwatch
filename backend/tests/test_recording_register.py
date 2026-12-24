@@ -8,6 +8,7 @@ from app.config import settings
 from app.database import SessionLocal, init_db
 from app.main import app
 from app.models import Camera, ControlCommand, Device, Recording
+from tests.helpers import authenticate_demo, demo_user_id
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -18,17 +19,20 @@ def ensure_database():
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
+        authenticate_demo(test_client)
         yield test_client
 
 
 @pytest.fixture
 def camera_row():
     camera_id = f"test-reg-cam-{uuid.uuid4().hex[:8]}"
+    owner_id = demo_user_id()
     now = int(time.time() * 1000)
     with SessionLocal() as db:
         db.add(
             Camera(
                 id=camera_id,
+                owner_id=owner_id,
                 name="录像入库测试摄像头",
                 location="测试区域",
                 rtsp_url=None,

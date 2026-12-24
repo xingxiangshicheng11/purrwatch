@@ -5,8 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from ..auth import get_current_user
 from ..database import get_db
-from ..models import Camera, Recording
+from ..models import Camera, Recording, User
 from ..schemas import RecordingCreate, RecordingOut
 from ..services.recording_manager import resolve_storage_file, resolve_storage_path_in_subdir
 
@@ -35,9 +36,10 @@ def list_recordings(
     camera_id: Optional[str] = None,
     date: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     include_deleted: bool = False,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Recording)
+    query = db.query(Recording).filter(Recording.owner_id == current_user.id)
     if camera_id:
         query = query.filter(Recording.camera_id == camera_id)
     if not include_deleted:
@@ -55,11 +57,15 @@ def list_recordings(
 
 
 @router.post("", response_model=RecordingOut, status_code=201)
-def register_recording(payload: RecordingCreate, db: Session = Depends(get_db)):
+def register_recording(
+    payload: RecordingCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     if payload.end_ts_ms <= payload.start_ts_ms:
         raise HTTPException(status_code=422, detail="end_ts_ms must be greater than start_ts_ms")
     camera = db.get(Camera, payload.camera_id)
-    if not camera:
+    if not camera or camera.owner_id != current_user.id:
         raise HTTPException(status_code=404, detail="camera not found")
     resolved_path = resolve_storage_path_in_subdir(payload.file_path, allowed_subdirs=("recordings",))
     if resolved_path is None:
@@ -70,13 +76,18 @@ def register_recording(payload: RecordingCreate, db: Session = Depends(get_db)):
 
     record = (
         db.query(Recording)
-        .filter(Recording.camera_id == payload.camera_id, Recording.file_path == payload.file_path)
+        .filter(
+            Recording.owner_id == current_user.id,
+            Recording.camera_id == payload.camera_id,
+            Recording.file_path == payload.file_path,
+        )
         .first()
     )
     if record is None:
         record = (
             db.query(Recording)
             .filter(
+                Recording.owner_id == current_user.id,
                 Recording.camera_id == payload.camera_id,
                 Recording.start_ts_ms == payload.start_ts_ms,
                 Recording.end_ts_ms == payload.end_ts_ms,
@@ -85,6 +96,7 @@ def register_recording(payload: RecordingCreate, db: Session = Depends(get_db)):
         )
     if record is None:
         record = Recording(
+            owner_id=current_user.id,
             camera_id=payload.camera_id,
             file_path=payload.file_path,
             start_ts_ms=payload.start_ts_ms,
@@ -105,9 +117,13 @@ def register_recording(payload: RecordingCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/{recording_id}/file")
-def get_recording_file(recording_id: int, db: Session = Depends(get_db)):
+def get_recording_file(
+    recording_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     record = db.get(Recording, recording_id)
-    if not record or record.status == "deleted":
+    if not record or record.owner_id != current_user.id or record.status == "deleted":
         raise HTTPException(status_code=404, detail="recording not found")
     path = resolve_storage_file(record.file_path, allowed_subdirs=("recordings",))
     if path is None:

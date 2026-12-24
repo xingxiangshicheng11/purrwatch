@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app.database import SessionLocal, init_db
 from app.main import app
 from app.models import AutoRule, ControlCommand, Device, DeviceAuthorization, DeviceLimit
+from tests.helpers import authenticate_demo
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -16,6 +17,7 @@ def ensure_database():
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
+        authenticate_demo(test_client)
         yield test_client
 
 

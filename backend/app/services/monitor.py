@@ -4,7 +4,7 @@ import time
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import ActivityRecord, Alert, ControlCommand, Device, Event, SensorNode
+from ..models import ActivityRecord, Alert, ControlCommand, Device, Event, SensorNode, User
 from ..ws_manager import manager
 from .event_engine import (
     ACTIVITY_BASELINE_DAYS,
@@ -36,7 +36,8 @@ def _broadcast_alert(alert: Alert) -> None:
                 "message": alert.message,
                 "created_ts_ms": alert.created_ts_ms,
             },
-        }
+        },
+        alert.owner_id,
     )
 
 
@@ -50,21 +51,31 @@ def _broadcast_device_ack(command: ControlCommand) -> None:
                 "status": command.status,
                 "message": command.message,
             },
-        }
+        },
+        command.owner_id,
     )
 
 
-def check_offline_sensor_nodes(db: Session, now_ms: int, threshold_s: int) -> list[Alert]:
+def check_offline_sensor_nodes(
+    db: Session,
+    now_ms: int,
+    threshold_s: int,
+    owner_id: int | None = None,
+) -> list[Alert]:
     cutoff_ms = now_ms - threshold_s * 1000
     alerts: list[Alert] = []
     changed = False
-    nodes = db.query(SensorNode).filter(SensorNode.online.is_(True)).all()
+    query = db.query(SensorNode).filter(SensorNode.online.is_(True))
+    if owner_id is not None:
+        query = query.filter(SensorNode.owner_id == owner_id)
+    nodes = query.all()
     for node in nodes:
         if node.last_seen_ts_ms is None or node.last_seen_ts_ms >= cutoff_ms:
             continue
         node.online = False
         node.updated_ts_ms = now_ms
         alert = Alert(
+            owner_id=node.owner_id,
             event_id=None,
             level="warning",
             title="传感器离线",
@@ -83,17 +94,26 @@ def check_offline_sensor_nodes(db: Session, now_ms: int, threshold_s: int) -> li
     return alerts
 
 
-def check_offline_devices(db: Session, now_ms: int, threshold_s: int) -> list[Alert]:
+def check_offline_devices(
+    db: Session,
+    now_ms: int,
+    threshold_s: int,
+    owner_id: int | None = None,
+) -> list[Alert]:
     cutoff_ms = now_ms - threshold_s * 1000
     alerts: list[Alert] = []
     offline_devices: list[Device] = []
-    devices = db.query(Device).filter(Device.online.is_(True)).all()
+    query = db.query(Device).filter(Device.online.is_(True))
+    if owner_id is not None:
+        query = query.filter(Device.owner_id == owner_id)
+    devices = query.all()
     for device in devices:
         if device.last_seen_ts_ms is None or device.last_seen_ts_ms >= cutoff_ms:
             continue
         device.online = False
         offline_devices.append(device)
         alert = Alert(
+            owner_id=device.owner_id,
             event_id=None,
             level="warning",
             title="智能设备离线",
@@ -114,25 +134,33 @@ def check_offline_devices(db: Session, now_ms: int, threshold_s: int) -> list[Al
                 {
                     "type": "device_state",
                     "data": {"device_id": device.id, "online": device.online, "state": device.state},
-                }
+                },
+                device.owner_id,
             )
     return alerts
 
 
-def check_command_ack_timeouts(db: Session, now_ms: int, timeout_s: int) -> list[Alert]:
+def check_command_ack_timeouts(
+    db: Session,
+    now_ms: int,
+    timeout_s: int,
+    owner_id: int | None = None,
+) -> list[Alert]:
     cutoff_ms = now_ms - timeout_s * 1000
     alerts: list[Alert] = []
     timed_out: list[ControlCommand] = []
-    commands = (
-        db.query(ControlCommand)
-        .filter(ControlCommand.status == "pending", ControlCommand.issued_ts_ms <= cutoff_ms)
-        .all()
+    query = db.query(ControlCommand).filter(
+        ControlCommand.status == "pending", ControlCommand.issued_ts_ms <= cutoff_ms
     )
+    if owner_id is not None:
+        query = query.filter(ControlCommand.owner_id == owner_id)
+    commands = query.all()
     for command in commands:
         command.status = "failed"
         command.message = f"device ack timeout ({timeout_s}s)"
         command.acked_ts_ms = now_ms
         alert = Alert(
+            owner_id=command.owner_id if command.owner_id is not None else owner_id,
             event_id=None,
             level="warning",
             title="智能设备控制失败",
@@ -154,27 +182,42 @@ def check_command_ack_timeouts(db: Session, now_ms: int, timeout_s: int) -> list
     return alerts
 
 
-def latest_activity_ts_ms(db: Session, now_ms: int | None = None) -> int | None:
-    open_activity = db.query(ActivityRecord.id).filter(ActivityRecord.leave_ts_ms.is_(None)).first()
+def latest_activity_ts_ms(
+    db: Session,
+    now_ms: int | None = None,
+    owner_id: int | None = None,
+) -> int | None:
+    open_query = db.query(ActivityRecord.id).filter(ActivityRecord.leave_ts_ms.is_(None))
+    if owner_id is not None:
+        open_query = open_query.filter(ActivityRecord.owner_id == owner_id)
+    open_activity = open_query.first()
     now = int(now_ms if now_ms is not None else _now_ms())
     if open_activity is not None:
         return now
-    latest_activity = db.query(func.max(func.coalesce(ActivityRecord.leave_ts_ms, ActivityRecord.enter_ts_ms))).scalar()
-    latest_event = db.query(func.max(Event.end_ts_ms)).scalar()
+    activity_query = db.query(func.max(func.coalesce(ActivityRecord.leave_ts_ms, ActivityRecord.enter_ts_ms)))
+    event_query = db.query(func.max(Event.end_ts_ms))
+    if owner_id is not None:
+        activity_query = activity_query.filter(ActivityRecord.owner_id == owner_id)
+        event_query = event_query.filter(Event.owner_id == owner_id)
+    latest_activity = activity_query.scalar()
+    latest_event = event_query.scalar()
     candidates = [int(value) for value in (latest_activity, latest_event) if value is not None]
     return max(candidates) if candidates else None
 
 
-def check_inactivity(db: Session, now_ms: int) -> list[Alert]:
-    last_activity = latest_activity_ts_ms(db, now_ms)
+def check_inactivity(db: Session, now_ms: int, owner_id: int | None = None) -> list[Alert]:
+    last_activity = latest_activity_ts_ms(db, now_ms, owner_id=owner_id)
     if not detect_inactivity(last_activity, now_ms, INACTIVITY_THRESHOLD_MS):
         return []
     assert last_activity is not None
-    existing = db.query(Alert).filter(Alert.title == "长时间未检测到活动", Alert.created_ts_ms >= last_activity).first()
-    if existing is not None:
+    query = db.query(Alert).filter(Alert.title == "长时间未检测到活动", Alert.created_ts_ms >= last_activity)
+    if owner_id is not None:
+        query = query.filter(Alert.owner_id == owner_id)
+    if query.first() is not None:
         return []
     hours = INACTIVITY_THRESHOLD_MS // (3600 * 1000)
     alert = Alert(
+        owner_id=owner_id,
         event_id=None,
         level="warning",
         title="长时间未检测到活动",
@@ -189,31 +232,33 @@ def check_inactivity(db: Session, now_ms: int) -> list[Alert]:
     return [alert]
 
 
-def check_activity_drop(db: Session, now_ms: int) -> list[Alert]:
+def check_activity_drop(db: Session, now_ms: int, owner_id: int | None = None) -> list[Alert]:
     current_start_ms = now_ms - ACTIVITY_CURRENT_WINDOW_MS
     baseline_end_ms = current_start_ms
     baseline_start_ms = baseline_end_ms - ACTIVITY_BASELINE_DAYS * MS_PER_DAY
-    current_count = (
-        db.query(ActivityRecord)
-        .filter(ActivityRecord.enter_ts_ms >= current_start_ms, ActivityRecord.enter_ts_ms <= now_ms)
-        .count()
+    current_query = db.query(ActivityRecord).filter(
+        ActivityRecord.enter_ts_ms >= current_start_ms, ActivityRecord.enter_ts_ms <= now_ms
     )
-    baseline_total = (
-        db.query(ActivityRecord)
-        .filter(
-            ActivityRecord.enter_ts_ms >= baseline_start_ms,
-            ActivityRecord.enter_ts_ms < baseline_end_ms,
-        )
-        .count()
+    baseline_query = db.query(ActivityRecord).filter(
+        ActivityRecord.enter_ts_ms >= baseline_start_ms,
+        ActivityRecord.enter_ts_ms < baseline_end_ms,
     )
+    if owner_id is not None:
+        current_query = current_query.filter(ActivityRecord.owner_id == owner_id)
+        baseline_query = baseline_query.filter(ActivityRecord.owner_id == owner_id)
+    current_count = current_query.count()
+    baseline_total = baseline_query.count()
     baseline_daily = baseline_total / ACTIVITY_BASELINE_DAYS
     if not detect_activity_drop(current_count, baseline_daily, ACTIVITY_DROP_THRESHOLD_RATIO):
         return []
     dedupe_since = now_ms - ACTIVITY_CURRENT_WINDOW_MS
-    existing = db.query(Alert).filter(Alert.title == "活动量明显下降", Alert.created_ts_ms >= dedupe_since).first()
-    if existing is not None:
+    existing_query = db.query(Alert).filter(Alert.title == "活动量明显下降", Alert.created_ts_ms >= dedupe_since)
+    if owner_id is not None:
+        existing_query = existing_query.filter(Alert.owner_id == owner_id)
+    if existing_query.first() is not None:
         return []
     alert = Alert(
+        owner_id=owner_id,
         event_id=None,
         level="warning",
         title="活动量明显下降",
@@ -231,36 +276,50 @@ def check_activity_drop(db: Session, now_ms: int) -> list[Alert]:
     return [alert]
 
 
-def run_offline_checks(db: Session, now_ms: int | None = None) -> list[Alert]:
+def run_offline_checks(
+    db: Session,
+    now_ms: int | None = None,
+    owner_id: int | None = None,
+) -> list[Alert]:
     now = int(now_ms if now_ms is not None else _now_ms())
-    values = get_settings(db)
+    values = get_settings(db, user_id=owner_id)
     threshold_s = int(values.get("offline_threshold_s", 30))
-    alerts = check_offline_sensor_nodes(db, now, threshold_s)
-    alerts.extend(check_offline_devices(db, now, threshold_s))
+    alerts = check_offline_sensor_nodes(db, now, threshold_s, owner_id=owner_id)
+    alerts.extend(check_offline_devices(db, now, threshold_s, owner_id=owner_id))
     return alerts
 
 
-def run_attention_checks(db: Session, now_ms: int | None = None) -> list[Alert]:
+def run_attention_checks(
+    db: Session,
+    now_ms: int | None = None,
+    owner_id: int | None = None,
+) -> list[Alert]:
     now = int(now_ms if now_ms is not None else _now_ms())
-    alerts = check_inactivity(db, now)
-    alerts.extend(check_activity_drop(db, now))
+    alerts = check_inactivity(db, now, owner_id=owner_id)
+    alerts.extend(check_activity_drop(db, now, owner_id=owner_id))
     return alerts
 
 
-def run_command_timeout_checks(db: Session, now_ms: int | None = None) -> list[Alert]:
+def run_command_timeout_checks(
+    db: Session,
+    now_ms: int | None = None,
+    owner_id: int | None = None,
+) -> list[Alert]:
     now = int(now_ms if now_ms is not None else _now_ms())
-    values = get_settings(db)
+    values = get_settings(db, user_id=owner_id)
     timeout_s = int(values.get("command_ack_timeout_s", 30))
-    return check_command_ack_timeouts(db, now, timeout_s)
+    return check_command_ack_timeouts(db, now, timeout_s, owner_id=owner_id)
 
 
 def run_monitor_cycle() -> None:
     from ..database import SessionLocal
 
     with SessionLocal() as db:
-        run_offline_checks(db)
-        run_attention_checks(db)
-        run_command_timeout_checks(db)
+        user_ids = [user.id for user in db.query(User).all()]
+        for user_id in user_ids:
+            run_offline_checks(db, owner_id=user_id)
+            run_attention_checks(db, owner_id=user_id)
+            run_command_timeout_checks(db, owner_id=user_id)
 
 
 async def monitor_loop(interval_s: float = 10.0) -> None:
@@ -276,7 +335,10 @@ def run_recording_cleanup_cycle() -> None:
     from ..database import SessionLocal
 
     with SessionLocal() as db:
-        run_recording_cleanup(db, _now_ms())
+        user_ids = [user.id for user in db.query(User).all()]
+        now = _now_ms()
+        for user_id in user_ids:
+            run_recording_cleanup(db, now, owner_id=user_id)
 
 
 async def recording_cleanup_loop(interval_s: float = 3600.0) -> None:

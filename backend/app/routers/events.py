@@ -4,13 +4,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from ..auth import get_current_user
 from ..database import get_db
-from ..models import Event
+from ..models import Event, User
 from ..schemas import EventOut
 from ..services.cat_refs import cat_id_aliases
 from ..services.recording_manager import resolve_storage_file
 
 router = APIRouter(prefix="/api/events", tags=["events"])
+
+
+def _get_owned_event(db: Session, event_id: str, user_id: int) -> Event:
+    event = db.get(Event, event_id)
+    if not event or event.owner_id != user_id:
+        raise HTTPException(status_code=404, detail="event not found")
+    return event
 
 
 @router.get("", response_model=list[EventOut])
@@ -23,11 +31,12 @@ def list_events(
     to_ts_ms: Optional[int] = Query(default=None, ge=0),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     if from_ts_ms is not None and to_ts_ms is not None and from_ts_ms > to_ts_ms:
         raise HTTPException(status_code=422, detail="from_ts_ms must be <= to_ts_ms")
-    query = db.query(Event)
+    query = db.query(Event).filter(Event.owner_id == current_user.id)
     if camera_id:
         query = query.filter(Event.camera_id == camera_id)
     if category:
@@ -35,7 +44,7 @@ def list_events(
     if event_type:
         query = query.filter(Event.event_type == event_type)
     if cat_id:
-        query = query.filter(Event.cat_id.in_(cat_id_aliases(db, cat_id)))
+        query = query.filter(Event.cat_id.in_(cat_id_aliases(db, cat_id, owner_id=current_user.id)))
     if from_ts_ms is not None:
         query = query.filter(Event.end_ts_ms >= from_ts_ms)
     if to_ts_ms is not None:
@@ -44,18 +53,21 @@ def list_events(
 
 
 @router.get("/{event_id}", response_model=EventOut)
-def get_event(event_id: str, db: Session = Depends(get_db)):
-    event = db.get(Event, event_id)
-    if not event:
-        raise HTTPException(status_code=404, detail="event not found")
-    return event
+def get_event(
+    event_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return _get_owned_event(db, event_id, current_user.id)
 
 
 @router.get("/{event_id}/clip")
-def get_event_clip(event_id: str, db: Session = Depends(get_db)):
-    event = db.get(Event, event_id)
-    if not event:
-        raise HTTPException(status_code=404, detail="event not found")
+def get_event_clip(
+    event_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = _get_owned_event(db, event_id, current_user.id)
     if not event.clip_path:
         raise HTTPException(status_code=404, detail="clip not available for this event")
     clip_file = resolve_storage_file(event.clip_path, allowed_subdirs=("clips",))
@@ -70,10 +82,12 @@ def get_event_clip(event_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/{event_id}/clip/file")
-def get_event_clip_file(event_id: str, db: Session = Depends(get_db)):
-    event = db.get(Event, event_id)
-    if not event:
-        raise HTTPException(status_code=404, detail="event not found")
+def get_event_clip_file(
+    event_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = _get_owned_event(db, event_id, current_user.id)
     if not event.clip_path:
         raise HTTPException(status_code=404, detail="clip not available for this event")
     clip_file = resolve_storage_file(event.clip_path, allowed_subdirs=("clips",))

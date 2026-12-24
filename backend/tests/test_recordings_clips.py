@@ -15,6 +15,7 @@ from app.services.recording_manager import (
     run_recording_cleanup,
 )
 from app.services.settings_manager import get_settings, update_settings
+from tests.helpers import authenticate_demo, demo_user_id
 
 MS_PER_DAY = 24 * 3600 * 1000
 
@@ -27,6 +28,7 @@ def ensure_database():
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
+        authenticate_demo(test_client)
         yield test_client
 
 
@@ -48,8 +50,10 @@ def test_recordings_file_endpoint_and_list_fields(client, tmp_path, monkeypatch,
     file_path.parent.mkdir(parents=True)
     file_path.write_bytes(b"fake-mp4-data")
 
+    owner_id = demo_user_id()
     with SessionLocal() as db:
         ready = Recording(
+            owner_id=owner_id,
             camera_id=temp_camera,
             file_path=relative_path,
             start_ts_ms=now - 120_000,
@@ -58,6 +62,7 @@ def test_recordings_file_endpoint_and_list_fields(client, tmp_path, monkeypatch,
             status="ready",
         )
         deleted = Recording(
+            owner_id=owner_id,
             camera_id=temp_camera,
             file_path=relative_path,
             start_ts_ms=now - 240_000,
@@ -100,8 +105,10 @@ def test_recording_missing_file_and_unsafe_path(client, tmp_path, monkeypatch, t
     (tmp_path / "clips").mkdir()
     (tmp_path / "clips" / "escape.mp4").write_bytes(b"secret")
 
+    owner_id = demo_user_id()
     with SessionLocal() as db:
         missing = Recording(
+            owner_id=owner_id,
             camera_id=temp_camera,
             file_path="storage/recordings/does-not-exist.mp4",
             start_ts_ms=now - 120_000,
@@ -110,6 +117,7 @@ def test_recording_missing_file_and_unsafe_path(client, tmp_path, monkeypatch, t
             status="ready",
         )
         unsafe = Recording(
+            owner_id=owner_id,
             camera_id=temp_camera,
             file_path="storage/recordings/../clips/escape.mp4",
             start_ts_ms=now - 240_000,
@@ -148,6 +156,7 @@ def test_event_clip_available_and_file(client, tmp_path, monkeypatch, temp_camer
     (tmp_path / "recordings" / "not-a-clip.mp4").write_bytes(b"secret")
 
     common = {
+        "owner_id": demo_user_id(),
         "camera_id": temp_camera,
         "event_type": "suspected_eating",
         "category": "eating",
@@ -224,8 +233,10 @@ def test_run_recording_cleanup_marks_deleted_and_preserves_clips(tmp_path, monke
     os.utime(orphan_file, (old_seconds, old_seconds))
     os.utime(clip_file, (old_seconds, old_seconds))
 
+    owner_id = demo_user_id()
     with SessionLocal() as db:
         expired = Recording(
+            owner_id=owner_id,
             camera_id=temp_camera,
             file_path=f"storage/recordings/{temp_camera}/old/expired.mp4",
             start_ts_ms=now - 10 * MS_PER_DAY - 60_000,
@@ -234,6 +245,7 @@ def test_run_recording_cleanup_marks_deleted_and_preserves_clips(tmp_path, monke
             status="ready",
         )
         fresh = Recording(
+            owner_id=owner_id,
             camera_id=temp_camera,
             file_path=f"storage/recordings/{temp_camera}/new/fresh.mp4",
             start_ts_ms=now - MS_PER_DAY - 60_000,
@@ -273,6 +285,7 @@ def test_recording_cleanup_uses_settings_retention_days(tmp_path, monkeypatch, t
         try:
             update_settings(db, {"recording_retention_days": 1}, now)
             record = Recording(
+                owner_id=demo_user_id(),
                 camera_id=temp_camera,
                 file_path=f"storage/recordings/{temp_camera}/2026-11-01/old.mp4",
                 start_ts_ms=now - 2 * MS_PER_DAY - 60_000,
