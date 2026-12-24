@@ -13,6 +13,29 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/cameras` | 摄像头列表，包含 `rtsp_url` 与 `hls_url` |
+| GET | `/api/cameras/{camera_id}/tracking` | 获取该摄像头最新实时跟踪结果（检测框、track_id、猫身份）；无数据或超过 3 秒未更新时 `stale=true`、`detections=[]` |
+
+跟踪响应示例：
+
+```json
+{
+  "camera_id": "cam_bowls",
+  "ts_ms": 1797840000000,
+  "frame_width": 1920,
+  "frame_height": 1080,
+  "stale": false,
+  "detections": [
+    {
+      "track_id": 12,
+      "bbox": [0.12, 0.30, 0.20, 0.45],
+      "cat_id": "1",
+      "cat_name": "猫A",
+      "identity": "confirmed",
+      "confidence": 0.86
+    }
+  ]
+}
+```
 
 ## 猫档案与个体识别
 
@@ -167,7 +190,35 @@ ROI 配置示例：
 ## WebSocket
 
 - 路径：`/ws/events`
-- 用途：向前端推送新事件、异常提醒和设备状态变化
+- 用途：向前端推送新事件、异常提醒、设备状态变化和实时跟踪结果
+
+实时跟踪消息示例：
+
+```json
+{
+  "type": "tracking",
+  "data": {
+    "camera_id": "cam_bowls",
+    "ts_ms": 1797840000000,
+    "frame_width": 1920,
+    "frame_height": 1080,
+    "detections": [
+      {
+        "track_id": 12,
+        "bbox": [0.12, 0.30, 0.20, 0.45],
+        "cat_id": "1",
+        "cat_name": "猫A",
+        "identity": "confirmed",
+        "confidence": 0.86
+      }
+    ]
+  }
+}
+```
+
+- 前端收到 `type="tracking"` 时按 `camera_id` 更新对应视频上的框选层；
+- 收到空 `detections` 或超过 3 秒没有新跟踪消息时清除该摄像头上的旧框；
+- 页面刷新或切换摄像头时先调用 `GET /api/cameras/{camera_id}/tracking` 获取最新快照。
 
 ## 统一约定
 

@@ -29,6 +29,10 @@ def _dispatch(topic: str, payload: dict) -> None:
                 ingest.ingest_ai_event(db, payload)
             elif topic.startswith("pet/ai/") and topic.endswith("/zone"):
                 ingest.ingest_ai_zone(db, payload)
+            elif topic.startswith("pet/ai/") and topic.endswith("/tracking"):
+                parts = topic.split("/")
+                camera_from_topic = parts[2] if len(parts) >= 4 else None
+                ingest.ingest_ai_tracking(db, payload, camera_id=camera_from_topic)
             elif topic.startswith("pet/device/") and topic.endswith("/state"):
                 ingest.ingest_device_state(db, payload)
             elif topic.startswith("pet/device/") and topic.endswith("/ack"):

@@ -1,10 +1,21 @@
+import math
 import time
 import uuid
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
-from ..models import ActivityRecord, Alert, ControlCommand, Device, Event, SensorNode, SensorReading
+from ..models import (
+    ActivityRecord,
+    Alert,
+    Camera,
+    Cat,
+    ControlCommand,
+    Device,
+    Event,
+    SensorNode,
+    SensorReading,
+)
 from ..ws_manager import manager
 from .event_engine import (
     WATER_TIP_ZONE_DROP_G,
@@ -14,6 +25,7 @@ from .event_engine import (
 )
 from .rule_engine import execute_auto_rules
 from .settings_manager import get_settings
+from .tracking import set_latest_tracking
 
 _active_zones: dict[tuple[str, str, Any], dict[str, Any]] = {}
 
@@ -448,6 +460,111 @@ def ingest_sensor_status(db: Session, payload: dict[str, Any]) -> Optional[Senso
         db.refresh(alert)
         _broadcast_alert(alert)
     return node
+
+
+def _normalize_bbox(value: Any) -> Optional[list[float]]:
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    try:
+        x, y, width, height = [round(float(item), 4) for item in value]
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(item) for item in (x, y, width, height)):
+        return None
+    if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 and 0.0 < width <= 1.0 and 0.0 < height <= 1.0):
+        return None
+    if x + width > 1.0001 or y + height > 1.0001:
+        return None
+    return [x, y, width, height]
+
+
+def _positive_int_or_none(value: Any) -> Optional[int]:
+    if value is None:
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def ingest_ai_tracking(
+    db: Session,
+    payload: dict[str, Any],
+    camera_id: str | None = None,
+) -> Optional[dict[str, Any]]:
+    resolved_camera = str(payload.get("camera_id") or camera_id or "")
+    if not resolved_camera:
+        return None
+    camera = db.get(Camera, resolved_camera)
+    if camera is None:
+        return None
+    raw_detections = payload.get("detections")
+    if not isinstance(raw_detections, list):
+        return None
+
+    now = _now_ms()
+    try:
+        ts_ms = int(payload.get("ts_ms") or now)
+    except (TypeError, ValueError):
+        ts_ms = now
+    frame_width = _positive_int_or_none(payload.get("frame_width"))
+    frame_height = _positive_int_or_none(payload.get("frame_height"))
+
+    cats = db.query(Cat).all()
+    cat_names = {str(cat.id): cat.name for cat in cats}
+    cat_names.update({cat.name: cat.name for cat in cats})
+
+    detections: list[dict[str, Any]] = []
+    for item in raw_detections:
+        if not isinstance(item, dict):
+            continue
+        bbox = _normalize_bbox(item.get("bbox"))
+        if bbox is None:
+            continue
+        raw_track_id = item.get("track_id")
+        if raw_track_id is None or isinstance(raw_track_id, (int, str)):
+            track_id = raw_track_id
+        else:
+            track_id = str(raw_track_id)
+        identity = str(item.get("identity") or "uncertain").strip().lower()
+        if identity not in {"confirmed", "uncertain"}:
+            identity = "uncertain"
+        raw_cat_id = item.get("cat_id")
+        cat_id = None if identity != "confirmed" or raw_cat_id in (None, "", "unknown") else str(raw_cat_id)
+        cat_name = None
+        if cat_id is not None:
+            explicit_name = item.get("cat_name")
+            if isinstance(explicit_name, str) and explicit_name.strip():
+                cat_name = explicit_name.strip()
+            else:
+                cat_name = cat_names.get(cat_id)
+        try:
+            confidence = float(item.get("confidence") or 0.0)
+        except (TypeError, ValueError):
+            confidence = 0.0
+        confidence = round(max(0.0, min(1.0, confidence)), 4)
+        detections.append(
+            {
+                "track_id": track_id,
+                "bbox": bbox,
+                "cat_id": cat_id,
+                "cat_name": cat_name,
+                "identity": identity,
+                "confidence": confidence,
+            }
+        )
+
+    normalized = {
+        "camera_id": resolved_camera,
+        "ts_ms": ts_ms,
+        "frame_width": frame_width,
+        "frame_height": frame_height,
+        "detections": detections,
+    }
+    set_latest_tracking(resolved_camera, normalized)
+    manager.broadcast_sync({"type": "tracking", "data": normalized})
+    return normalized
 
 
 def ingest_device_state(db: Session, payload: dict[str, Any]) -> Optional[Device]:
