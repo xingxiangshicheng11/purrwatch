@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Event
 from ..schemas import EventOut
+from ..services.cat_refs import cat_id_aliases
 from ..services.recording_manager import resolve_storage_file
 
 router = APIRouter(prefix="/api/events", tags=["events"])
@@ -34,7 +35,7 @@ def list_events(
     if event_type:
         query = query.filter(Event.event_type == event_type)
     if cat_id:
-        query = query.filter(Event.cat_id == cat_id)
+        query = query.filter(Event.cat_id.in_(cat_id_aliases(db, cat_id)))
     if from_ts_ms is not None:
         query = query.filter(Event.end_ts_ms >= from_ts_ms)
     if to_ts_ms is not None:

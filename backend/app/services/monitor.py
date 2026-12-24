@@ -154,7 +154,11 @@ def check_command_ack_timeouts(db: Session, now_ms: int, timeout_s: int) -> list
     return alerts
 
 
-def latest_activity_ts_ms(db: Session) -> int | None:
+def latest_activity_ts_ms(db: Session, now_ms: int | None = None) -> int | None:
+    open_activity = db.query(ActivityRecord.id).filter(ActivityRecord.leave_ts_ms.is_(None)).first()
+    now = int(now_ms if now_ms is not None else _now_ms())
+    if open_activity is not None:
+        return now
     latest_activity = db.query(func.max(func.coalesce(ActivityRecord.leave_ts_ms, ActivityRecord.enter_ts_ms))).scalar()
     latest_event = db.query(func.max(Event.end_ts_ms)).scalar()
     candidates = [int(value) for value in (latest_activity, latest_event) if value is not None]
@@ -162,7 +166,7 @@ def latest_activity_ts_ms(db: Session) -> int | None:
 
 
 def check_inactivity(db: Session, now_ms: int) -> list[Alert]:
-    last_activity = latest_activity_ts_ms(db)
+    last_activity = latest_activity_ts_ms(db, now_ms)
     if not detect_inactivity(last_activity, now_ms, INACTIVITY_THRESHOLD_MS):
         return []
     assert last_activity is not None

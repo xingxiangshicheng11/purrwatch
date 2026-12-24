@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import ActivityRecord
 from ..schemas import ActivityBucketOut, ActivityRecordOut, ActivitySummaryOut
+from ..services.cat_refs import cat_id_aliases
 
 router = APIRouter(prefix="/api/activity", tags=["activity"])
 
@@ -26,6 +27,7 @@ def _validate_range(from_ts_ms: Optional[int], to_ts_ms: Optional[int]) -> tuple
 
 
 def _apply_filters(
+    db: Session,
     query,
     camera_id: Optional[str],
     cat_id: Optional[str],
@@ -34,7 +36,7 @@ def _apply_filters(
     if camera_id:
         query = query.filter(ActivityRecord.camera_id == camera_id)
     if cat_id:
-        query = query.filter(ActivityRecord.cat_id == cat_id)
+        query = query.filter(ActivityRecord.cat_id.in_(cat_id_aliases(db, cat_id)))
     if zone:
         query = query.filter(ActivityRecord.zone == zone)
     return query
@@ -63,7 +65,7 @@ def list_activity_records(
 ):
     if from_ts_ms is not None and to_ts_ms is not None and from_ts_ms > to_ts_ms:
         raise HTTPException(status_code=422, detail="from_ts_ms must be <= to_ts_ms")
-    query = _apply_filters(db.query(ActivityRecord), camera_id, cat_id, zone)
+    query = _apply_filters(db, db.query(ActivityRecord), camera_id, cat_id, zone)
     if from_ts_ms is not None:
         query = query.filter(or_(ActivityRecord.leave_ts_ms.is_(None), ActivityRecord.leave_ts_ms >= from_ts_ms))
     if to_ts_ms is not None:
@@ -91,7 +93,7 @@ def activity_summary(
     if bucket_count > MAX_BUCKETS:
         raise HTTPException(status_code=422, detail="requested range produces too many buckets")
 
-    query = _apply_filters(db.query(ActivityRecord), camera_id, cat_id, zone)
+    query = _apply_filters(db, db.query(ActivityRecord), camera_id, cat_id, zone)
     records = (
         query.filter(
             ActivityRecord.enter_ts_ms >= resolved_from,

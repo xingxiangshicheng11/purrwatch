@@ -34,6 +34,7 @@ class Settings:
         self.cors_origins = [origin.strip() for origin in origins.split(",") if origin.strip()]
         self.media_hls_base = os.getenv("PURRWATCH_MEDIA_HLS_BASE", "http://127.0.0.1:8888").rstrip("/")
         self.recording_retention_days = int(os.getenv("PURRWATCH_RECORDING_RETENTION_DAYS", "7"))
+        self.sensor_node_id = os.getenv("PURRWATCH_SENSOR_NODE_ID", "bowls-01")
 
 
 settings = Settings()

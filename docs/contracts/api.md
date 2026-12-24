@@ -78,6 +78,8 @@
 
 `GET /api/events` 时间范围按“事件时间段与查询范围有交集”过滤：`end_ts_ms >= from_ts_ms` 且 `start_ts_ms <= to_ts_ms`；`from_ts_ms > to_ts_ms` 返回 `422`；结果按 `start_ts_ms` 倒序、`id` 倒序排列。
 
+`cat_id` 与 `activity` 查询约定：推荐统一使用 `cats.id` 的字符串形式（如 `"1"`）；为兼容已有数据和 AI 示例，后端查询/匹配同时兼容猫名称和旧别名（按猫档案顺序 `cat_a`、`cat_b`、`cat_c`…），并按匹配到的猫档案规范化跟踪返回的 `cat_id`/`cat_name`。
+
 事件片段响应字段：`event_id`、`clip_path`、`available`、`clip_url`、`message`；片段文件存在时 `available=true` 且 `clip_url=/api/events/{event_id}/clip/file`，否则 `available=false`、`clip_url=null`。片段文件只允许从 `storage/clips/` 下读取，缺失或路径越界返回 `404`。
 
 ## 活动记录与历史统计
@@ -186,6 +188,8 @@
 
 自动控制执行约定：系统默认不自动控制设备；只有设备已获得自动控制授权且规则启用时才执行规则；取消授权后立即停止自动控制。现有智能出粮器/饮水机等设备的指令执行前必须校验操作限制（每日操作次数、单次出粮量/出水量等），超限拒绝并记录失败原因。
 
+自动规则防重复触发约定：同一规则默认冷却时间为 60 秒（可在规则 `condition` 中用 `cooldown_s` 覆盖），冷却期内不重复下发指令；同一设备存在 `pending` 指令时跳过自动触发，避免温度持续超限时每秒重复控制；规则条件或描述变更后会重新计时。
+
 离线检测约定：后台按设置项 `offline_threshold_s` 定时检查传感器节点与智能设备的最近上报时间，超时后标记离线并生成离线告警（同一次离线不重复告警）；收到 `pet/sensor/{node}/status` 的离线状态或设备状态上报 `online: false` 时也立即标记离线并告警。前端可通过 WebSocket 收到 `alert` 与 `device_state` 推送。
 
 指令超时约定：MQTT 启用时控制指令处于 `pending` 后，超过设置项 `command_ack_timeout_s`（默认 30 秒）仍未收到设备 ack，后台将该指令更新为 `failed`、写入超时原因和 `acked_ts_ms`，生成“智能设备控制失败”告警并通过 WebSocket 推送 `device_ack`；超时后的迟到 ack 不覆盖超时结果。
@@ -251,5 +255,5 @@ ROI 配置示例：
 - 资源不存在返回 `404`，请求参数错误返回 `422`
 - 前端开发服务器通过 Vite 代理访问 `/api` 与 `/ws`
 - 首版摄像头为 1 路；`hls_url` 由 MediaMTX 提供；第 2～3 路与 5 口交换机作为后续扩展
-- 告警仅在 Web 页面打开时通过 WebSocket 展示，不做手机 App、小程序或锁屏推送
+- 告警仅在 Web 页面打开时通过 WebSocket 展示，不做手机 App、小程序或锁屏推送；环境阈值告警去重按“告警标题 + 传感器节点”区分，水盆倾倒告警去重按摄像头区分，避免多节点/多摄像头互相吞告警
 - 首版不做主机断电主动提醒（仅设备离线/网络断开检测）；漏水/烟雾传感器首版不采购、不实现，保留扩展接口
