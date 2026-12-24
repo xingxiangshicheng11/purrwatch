@@ -21,6 +21,8 @@
 | 2 | `sdk-adc-v154-n3s-power-cycle-fix.patch` | `f8fabd118ae1c3800f010e9c6649907a4b7f4d0759c61b1718677f71450c112f` | N3-S1 电源周期修复（N3-O → N3-O+S1）：ADC 电源所有权判断、失败/结束清理和清理状态错误传播 |
 | 3 | `sdk-adc-v154-n3t-fifo-count-fix.patch` | `57dee4494a39ae5678a41c2b668bcfd9be25e89f4cb9df3765fee960ffc7e4b7` | N3-T FIFO 计数修复（N3-O+S1 → 最终正式状态）：空 FIFO 中断不再覆盖有效计数；解析前在中断保护下快照 FIFO 计数与数据 |
 
+> **N3-S1 补丁 SHA-256 说明**：上表 N3-S1 的 SHA-256 为原始补丁文件（3,133 bytes，混合 CRLF/LF）的哈希 `f8fabd118ae1c3800f010e9c6649907a4b7f4d0759c61b1718677f71450c112f`。由于仓库 `.gitattributes` 使用 `* text=auto eol=lf`，Git 提交时会将行尾统一规范化为 LF，提交后的文件为 3,116 bytes，SHA-256 为 `5f1af6052b2f81d49a86af7f559a8226c47ea5ae1edb3b061a8852ec59ea748a`。两者差异仅来自行尾规范化，补丁逻辑内容没有变化，N3-S1 补丁内容未作修改。
+
 历史补丁：
 
 | 补丁文件 | SHA-256 | 说明 |
