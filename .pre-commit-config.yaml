@@ -3,7 +3,8 @@ repos:
     rev: v5.0.0
     hooks:
       - id: trailing-whitespace
-        exclude: ^(data|storage|frontend/dist)/
+        # Unified diff context lines legitimately contain a single leading space.
+        exclude: ^(data|storage|frontend/dist|firmware/bearpi-hm-nano2/patches)/
       - id: end-of-file-fixer
         exclude: ^(data|storage|frontend/dist)/
       - id: check-yaml
