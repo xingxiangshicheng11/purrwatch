@@ -29,8 +29,21 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/cameras` | 摄像头列表，包含 `rtsp_url` 与 `hls_url` |
+| GET | `/api/cameras` | 当前用户的摄像头列表，包含 `rtsp_url`、`hls_url`、在线状态和 `last_seen_ts_ms` |
+| POST | `/api/cameras` | 新增摄像头简单配置：`id`（可选，自动生成）、`name`、`location`、`rtsp_url`、`hls_url`；新摄像头初始为 `offline`，重复 ID 返回 409 |
+| GET | `/api/cameras/{camera_id}` | 摄像头详情（仅本人） |
+| PUT / PATCH | `/api/cameras/{camera_id}` | 修改摄像头名称、位置、RTSP/HLS 地址 |
+| POST | `/api/cameras/{camera_id}/heartbeat` | 集成脚本/MediaMTX 上报心跳，body: `{"online": true, "ts_ms": ...}`；更新状态并推送 `camera_state`，超过 `offline_threshold_s` 未上报自动标记离线并告警 |
 | GET | `/api/cameras/{camera_id}/tracking` | 获取该摄像头最新实时跟踪结果（检测框、track_id、猫身份）；无数据或超过 3 秒未更新时 `stale=true`、`detections=[]` |
+
+传感器节点简单配置接口（仅本人数据）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/sensor-nodes` | 当前用户的传感器节点列表 |
+| POST | `/api/sensor-nodes` | 新增节点：`node_id`（全局唯一，重复 409）、`name`、`location` |
+| GET | `/api/sensor-nodes/{node_id}` | 节点详情 |
+| PATCH | `/api/sensor-nodes/{node_id}` | 修改节点名称、位置 |
 
 跟踪响应示例：
 
@@ -126,10 +139,10 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/telemetry/latest` | 最新一条传感器数据 |
-| GET | `/api/telemetry/series?hours=24` | 历史曲线数据 |
+| GET | `/api/telemetry/latest` | 当前用户最新一条传感器数据 |
+| GET | `/api/telemetry/series?hours=24` | 当前用户历史曲线数据 |
 
-遥测字段：`node_id`、`ts_ms`、`food_g`、`water_g`、`temp_c`、`humidity`、`sampling_mode`。
+遥测字段：`node_id`、`ts_ms`、`food_g`、`water_g`、`temp_c`、`humidity`、`illuminance`（光照，可空）、`pir_motion`（人体活动，可空）、`sampling_mode`。
 
 ## 录像与回放
 
@@ -168,7 +181,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/devices` | 设备列表，包含在线状态、`state` 和授权状态 |
+| GET | `/api/devices` | 当前用户设备列表，包含在线状态、`state`、授权状态以及 `room`/`brand`/`model`；支持 `?room=客厅` 按房间筛选 |
 | POST | `/api/devices` | 新增设备，支持任意 `device_type` 与自定义 `state`；`id` 可省略由后台生成，重复返回 409 |
 | GET | `/api/devices/{device_id}` | 查看单个设备详情 |
 | PUT / PATCH | `/api/devices/{device_id}` | 修改设备 `name`、`device_type`、`online`、`state` |
@@ -189,6 +202,9 @@
   "id": "air_purifier_01",
   "name": "客厅空气净化器",
   "device_type": "air_purifier",
+  "room": "客厅",
+  "brand": "Demo",
+  "model": "AP-01",
   "online": false,
   "state": {
     "power": "off",
@@ -201,11 +217,18 @@
 - `id` 可选，需匹配 `[A-Za-z0-9_-]{1,64}`；不填时后台生成 `dev-xxxxxxxxxx`；
 - `device_type` 不限制为预置类型，可使用任意非空字符串；通用指令 `turn_on`/`turn_off`/`toggle` 适用于任意设备，`feed`/`dispense_water`/`set_temperature` 等由设备类型和参数解释；
 - `state` 为任意 JSON 对象，可保存该设备自定义状态字段；
+- `room`、`brand`、`model` 可选，设备列表支持按 `room` 筛选；
 - 删除设备时级联删除 `device_authorizations`、`device_limits`、`auto_rules`、`control_commands` 中关联记录，返回 204。
 
 自动控制执行约定：系统默认不自动控制设备；只有设备已获得自动控制授权且规则启用时才执行规则；取消授权后立即停止自动控制。现有智能出粮器/饮水机等设备的指令执行前必须校验操作限制（每日操作次数、单次出粮量/出水量等），超限拒绝并记录失败原因。
 
 自动规则防重复触发约定：同一规则默认冷却时间为 60 秒（可在规则 `condition` 中用 `cooldown_s` 覆盖），冷却期内不重复下发指令；同一设备存在 `pending` 指令时跳过自动触发，避免温度持续超限时每秒重复控制；规则条件或描述变更后会重新计时。
+
+手动控制优先约定：手动控制成功后设备的自动控制授权会被取消并记录 `manual_override_ts_ms`；若已启用的自动规则条件仍满足，后台只生成“自动控制已暂停，请重新授权”告警提醒（同一次手动覆盖只提醒一次），不自动执行控制；用户重新调用授权接口设置为 `authorized=true` 后清除手动覆盖，自动规则恢复执行。
+
+自动规则可用指标：`temp_c`、`humidity`、`food_g`、`water_g`、`illuminance`、`pir_motion`、`activity_count`（当前用户近 24 小时活动记录数）；`condition` 可选 `time_range: ["22:00", "07:00"]` 表示仅在**北京时间**该时间段内生效，支持跨午夜区间。
+
+摄像头/传感器节点配置与离线：用户可通过上述简单配置接口维护自己的摄像头和传感器节点；摄像头心跳超时（按当前用户的 `offline_threshold_s`）会标记 `offline`、生成“摄像头离线”告警并推送 `camera_state` WebSocket 消息。
 
 离线检测约定：后台按设置项 `offline_threshold_s` 定时检查传感器节点与智能设备的最近上报时间，超时后标记离线并生成离线告警（同一次离线不重复告警）；收到 `pet/sensor/{node}/status` 的离线状态或设备状态上报 `online: false` 时也立即标记离线并告警。前端可通过 WebSocket 收到 `alert` 与 `device_state` 推送。
 
@@ -238,7 +261,7 @@ ROI 配置示例：
 ## WebSocket
 
 - 路径：`/ws/events?token=<token>`
-- 用途：向当前登录用户推送新事件、异常提醒、设备状态变化和实时跟踪结果；未带有效 token 的连接会被拒绝，推送按用户隔离
+- 用途：向当前登录用户推送新事件、异常提醒、设备状态变化、摄像头状态变化（`type="camera_state"`，包含 `camera_id`、`status`、`online`、`last_seen_ts_ms`）和实时跟踪结果；未带有效 token 的连接会被拒绝，推送按用户隔离
 
 实时跟踪消息示例：
 

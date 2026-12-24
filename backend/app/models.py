@@ -36,6 +36,7 @@ class Camera(Base):
     rtsp_url = Column(String(512), nullable=True)
     hls_url = Column(String(512), nullable=True)
     status = Column(String(16), default="online")
+    last_seen_ts_ms = Column(Integer, nullable=True)
     created_ts_ms = Column(Integer, nullable=False)
 
 
@@ -46,9 +47,13 @@ class Device(Base):
     owner_id = Column(Integer, nullable=True, index=True)
     name = Column(String(128), nullable=False)
     device_type = Column(String(64), nullable=False)
+    room = Column(String(64), nullable=True)
+    brand = Column(String(64), nullable=True)
+    model = Column(String(64), nullable=True)
     online = Column(Boolean, default=True)
     state = Column(JSON, default=dict)
     last_seen_ts_ms = Column(Integer, nullable=True)
+    manual_override_ts_ms = Column(Integer, nullable=True)
     created_ts_ms = Column(Integer, nullable=False)
 
 
@@ -101,6 +106,8 @@ class SensorNode(Base):
 
     node_id = Column(String(64), primary_key=True)
     owner_id = Column(Integer, nullable=True, index=True)
+    name = Column(String(128), nullable=True)
+    location = Column(String(128), nullable=True)
     online = Column(Boolean, default=True)
     last_seen_ts_ms = Column(Integer, nullable=True)
     sampling_mode = Column(String(16), default="normal")
@@ -118,6 +125,8 @@ class SensorReading(Base):
     water_g = Column(Float, nullable=True)
     temp_c = Column(Float, nullable=True)
     humidity = Column(Float, nullable=True)
+    illuminance = Column(Float, nullable=True)
+    pir_motion = Column(Boolean, nullable=True)
     sampling_mode = Column(String(16), default="normal")
 
 

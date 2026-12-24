@@ -87,6 +87,12 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorRea
         return None
     owner_id = int(node.owner_id)
     ts_ms = int(payload.get("ts_ms") or now)
+    raw_pir = payload.get("pir_motion")
+    pir_motion = None
+    if isinstance(raw_pir, bool):
+        pir_motion = raw_pir
+    elif isinstance(raw_pir, (int, float)) and raw_pir in (0, 1):
+        pir_motion = bool(raw_pir)
     reading = SensorReading(
         owner_id=owner_id,
         node_id=node_id,
@@ -95,6 +101,8 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorRea
         water_g=payload.get("water_g"),
         temp_c=payload.get("temp_c"),
         humidity=payload.get("humidity"),
+        illuminance=payload.get("illuminance"),
+        pir_motion=pir_motion,
         sampling_mode=str(payload.get("sampling_mode") or "normal"),
     )
     db.add(reading)
@@ -166,6 +174,15 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorRea
             db.refresh(alert)
             _broadcast_alert(alert)
 
+    activity_count = (
+        db.query(ActivityRecord)
+        .filter(
+            ActivityRecord.owner_id == owner_id,
+            ActivityRecord.enter_ts_ms >= ts_ms - 24 * 3600 * 1000,
+            ActivityRecord.enter_ts_ms <= ts_ms,
+        )
+        .count()
+    )
     execute_auto_rules(
         db,
         {
@@ -173,6 +190,9 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorRea
             "humidity": reading.humidity,
             "food_g": reading.food_g,
             "water_g": reading.water_g,
+            "illuminance": reading.illuminance,
+            "pir_motion": reading.pir_motion,
+            "activity_count": activity_count,
         },
         now_ms=ts_ms,
         owner_id=owner_id,

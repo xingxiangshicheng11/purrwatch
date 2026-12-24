@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.time_utils import BEIJING_TZ
 from tests.helpers import authenticate_demo
 
 
@@ -80,7 +81,7 @@ def test_recordings(client):
     assert response.status_code == 200
     recordings = response.json()
     assert len(recordings) >= 1
-    date = datetime.fromtimestamp(recordings[0]["start_ts_ms"] / 1000).strftime("%Y-%m-%d")
+    date = datetime.fromtimestamp(recordings[0]["start_ts_ms"] / 1000, BEIJING_TZ).strftime("%Y-%m-%d")
     filtered = client.get("/api/recordings", params={"camera_id": "cam_bowls", "date": date})
     assert filtered.status_code == 200
     assert len(filtered.json()) >= 1

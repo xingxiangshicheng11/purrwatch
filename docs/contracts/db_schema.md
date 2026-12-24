@@ -38,6 +38,7 @@
 | rtsp_url | TEXT | RTSP 地址 |
 | hls_url | TEXT | HLS 播放地址 |
 | status | TEXT | `online` / `offline` |
+| last_seen_ts_ms | INTEGER | 最近心跳上报时间，可空；超过离线阈值判定离线 |
 | created_ts_ms | INTEGER | 创建时间 |
 
 ## devices
@@ -47,9 +48,13 @@
 | id | TEXT PK | 设备 ID |
 | name | TEXT | 设备名称 |
 | device_type | TEXT | 任意设备类型字符串；示例 `ac` / `fan` / `humidifier` / `dehumidifier` / `pet_feeder` / `water_fountain` / `air_purifier`，不限制为预置枚举 |
+| room | TEXT | 房间，可空；设备列表可按 room 筛选 |
+| brand | TEXT | 品牌，可空 |
+| model | TEXT | 型号，可空 |
 | online | BOOLEAN | 是否在线 |
 | state | JSON/TEXT | 设备状态，任意 JSON 对象，用于保存该设备自定义字段 |
 | last_seen_ts_ms | INTEGER | 最近状态/心跳上报时间，可空；超过离线阈值判定离线 |
+| manual_override_ts_ms | INTEGER | 最近一次手动控制暂停自动规则的时间，可空；重新授权后清空 |
 | created_ts_ms | INTEGER | 创建时间 |
 
 ## device_authorizations
@@ -96,6 +101,8 @@
 | water_g | FLOAT | 水盆重量 |
 | temp_c | FLOAT | 温度 |
 | humidity | FLOAT | 湿度 |
+| illuminance | FLOAT | 光照强度，可空（IA1/BH1750 等） |
+| pir_motion | BOOLEAN | PIR 人体/热源活动，可空（IS1 等） |
 | sampling_mode | TEXT | `normal` / `focus` |
 
 ## events
@@ -187,6 +194,8 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | node_id | TEXT PK | 传感器节点 ID，如 `bowls-01` |
+| name | TEXT | 节点名称，可空 |
+| location | TEXT | 节点位置，可空 |
 | online | BOOLEAN | 是否在线 |
 | last_seen_ts_ms | INTEGER | 最近心跳/遥测时间 |
 | sampling_mode | TEXT | `normal` / `focus` |

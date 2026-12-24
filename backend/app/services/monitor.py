@@ -4,7 +4,7 @@ import time
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import ActivityRecord, Alert, ControlCommand, Device, Event, SensorNode, User
+from ..models import ActivityRecord, Alert, Camera, ControlCommand, Device, Event, SensorNode, User
 from ..ws_manager import manager
 from .event_engine import (
     ACTIVITY_BASELINE_DAYS,
@@ -136,6 +136,56 @@ def check_offline_devices(
                     "data": {"device_id": device.id, "online": device.online, "state": device.state},
                 },
                 device.owner_id,
+            )
+    return alerts
+
+
+def check_offline_cameras(
+    db: Session,
+    now_ms: int,
+    threshold_s: int,
+    owner_id: int | None = None,
+) -> list[Alert]:
+    cutoff_ms = now_ms - threshold_s * 1000
+    alerts: list[Alert] = []
+    offline_cameras: list[Camera] = []
+    query = db.query(Camera).filter(Camera.status == "online")
+    if owner_id is not None:
+        query = query.filter(Camera.owner_id == owner_id)
+    for camera in query.all():
+        if camera.last_seen_ts_ms is None or camera.last_seen_ts_ms >= cutoff_ms:
+            continue
+        camera.status = "offline"
+        offline_cameras.append(camera)
+        alert = Alert(
+            owner_id=camera.owner_id,
+            event_id=None,
+            level="warning",
+            title="摄像头离线",
+            message=f"摄像头 {camera.name}（{camera.id}）超过 {threshold_s} 秒未上报心跳",
+            created_ts_ms=now_ms,
+            read=False,
+        )
+        db.add(alert)
+        alerts.append(alert)
+    if alerts:
+        db.commit()
+        for alert in alerts:
+            db.refresh(alert)
+            _broadcast_alert(alert)
+        for camera in offline_cameras:
+            db.refresh(camera)
+            manager.broadcast_sync(
+                {
+                    "type": "camera_state",
+                    "data": {
+                        "camera_id": camera.id,
+                        "status": camera.status,
+                        "online": False,
+                        "last_seen_ts_ms": camera.last_seen_ts_ms,
+                    },
+                },
+                camera.owner_id,
             )
     return alerts
 
@@ -286,6 +336,7 @@ def run_offline_checks(
     threshold_s = int(values.get("offline_threshold_s", 30))
     alerts = check_offline_sensor_nodes(db, now, threshold_s, owner_id=owner_id)
     alerts.extend(check_offline_devices(db, now, threshold_s, owner_id=owner_id))
+    alerts.extend(check_offline_cameras(db, now, threshold_s, owner_id=owner_id))
     return alerts
 
 

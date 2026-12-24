@@ -78,6 +78,8 @@ def _ensure_extended_defaults(db: Session, now: int, owner_id: int) -> None:
             SensorNode(
                 node_id="bowls-01",
                 owner_id=owner_id,
+                name="食盆水盆称重节点",
+                location="餐厅食盆水盆附近",
                 online=True,
                 last_seen_ts_ms=now,
                 sampling_mode="normal",
@@ -100,6 +102,16 @@ def _ensure_extended_defaults(db: Session, now: int, owner_id: int) -> None:
             db.add(ROIConfig(camera_id=camera_id, owner_id=owner_id, zones=zones, updated_ts_ms=now))
         elif row.owner_id is None:
             row.owner_id = owner_id
+    bowls_node = db.get(SensorNode, "bowls-01")
+    if bowls_node is not None:
+        if bowls_node.name is None:
+            bowls_node.name = "食盆水盆称重节点"
+        if bowls_node.location is None:
+            bowls_node.location = "餐厅食盆水盆附近"
+    for camera_id, location in (("cam_bowls", "餐厅食盆水盆附近"), ("cam_living", "客厅")):
+        camera = db.get(Camera, camera_id)
+        if camera is not None and camera.last_seen_ts_ms is None and camera.status == "online":
+            camera.last_seen_ts_ms = now
     if db.get(DeviceLimit, "feeder_01") is None:
         db.add(
             DeviceLimit(
@@ -141,6 +153,7 @@ def seed_demo_data(db: Session) -> None:
             rtsp_url="rtsp://192.168.1.64:554/Streaming/Channels/101",
             hls_url=f"{settings.media_hls_base}/cam_bowls/index.m3u8",
             status="online",
+            last_seen_ts_ms=now,
             created_ts_ms=now,
         ),
         Camera(
@@ -151,6 +164,7 @@ def seed_demo_data(db: Session) -> None:
             rtsp_url="rtsp://192.168.1.65:554/Streaming/Channels/101",
             hls_url=f"{settings.media_hls_base}/cam_living/index.m3u8",
             status="offline",
+            last_seen_ts_ms=None,
             created_ts_ms=now,
         ),
     ]
@@ -162,6 +176,9 @@ def seed_demo_data(db: Session) -> None:
             owner_id=owner_id,
             name="客厅空调",
             device_type="ac",
+            room="客厅",
+            brand="Demo",
+            model="AC-01",
             online=True,
             state={"power": "off", "target_temp_c": 26},
             last_seen_ts_ms=now,
@@ -172,6 +189,9 @@ def seed_demo_data(db: Session) -> None:
             owner_id=owner_id,
             name="客厅风扇",
             device_type="fan",
+            room="客厅",
+            brand="Demo",
+            model="FAN-01",
             online=True,
             state={"power": "off"},
             last_seen_ts_ms=now,
@@ -182,6 +202,9 @@ def seed_demo_data(db: Session) -> None:
             owner_id=owner_id,
             name="加湿器",
             device_type="humidifier",
+            room="客厅",
+            brand="Demo",
+            model="HUM-01",
             online=False,
             state={"power": "off"},
             last_seen_ts_ms=now,
@@ -192,6 +215,9 @@ def seed_demo_data(db: Session) -> None:
             owner_id=owner_id,
             name="智能出粮器",
             device_type="pet_feeder",
+            room="餐厅",
+            brand="Demo",
+            model="FEEDER-01",
             online=True,
             state={"power": "on", "last_feed_portions": 0},
             last_seen_ts_ms=now,
@@ -202,6 +228,9 @@ def seed_demo_data(db: Session) -> None:
             owner_id=owner_id,
             name="智能饮水机",
             device_type="water_fountain",
+            room="餐厅",
+            brand="Demo",
+            model="DISPENSER-01",
             online=True,
             state={"power": "on", "last_dispense_ml": 0},
             last_seen_ts_ms=now,

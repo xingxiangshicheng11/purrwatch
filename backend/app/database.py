@@ -40,11 +40,31 @@ OWNER_TABLES = (
 )
 
 
-def _ensure_device_columns() -> None:
-    columns = {column["name"] for column in inspect(engine).get_columns("devices")}
-    if "last_seen_ts_ms" not in columns:
-        with engine.begin() as conn:
-            conn.execute(text("ALTER TABLE devices ADD COLUMN last_seen_ts_ms INTEGER"))
+EXTRA_COLUMNS: dict[str, dict[str, str]] = {
+    "devices": {
+        "last_seen_ts_ms": "INTEGER",
+        "room": "TEXT",
+        "brand": "TEXT",
+        "model": "TEXT",
+        "manual_override_ts_ms": "INTEGER",
+    },
+    "cameras": {"last_seen_ts_ms": "INTEGER"},
+    "sensor_nodes": {"name": "TEXT", "location": "TEXT"},
+    "sensor_readings": {"illuminance": "REAL", "pir_motion": "INTEGER"},
+}
+
+
+def _ensure_extra_columns() -> None:
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    with engine.begin() as conn:
+        for table, expected in EXTRA_COLUMNS.items():
+            if table not in existing_tables:
+                continue
+            columns = {column["name"] for column in inspector.get_columns(table)}
+            for name, sql_type in expected.items():
+                if name not in columns:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
 
 
 def _ensure_owner_columns() -> None:
@@ -67,5 +87,5 @@ def init_db() -> None:
     from . import models  # noqa: F401  # ensure models are registered before create_all
 
     Base.metadata.create_all(bind=engine)
-    _ensure_device_columns()
+    _ensure_extra_columns()
     _ensure_owner_columns()

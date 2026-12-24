@@ -10,6 +10,7 @@ from ..database import get_db
 from ..models import Camera, Recording, User
 from ..schemas import RecordingCreate, RecordingOut
 from ..services.recording_manager import resolve_storage_file, resolve_storage_path_in_subdir
+from ..services.time_utils import BEIJING_TZ
 
 router = APIRouter(prefix="/api/recordings", tags=["recordings"])
 
@@ -46,7 +47,7 @@ def list_recordings(
         query = query.filter(Recording.status != "deleted")
     if date:
         try:
-            day = datetime.strptime(date, "%Y-%m-%d")
+            day = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=BEIJING_TZ)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="invalid date") from exc
         start_ms = int(day.timestamp() * 1000)

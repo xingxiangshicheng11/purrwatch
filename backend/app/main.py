@@ -7,7 +7,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .database import SessionLocal, init_db
 from .mqtt_client import start_mqtt_client, stop_mqtt_client
-from .routers import activity, alerts, auth, cameras, cats, devices, events, health, recordings, telemetry, ws
+from .routers import (
+    activity,
+    alerts,
+    auth,
+    cameras,
+    cats,
+    devices,
+    events,
+    health,
+    recordings,
+    sensor_nodes,
+    telemetry,
+    ws,
+)
 from .routers import settings as settings_router
 from .seed import seed_demo_data
 from .services.activity_manager import close_open_activity_records
@@ -51,6 +64,7 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(cameras.router)
+app.include_router(sensor_nodes.router)
 app.include_router(cats.router)
 app.include_router(events.router)
 app.include_router(activity.router)

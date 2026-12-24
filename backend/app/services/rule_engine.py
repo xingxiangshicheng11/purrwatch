@@ -4,8 +4,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from ..models import AutoRule, ControlCommand, Device, DeviceAuthorization
+from ..models import Alert, AutoRule, ControlCommand, Device, DeviceAuthorization
+from ..ws_manager import manager
 from .device_manager import execute_command
+from .time_utils import within_beijing_time_range
 
 DEFAULT_AUTO_RULE_COOLDOWN_S = 60.0
 _rule_state: dict[int, dict[str, Any]] = {}
@@ -41,7 +43,17 @@ def compare_value(actual: float, operator: str, expected: float) -> bool:
     return False
 
 
-def evaluate_condition(condition: dict[str, Any], values: dict[str, Any]) -> bool:
+def evaluate_condition(
+    condition: dict[str, Any],
+    values: dict[str, Any],
+    now_ms: int | None = None,
+) -> bool:
+    time_range = condition.get("time_range")
+    if time_range is not None:
+        if now_ms is None:
+            now_ms = int(time.time() * 1000)
+        if not within_beijing_time_range(now_ms, time_range):
+            return False
     metric = condition.get("metric")
     expected = condition.get("value")
     operator = condition.get("operator", ">=")
@@ -75,6 +87,55 @@ def _has_pending_command(db: Session, device_id: str) -> bool:
     )
 
 
+def _create_manual_override_reminder(
+    db: Session,
+    device: Device,
+    rule: AutoRule,
+    now: int,
+) -> Alert | None:
+    override_ts = device.manual_override_ts_ms
+    if override_ts is None:
+        return None
+    query = db.query(Alert).filter(
+        Alert.owner_id == device.owner_id,
+        Alert.title == "自动控制已暂停，请重新授权",
+        Alert.created_ts_ms >= override_ts,
+        Alert.message.like(f"%{device.id}%"),
+    )
+    if query.first() is not None:
+        return None
+    alert = Alert(
+        owner_id=device.owner_id,
+        event_id=None,
+        level="warning",
+        title="自动控制已暂停，请重新授权",
+        message=(
+            f"设备 {device.name}（{device.id}）手动控制后，条件仍满足自动规则“{rule.description}”，"
+            "如需恢复自动控制请重新授权"
+        ),
+        created_ts_ms=now,
+        read=False,
+    )
+    db.add(alert)
+    db.commit()
+    db.refresh(alert)
+    manager.broadcast_sync(
+        {
+            "type": "alert",
+            "data": {
+                "id": alert.id,
+                "event_id": alert.event_id,
+                "level": alert.level,
+                "title": alert.title,
+                "message": alert.message,
+                "created_ts_ms": alert.created_ts_ms,
+            },
+        },
+        alert.owner_id,
+    )
+    return alert
+
+
 def execute_auto_rules(
     db: Session,
     values: dict[str, Any],
@@ -97,15 +158,20 @@ def execute_auto_rules(
             continue
         auth = db.get(DeviceAuthorization, rule.device_id)
         authorized = bool(auth.authorized) if auth else False
-        if not auto_control_allowed(authorized, bool(rule.enabled)):
-            continue
         condition = rule.condition or {}
+        if not rule.enabled:
+            continue
+        condition_met = evaluate_condition(condition, values, now_ms=now)
+        if not authorized:
+            if device.manual_override_ts_ms is not None and condition_met:
+                _create_manual_override_reminder(db, device, rule, now)
+            continue
         signature = _condition_signature(rule)
         state = _rule_state.get(rule.id)
         if state is None or state.get("signature") != signature:
             state = {"signature": signature, "last_triggered_ts_ms": None}
             _rule_state[rule.id] = state
-        if not evaluate_condition(condition, values):
+        if not condition_met:
             continue
         last_triggered = state.get("last_triggered_ts_ms")
         if last_triggered is not None and now - int(last_triggered) < _cooldown_ms(condition):

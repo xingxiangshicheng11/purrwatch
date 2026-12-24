@@ -31,6 +31,9 @@ def _to_device_out(device: Device, auth: DeviceAuthorization | None) -> DeviceOu
         id=device.id,
         name=device.name,
         device_type=device.device_type,
+        room=device.room,
+        brand=device.brand,
+        model=device.model,
         online=bool(device.online),
         state=dict(device.state or {}),
         authorized=bool(auth.authorized) if auth else False,
@@ -67,8 +70,15 @@ def _get_owned_rule(db: Session, rule_id: int, user_id: int) -> AutoRule:
 
 
 @router.get("", response_model=list[DeviceOut])
-def list_devices(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    devices = db.query(Device).filter(Device.owner_id == current_user.id).order_by(Device.id).all()
+def list_devices(
+    room: str | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Device).filter(Device.owner_id == current_user.id)
+    if room:
+        query = query.filter(Device.room == room)
+    devices = query.order_by(Device.id).all()
     auths = {a.device_id: a for a in db.query(DeviceAuthorization).all()}
     return [_to_device_out(d, auths.get(d.id)) for d in devices]
 
@@ -90,6 +100,9 @@ def create_device(
         owner_id=current_user.id,
         name=name,
         device_type=device_type,
+        room=payload.room.strip() if isinstance(payload.room, str) and payload.room.strip() else None,
+        brand=payload.brand.strip() if isinstance(payload.brand, str) and payload.brand.strip() else None,
+        model=payload.model.strip() if isinstance(payload.model, str) and payload.model.strip() else None,
         online=payload.online,
         state=dict(payload.state),
         last_seen_ts_ms=now if payload.online else None,
@@ -129,6 +142,12 @@ def update_device(
         device.name = _clean_required(payload.name, "name")
     if "device_type" in fields and payload.device_type is not None:
         device.device_type = _clean_required(payload.device_type, "device_type")
+    if "room" in fields:
+        device.room = payload.room.strip() if isinstance(payload.room, str) and payload.room.strip() else None
+    if "brand" in fields:
+        device.brand = payload.brand.strip() if isinstance(payload.brand, str) and payload.brand.strip() else None
+    if "model" in fields:
+        device.model = payload.model.strip() if isinstance(payload.model, str) and payload.model.strip() else None
     if "state" in fields and payload.state is not None:
         device.state = dict(payload.state)
     if "online" in fields and payload.online is not None:
@@ -174,6 +193,8 @@ def update_authorization(
     else:
         auth.authorized = payload.authorized
         auth.updated_ts_ms = int(time.time() * 1000)
+    if payload.authorized:
+        device.manual_override_ts_ms = None
     db.commit()
     db.refresh(auth)
     return _to_device_out(device, auth)
