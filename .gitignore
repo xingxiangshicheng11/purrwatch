@@ -20,6 +20,7 @@ storage/recordings/
 storage/clips/
 storage/snapshots/
 storage/reference_images/
+storage/test/
 
 # Local env
 .env
