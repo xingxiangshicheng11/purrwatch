@@ -1,12 +1,11 @@
 import time
 import uuid
-from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import Alert, ControlCommand, Device, DeviceLimit
+from ..models import Alert, ControlCommand, Device, DeviceAuthorization, DeviceLimit
 from ..ws_manager import manager
 
 
@@ -37,10 +36,9 @@ def apply_device_command(
 
 
 def current_day_bounds_ms(now_ms: int) -> tuple[int, int]:
-    dt = datetime.fromtimestamp(now_ms / 1000)
-    start = datetime(dt.year, dt.month, dt.day)
-    start_ms = int(start.timestamp() * 1000)
-    return start_ms, start_ms + 24 * 3600 * 1000
+    from .time_utils import beijing_day_bounds_ms
+
+    return beijing_day_bounds_ms(now_ms)
 
 
 def validate_operation_limits(
@@ -91,6 +89,16 @@ def validate_operation_limits(
             return False, f"single water limit exceeded ({limit.single_feed_limit})"
 
     return True, "ok"
+
+
+def _mark_manual_override(db: Session, device: Device, now_ms: int) -> None:
+    device.manual_override_ts_ms = now_ms
+    auth = db.get(DeviceAuthorization, device.id)
+    if auth is None:
+        db.add(DeviceAuthorization(device_id=device.id, authorized=False, updated_ts_ms=now_ms))
+    else:
+        auth.authorized = False
+        auth.updated_ts_ms = now_ms
 
 
 def _broadcast_alert(alert: Alert) -> None:
@@ -168,6 +176,9 @@ def execute_command(
             },
         )
         if published:
+            if source == "manual":
+                _mark_manual_override(db, device, now)
+                db.commit()
             return record, True, "ok"
 
         record.status = "failed"
@@ -190,6 +201,8 @@ def execute_command(
         return record, False, record.message
 
     device.state = apply_device_command(device.device_type, device.state, command, params)
+    if source == "manual":
+        _mark_manual_override(db, device, now)
     record = ControlCommand(
         owner_id=owner_id,
         command_id=command_id,

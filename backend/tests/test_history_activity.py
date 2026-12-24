@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.database import SessionLocal
 from app.main import app
 from app.models import ActivityRecord, Event
+from app.services.time_utils import BEIJING_TZ
 from tests.helpers import authenticate_demo, demo_user_id
 
 
@@ -191,11 +192,11 @@ def _ts(dt: datetime) -> int:
 def test_activity_summary_buckets_totals_and_filters(client, camera_id):
     cat_a = f"cat-a-{uuid.uuid4().hex[:6]}"
     cat_b = f"cat-b-{uuid.uuid4().hex[:6]}"
-    start_dt = datetime(2026, 1, 1, 0, 0, 0)
-    end_dt = datetime(2026, 1, 2, 23, 59, 59)
-    t1 = datetime(2026, 1, 1, 10, 0, 0)
-    t1b = datetime(2026, 1, 1, 11, 0, 0)
-    t2 = datetime(2026, 1, 2, 11, 0, 0)
+    start_dt = datetime(2026, 1, 1, 0, 0, 0, tzinfo=BEIJING_TZ)
+    end_dt = datetime(2026, 1, 2, 23, 59, 59, tzinfo=BEIJING_TZ)
+    t1 = datetime(2026, 1, 1, 10, 0, 0, tzinfo=BEIJING_TZ)
+    t1b = datetime(2026, 1, 1, 11, 0, 0, tzinfo=BEIJING_TZ)
+    t2 = datetime(2026, 1, 2, 11, 0, 0, tzinfo=BEIJING_TZ)
     owner_id = demo_user_id()
     with SessionLocal() as db:
         db.add_all(

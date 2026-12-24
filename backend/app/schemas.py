@@ -43,7 +43,49 @@ class CameraOut(ORMModel):
     rtsp_url: Optional[str] = None
     hls_url: Optional[str] = None
     status: str
+    last_seen_ts_ms: Optional[int] = None
     created_ts_ms: int
+
+
+class CameraCreate(BaseModel):
+    id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(min_length=1, max_length=128)
+    location: Optional[str] = Field(default=None, max_length=128)
+    rtsp_url: Optional[str] = Field(default=None, max_length=512)
+    hls_url: Optional[str] = Field(default=None, max_length=512)
+
+
+class CameraUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    location: Optional[str] = Field(default=None, max_length=128)
+    rtsp_url: Optional[str] = Field(default=None, max_length=512)
+    hls_url: Optional[str] = Field(default=None, max_length=512)
+
+
+class CameraHeartbeat(BaseModel):
+    online: bool = True
+    ts_ms: Optional[int] = Field(default=None, ge=0)
+
+
+class SensorNodeCreate(BaseModel):
+    node_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    name: Optional[str] = Field(default=None, max_length=128)
+    location: Optional[str] = Field(default=None, max_length=128)
+
+
+class SensorNodeUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=128)
+    location: Optional[str] = Field(default=None, max_length=128)
+
+
+class SensorNodeOut(ORMModel):
+    node_id: str
+    name: Optional[str] = None
+    location: Optional[str] = None
+    online: bool
+    last_seen_ts_ms: Optional[int] = None
+    sampling_mode: str
+    updated_ts_ms: int
 
 
 class CatCreate(BaseModel):
@@ -103,6 +145,8 @@ class TelemetryOut(ORMModel):
     water_g: Optional[float] = None
     temp_c: Optional[float] = None
     humidity: Optional[float] = None
+    illuminance: Optional[float] = None
+    pir_motion: Optional[bool] = None
     sampling_mode: str
 
 
@@ -182,6 +226,9 @@ class DeviceOut(BaseModel):
     id: str
     name: str
     device_type: str
+    room: Optional[str] = None
+    brand: Optional[str] = None
+    model: Optional[str] = None
     online: bool
     state: dict[str, Any] = Field(default_factory=dict)
     authorized: bool = False
@@ -192,6 +239,9 @@ class DeviceCreate(BaseModel):
     id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     name: str = Field(min_length=1, max_length=128)
     device_type: str = Field(min_length=1, max_length=64)
+    room: Optional[str] = Field(default=None, max_length=64)
+    brand: Optional[str] = Field(default=None, max_length=64)
+    model: Optional[str] = Field(default=None, max_length=64)
     online: bool = False
     state: dict[str, Any] = Field(default_factory=dict)
     authorized: bool = False
@@ -200,6 +250,9 @@ class DeviceCreate(BaseModel):
 class DeviceUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     device_type: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    room: Optional[str] = Field(default=None, max_length=64)
+    brand: Optional[str] = Field(default=None, max_length=64)
+    model: Optional[str] = Field(default=None, max_length=64)
     online: Optional[bool] = None
     state: Optional[dict[str, Any]] = None
 

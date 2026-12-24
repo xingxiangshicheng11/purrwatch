@@ -29,6 +29,8 @@
   "water_g": 1250.0,
   "temp_c": 24.6,
   "humidity": 52.0,
+  "illuminance": 320.0,
+  "pir_motion": false,
   "sampling_mode": "normal"
 }
 ```
@@ -36,6 +38,7 @@
 - `sampling_mode`: `normal` 或 `focus`
 - 平时约 1Hz 上传；重点采样 5～10Hz
 - `food_g`、`water_g`：未接入对应称重传感器的节点（如仅带温湿度的 `env-01`）上报 `null`，后台按可空字段处理
+- `illuminance`（光照强度）、`pir_motion`（人体/热源活动）为可选字段，可空；由 IA1/IS1 等扩展板提供时后台可用于自动规则指标
 - 超出当前称重能力范围的可选测量字段（如光照、红外等）需先同步契约后再扩展，后台应忽略未知字段
 
 ## sensor status

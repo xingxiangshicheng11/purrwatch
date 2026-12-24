@@ -11,6 +11,7 @@ from ..database import get_db
 from ..models import ActivityRecord, User
 from ..schemas import ActivityBucketOut, ActivityRecordOut, ActivitySummaryOut
 from ..services.cat_refs import cat_id_aliases
+from ..services.time_utils import beijing_datetime
 
 router = APIRouter(prefix="/api/activity", tags=["activity"])
 
@@ -89,8 +90,8 @@ def activity_summary(
     db: Session = Depends(get_db),
 ):
     resolved_from, resolved_to = _validate_range(from_ts_ms, to_ts_ms)
-    start_dt = _bucket_start(datetime.fromtimestamp(resolved_from / 1000), bucket)
-    end_dt = _bucket_start(datetime.fromtimestamp(resolved_to / 1000), bucket)
+    start_dt = _bucket_start(beijing_datetime(resolved_from), bucket)
+    end_dt = _bucket_start(beijing_datetime(resolved_to), bucket)
     if bucket == "hour":
         bucket_count = int((end_dt - start_dt).total_seconds() // 3600) + 1
     else:
@@ -127,7 +128,7 @@ def activity_summary(
     counts_by_zone: dict[str, int] = {}
     counts_by_cat: dict[str, int] = {}
     for record in records:
-        bucket_start = _bucket_start(datetime.fromtimestamp(record.enter_ts_ms / 1000), bucket)
+        bucket_start = _bucket_start(beijing_datetime(record.enter_ts_ms), bucket)
         bucket_ms = int(bucket_start.timestamp() * 1000)
         target = bucket_data.get(bucket_ms)
         if target is None:
