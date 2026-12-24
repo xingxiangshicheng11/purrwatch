@@ -94,9 +94,29 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/recordings?camera_id=&date=YYYY-MM-DD&include_deleted=false` | 指定摄像头和日期的录像分段列表；默认隐藏 `status=deleted` 的已清理记录，传 `include_deleted=true` 可查看全部 |
+| POST | `/api/recordings` | 注册/更新录像分段索引，供录像脚本在生成分段后写入 `recordings` 表 |
 | GET | `/api/recordings/{recording_id}/file` | 获取录像分段 MP4 文件；记录不存在、已删除或文件缺失返回 404 |
 
 录像分段字段：`id`、`camera_id`、`file_path`、`start_ts_ms`、`end_ts_ms`、`size_mb`、`status`、`available`、`play_url`。
+
+`POST /api/recordings` 请求体示例：
+
+```json
+{
+  "camera_id": "cam_bowls",
+  "file_path": "storage/recordings/cam_bowls/2026-12-24/cam_bowls_120000.mp4",
+  "start_ts_ms": 1798080000000,
+  "end_ts_ms": 1798080120000,
+  "size_mb": 2.5,
+  "status": "ready"
+}
+```
+
+- `camera_id` 必须存在，否则返回 404；`end_ts_ms` 必须大于 `start_ts_ms`，否则返回 422；
+- `file_path` 必须位于 `storage/recordings/` 下，越界路径返回 422；
+- `size_mb` 可省略，文件存在时由后台按实际文件大小计算；
+- 同一 `camera_id` 下相同 `file_path` 或相同 `start_ts_ms`/`end_ts_ms` 视为同一分段，重复上报会更新原记录而不是新增；
+- 返回 `RecordingOut`，包含 `available`、`play_url`。
 
 - `available` 表示记录未删除且 `storage/recordings/` 下文件实际存在；`play_url` 在可播放时为 `/api/recordings/{recording_id}/file`，否则为 `null`。
 - 录像文件接口只允许读取 `storage/recordings/` 下的合法路径，缺失或路径越界返回 404。

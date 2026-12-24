@@ -58,6 +58,20 @@ def _ensure_extended_defaults(db: Session, now: int) -> None:
                 updated_ts_ms=now,
             )
         )
+    if db.get(Device, "dispenser_01") is None:
+        db.add(
+            Device(
+                id="dispenser_01",
+                name="智能饮水机",
+                device_type="water_fountain",
+                online=True,
+                state={"power": "on", "last_dispense_ml": 0},
+                last_seen_ts_ms=now,
+                created_ts_ms=now,
+            )
+        )
+    if db.get(DeviceAuthorization, "dispenser_01") is None:
+        db.add(DeviceAuthorization(device_id="dispenser_01", authorized=False, updated_ts_ms=now))
 
 
 def seed_demo_data(db: Session) -> None:

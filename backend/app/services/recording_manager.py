@@ -62,14 +62,22 @@ def _is_in_allowed_subdirs(path: Path, allowed_subdirs: tuple[str, ...]) -> bool
     return bool(relative.parts) and relative.parts[0] in allowed_subdirs
 
 
-def resolve_storage_file(
+def resolve_storage_path_in_subdir(
     stored_path: str | Path | None,
     allowed_subdirs: tuple[str, ...],
 ) -> Path | None:
     path = resolve_storage_path(stored_path)
     if path is None or not _is_in_allowed_subdirs(path, allowed_subdirs):
         return None
-    return path if path.is_file() else None
+    return path
+
+
+def resolve_storage_file(
+    stored_path: str | Path | None,
+    allowed_subdirs: tuple[str, ...],
+) -> Path | None:
+    path = resolve_storage_path_in_subdir(stored_path, allowed_subdirs)
+    return path if path is not None and path.is_file() else None
 
 
 def _remove_empty_dirs(root: Path) -> None:

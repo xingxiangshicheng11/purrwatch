@@ -6,9 +6,9 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Recording
-from ..schemas import RecordingOut
-from ..services.recording_manager import resolve_storage_file
+from ..models import Camera, Recording
+from ..schemas import RecordingCreate, RecordingOut
+from ..services.recording_manager import resolve_storage_file, resolve_storage_path_in_subdir
 
 router = APIRouter(prefix="/api/recordings", tags=["recordings"])
 
@@ -52,6 +52,56 @@ def list_recordings(
         query = query.filter(Recording.start_ts_ms < end_ms, Recording.end_ts_ms > start_ms)
     records = query.order_by(Recording.start_ts_ms.asc()).all()
     return [_to_recording_out(record) for record in records]
+
+
+@router.post("", response_model=RecordingOut, status_code=201)
+def register_recording(payload: RecordingCreate, db: Session = Depends(get_db)):
+    if payload.end_ts_ms <= payload.start_ts_ms:
+        raise HTTPException(status_code=422, detail="end_ts_ms must be greater than start_ts_ms")
+    camera = db.get(Camera, payload.camera_id)
+    if not camera:
+        raise HTTPException(status_code=404, detail="camera not found")
+    resolved_path = resolve_storage_path_in_subdir(payload.file_path, allowed_subdirs=("recordings",))
+    if resolved_path is None:
+        raise HTTPException(status_code=422, detail="file_path must be under storage/recordings")
+    size_mb = payload.size_mb
+    if size_mb is None and resolved_path.is_file():
+        size_mb = round(resolved_path.stat().st_size / 1024 / 1024, 2)
+
+    record = (
+        db.query(Recording)
+        .filter(Recording.camera_id == payload.camera_id, Recording.file_path == payload.file_path)
+        .first()
+    )
+    if record is None:
+        record = (
+            db.query(Recording)
+            .filter(
+                Recording.camera_id == payload.camera_id,
+                Recording.start_ts_ms == payload.start_ts_ms,
+                Recording.end_ts_ms == payload.end_ts_ms,
+            )
+            .first()
+        )
+    if record is None:
+        record = Recording(
+            camera_id=payload.camera_id,
+            file_path=payload.file_path,
+            start_ts_ms=payload.start_ts_ms,
+            end_ts_ms=payload.end_ts_ms,
+            size_mb=size_mb,
+            status=payload.status,
+        )
+        db.add(record)
+    else:
+        record.file_path = payload.file_path
+        record.start_ts_ms = payload.start_ts_ms
+        record.end_ts_ms = payload.end_ts_ms
+        record.size_mb = size_mb
+        record.status = payload.status
+    db.commit()
+    db.refresh(record)
+    return _to_recording_out(record)
 
 
 @router.get("/{recording_id}/file")
