@@ -11,6 +11,7 @@
 | `pet/sensor/{node}/cmd/sampling` | 后台 → ESP32 | 采样模式指令 |
 | `pet/ai/{camera}/zone` | AI → 后台 | 猫进入/离开区域事件 |
 | `pet/ai/{camera}/event` | AI → 后台 | 疑似进食、疑似饮水、异常事件 |
+| `pet/ai/{camera}/tracking` | AI → 后台 | 实时猫检测框、跟踪 ID 与身份结果，用于前端画面框选跟随 |
 | `pet/ai/{camera}/config/roi` | 后台 → AI | ROI 配置变更通知，AI 收到后刷新区域配置 |
 | `pet/device/{device_id}/state` | 设备 → 后台 | 智能设备状态上报 |
 | `pet/device/{device_id}/command` | 后台 → 设备 | 手动/自动控制指令 |
@@ -76,6 +77,36 @@
 - `state`: `enter`、`leave`
 - `cat_id` 可为 `null` 或 `"unknown"`；`identity`: `confirmed` 或 `uncertain`
 - 后台根据 `enter`/`leave` 记录活动时长，用于水盆倾倒融合判断与无活动/活动量下降关注提醒
+
+## AI tracking
+
+实时画面中每只猫的检测框和身份，建议 2～5 FPS 上报；没有猫时 `detections` 为空数组。
+
+```json
+{
+  "camera_id": "cam_bowls",
+  "ts_ms": 1797840000000,
+  "frame_width": 1920,
+  "frame_height": 1080,
+  "detections": [
+    {
+      "track_id": 12,
+      "bbox": [0.12, 0.30, 0.20, 0.45],
+      "cat_id": "1",
+      "cat_name": "猫A",
+      "identity": "confirmed",
+      "confidence": 0.86
+    }
+  ]
+}
+```
+
+- `bbox`：归一化 `[x, y, w, h]`，左上角为原点，范围 0～1；
+- `track_id`：跟踪目标 ID，同一只猫连续出现时保持不变；
+- `cat_id`：身份确认时填猫档案 ID（建议统一使用 `cats.id` 的字符串形式）；身份不确定时可为 `null` 或 `"unknown"`；
+- `identity`：`confirmed` 或 `uncertain`；为 `uncertain` 时后台会清空 `cat_id`/`cat_name`；
+- `cat_name`：可选，可由 AI 填写，也可留空由后台按 `cat_id` 查猫档案名称补齐；
+- 后台每路摄像头只保留最新跟踪结果，并通过 WebSocket `tracking` 推送；超过 3 秒未更新时查询接口返回空检测框和 `stale=true`。
 
 ## AI event
 

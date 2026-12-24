@@ -83,6 +83,24 @@ class TelemetryOut(ORMModel):
     sampling_mode: str
 
 
+class TrackingDetectionOut(BaseModel):
+    track_id: Optional[int | str] = None
+    bbox: list[float] = Field(min_length=4, max_length=4)
+    cat_id: Optional[str] = None
+    cat_name: Optional[str] = None
+    identity: str = "uncertain"
+    confidence: float = 0.0
+
+
+class CameraTrackingOut(BaseModel):
+    camera_id: str
+    ts_ms: Optional[int] = None
+    frame_width: Optional[int] = None
+    frame_height: Optional[int] = None
+    detections: list[TrackingDetectionOut] = Field(default_factory=list)
+    stale: bool = False
+
+
 class ActivityRecordOut(ORMModel):
     id: int
     camera_id: str
