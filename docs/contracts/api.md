@@ -150,6 +150,10 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/devices` | 设备列表，包含在线状态、`state` 和授权状态 |
+| POST | `/api/devices` | 新增设备，支持任意 `device_type` 与自定义 `state`；`id` 可省略由后台生成，重复返回 409 |
+| GET | `/api/devices/{device_id}` | 查看单个设备详情 |
+| PUT / PATCH | `/api/devices/{device_id}` | 修改设备 `name`、`device_type`、`online`、`state` |
+| DELETE | `/api/devices/{device_id}` | 删除设备，并级联删除其授权、操作限制、自动规则和指令记录 |
 | PATCH | `/api/devices/{device_id}/authorization` | 设置自动控制授权，body: `{"authorized": true}` |
 | POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；MQTT 启用时发布控制指令并先返回 `pending`，收到回执后更新为 `success`/`failed`；MQTT 未启用时保持演示模式立即成功 |
 | GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录、执行回执与失败信息 |
@@ -158,6 +162,27 @@
 | POST | `/api/auto-rules` | 新增自动控制规则 |
 | PATCH | `/api/auto-rules/{rule_id}` | 修改规则条件或启用/停用规则 |
 | DELETE | `/api/auto-rules/{rule_id}` | 删除自动控制规则 |
+
+设备新增示例：
+
+```json
+{
+  "id": "air_purifier_01",
+  "name": "客厅空气净化器",
+  "device_type": "air_purifier",
+  "online": false,
+  "state": {
+    "power": "off",
+    "mode": "auto"
+  },
+  "authorized": false
+}
+```
+
+- `id` 可选，需匹配 `[A-Za-z0-9_-]{1,64}`；不填时后台生成 `dev-xxxxxxxxxx`；
+- `device_type` 不限制为预置类型，可使用任意非空字符串；通用指令 `turn_on`/`turn_off`/`toggle` 适用于任意设备，`feed`/`dispense_water`/`set_temperature` 等由设备类型和参数解释；
+- `state` 为任意 JSON 对象，可保存该设备自定义状态字段；
+- 删除设备时级联删除 `device_authorizations`、`device_limits`、`auto_rules`、`control_commands` 中关联记录，返回 204。
 
 自动控制执行约定：系统默认不自动控制设备；只有设备已获得自动控制授权且规则启用时才执行规则；取消授权后立即停止自动控制。现有智能出粮器/饮水机等设备的指令执行前必须校验操作限制（每日操作次数、单次出粮量/出水量等），超限拒绝并记录失败原因。
 

@@ -1,4 +1,5 @@
 import time
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -12,9 +13,11 @@ from ..schemas import (
     AutoRuleUpdate,
     CommandOut,
     CommandRequest,
+    DeviceCreate,
     DeviceLimitOut,
     DeviceLimitUpdate,
     DeviceOut,
+    DeviceUpdate,
 )
 from ..services.device_manager import execute_command
 
@@ -34,11 +37,97 @@ def _to_device_out(device: Device, auth: DeviceAuthorization | None) -> DeviceOu
     )
 
 
+def _clean_required(value: str, field: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise HTTPException(status_code=422, detail=f"{field} must not be empty")
+    return cleaned
+
+
+def _generate_device_id(db: Session) -> str:
+    while True:
+        candidate = f"dev-{uuid.uuid4().hex[:10]}"
+        if db.get(Device, candidate) is None:
+            return candidate
+
+
 @router.get("", response_model=list[DeviceOut])
 def list_devices(db: Session = Depends(get_db)):
     devices = db.query(Device).order_by(Device.id).all()
     auths = {a.device_id: a for a in db.query(DeviceAuthorization).all()}
     return [_to_device_out(d, auths.get(d.id)) for d in devices]
+
+
+@router.post("", response_model=DeviceOut, status_code=201)
+def create_device(payload: DeviceCreate, db: Session = Depends(get_db)):
+    name = _clean_required(payload.name, "name")
+    device_type = _clean_required(payload.device_type, "device_type")
+    device_id = payload.id or _generate_device_id(db)
+    if db.get(Device, device_id) is not None:
+        raise HTTPException(status_code=409, detail="device id already exists")
+    now = int(time.time() * 1000)
+    device = Device(
+        id=device_id,
+        name=name,
+        device_type=device_type,
+        online=payload.online,
+        state=dict(payload.state),
+        last_seen_ts_ms=now if payload.online else None,
+        created_ts_ms=now,
+    )
+    auth = DeviceAuthorization(device_id=device_id, authorized=payload.authorized, updated_ts_ms=now)
+    db.add(device)
+    db.add(auth)
+    db.commit()
+    db.refresh(device)
+    db.refresh(auth)
+    return _to_device_out(device, auth)
+
+
+@router.get("/{device_id}", response_model=DeviceOut)
+def get_device(device_id: str, db: Session = Depends(get_db)):
+    device = db.get(Device, device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="device not found")
+    auth = db.get(DeviceAuthorization, device_id)
+    return _to_device_out(device, auth)
+
+
+@router.put("/{device_id}", response_model=DeviceOut)
+@router.patch("/{device_id}", response_model=DeviceOut)
+def update_device(device_id: str, payload: DeviceUpdate, db: Session = Depends(get_db)):
+    device = db.get(Device, device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="device not found")
+    fields = payload.model_fields_set
+    if "name" in fields and payload.name is not None:
+        device.name = _clean_required(payload.name, "name")
+    if "device_type" in fields and payload.device_type is not None:
+        device.device_type = _clean_required(payload.device_type, "device_type")
+    if "state" in fields and payload.state is not None:
+        device.state = dict(payload.state)
+    if "online" in fields and payload.online is not None:
+        device.online = payload.online
+        if payload.online:
+            device.last_seen_ts_ms = int(time.time() * 1000)
+    db.commit()
+    db.refresh(device)
+    auth = db.get(DeviceAuthorization, device_id)
+    return _to_device_out(device, auth)
+
+
+@router.delete("/{device_id}", status_code=204)
+def delete_device(device_id: str, db: Session = Depends(get_db)):
+    device = db.get(Device, device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="device not found")
+    db.query(AutoRule).filter(AutoRule.device_id == device_id).delete(synchronize_session=False)
+    db.query(ControlCommand).filter(ControlCommand.device_id == device_id).delete(synchronize_session=False)
+    db.query(DeviceLimit).filter(DeviceLimit.device_id == device_id).delete(synchronize_session=False)
+    db.query(DeviceAuthorization).filter(DeviceAuthorization.device_id == device_id).delete(synchronize_session=False)
+    db.delete(device)
+    db.commit()
+    return None
 
 
 @router.patch("/{device_id}/authorization", response_model=DeviceOut)
