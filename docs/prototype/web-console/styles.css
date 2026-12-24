@@ -904,3 +904,33 @@ svg { display: block; }
 /* 日期条两组靠近，不撑到两端 */
 .day-bar { justify-content: flex-start; gap: 10px; }
 .day-picker { margin-left: 6px; }
+
+/* ===== 设备页细化：状态列对齐 / 规则编辑 / 操作限制 ===== */
+.cmd-row {
+  display: grid;
+  grid-template-columns: 46px 72px minmax(0, 1fr) 216px 64px;
+  align-items: center;
+  gap: 12px;
+}
+.cmd-row .cmd-dev { font-size: 12px; font-weight: 600; }
+.cmd-row .cmd-act { color: var(--ink-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-row .cmd-note { font-size: 11px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmd-row .cmd-state { justify-self: start; min-width: 58px; text-align: center; }
+.link-btn {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: none;
+  border: 0;
+  padding: 2px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+}
+.link-btn:hover { color: var(--orange); }
+.rule-head { display: flex; justify-content: flex-end; margin: 2px 0 4px; }
+@media (max-width: 1180px) {
+  .cmd-row { grid-template-columns: 44px 64px minmax(0, 1fr) 62px; }
+  .cmd-row .cmd-note { display: none; }
+}
+
+.cmd-state.reject { background: #FBEAEC; color: #B03B4C; }

@@ -345,16 +345,67 @@ const COMMANDS = [
   { time: '14:50', dev: '加湿器', action: '切到中档', state: 'ok', note: '回执 0.9 s' },
   { time: '14:02', dev: '除湿机', action: '开启除湿', state: 'fail', note: '10 s 无回执 · 设备离线，已重试 1 次' }
 ];
-const CMD_LABEL = { ok: '已确认', wait: '已发送', fail: '超时' };
+const CMD_LABEL = { ok: '已确认', wait: '已发送', fail: '超时', reject: '已拒绝' };
 
 /* 自动规则：只做设备控制或提示，不做自动加粮/补水 */
+const RULE_KIND = {
+  temp: ['温度', '°C', 30, '持续 10 分钟'],
+  humi: ['湿度', '%', 70, ''],
+  food: ['食盆重量', 'g', 80, ''],
+  water: ['水盆重量', 'g', 150, '']
+};
+const RULE_ACT = {
+  ac_cool: ['空调制冷 26 °C', '需空调已授权'],
+  fan1: ['风扇 1 档', '需风扇已授权'],
+  humi_low: ['加湿器低档', '需加湿器已授权'],
+  dehumi: ['除湿机开启', '需除湿机已授权'],
+  notice: ['仅提示，不自动执行', '不实现自动加粮/补水机构']
+};
 const RULES = [
-  { id: 'r1', cond: '温度 > 30 °C 持续 10 分钟', act: '空调制冷 26 °C', on: true, need: '需空调已授权' },
-  { id: 'r2', cond: '湿度 < 30 %', act: '加湿器低档', on: true, need: '需加湿器已授权' },
-  { id: 'r3', cond: '湿度 > 70 %', act: '除湿机开启', on: true, need: '需除湿机已授权' },
-  { id: 'r4', cond: '食盆重量 < 80 g', act: '仅提示，不自动补粮', on: true, need: '不实现自动加粮机构' },
-  { id: 'r5', cond: '水盆重量 < 150 g', act: '仅提示，不自动补水', on: true, need: '不实现自动补水机构' }
+  { id: 'r1', kind: 'temp', op: '>', val: 30, act: 'ac_cool', on: true },
+  { id: 'r2', kind: 'humi', op: '<', val: 30, act: 'humi_low', on: true },
+  { id: 'r3', kind: 'humi', op: '>', val: 70, act: 'dehumi', on: true },
+  { id: 'r4', kind: 'food', op: '<', val: 80, act: 'notice', on: true },
+  { id: 'r5', kind: 'water', op: '<', val: 150, act: 'notice', on: true }
 ];
+function ruleCond(r) {
+  const [name, unit, , extra] = RULE_KIND[r.kind] || RULE_KIND.temp;
+  return `${name} ${r.op} ${r.val} ${unit}${extra ? ' ' + extra : ''}`;
+}
+function ruleAct(r) {
+  const a = RULE_ACT[r.act] || RULE_ACT.notice;
+  return { act: a[0], need: a[1] };
+}
+function nowHM() {
+  const d = new Date();
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+function ruleModal(rule) {
+  const r = rule || { id: '', kind: 'temp', op: '>', val: 30, act: 'ac_cool' };
+  const kindOpts = Object.keys(RULE_KIND).map(k => `<option value="${k}" ${r.kind === k ? 'selected' : ''}>${RULE_KIND[k][0]}</option>`).join('');
+  const actOpts = Object.keys(RULE_ACT).map(k => `<option value="${k}" ${r.act === k ? 'selected' : ''}>${RULE_ACT[k][0]}</option>`).join('');
+  openModal(`<h3>${rule ? '编辑自动规则' : '新增自动规则'}</h3><p class="modal-sub">规则只在对应设备已授权时执行；食盆/水盆不足只会提示，不会自动补粮补水。</p>
+    <div class="row" style="gap:10px;align-items:flex-start">
+      <div class="field" style="flex:1;min-width:0"><label>监测条件</label><select id="ruleKind">${kindOpts}</select></div>
+      <div class="field" style="flex:0 0 86px"><label>比较</label><select id="ruleOp"><option value=">" ${r.op === '>' ? 'selected' : ''}>大于</option><option value="<" ${r.op === '<' ? 'selected' : ''}>小于</option></select></div>
+      <div class="field" style="flex:0 0 104px"><label>数值</label><input id="ruleVal" type="number" value="${r.val}" /></div>
+    </div>
+    <div class="field"><label>执行动作</label><select id="ruleAct">${actOpts}</select></div>
+    <div class="modal-actions">
+      ${rule ? `<button class="btn btn-ghost" data-action="del-rule" data-id="${r.id}" style="margin-right:auto;color:#C04C5D">删除规则</button>` : ''}
+      <button class="btn btn-ghost" data-action="close-modal">取消</button>
+      <button class="btn btn-primary" data-action="save-rule" data-id="${r.id}">${rule ? '保存' : '添加'}</button>
+    </div>`);
+}
+function limitsModal(d) {
+  const L = state.limits[d.id];
+  if (!L) return;
+  const perOpts = L.opts.map(v => `<option value="${v}" ${L.per === v ? 'selected' : ''}>${v} ${L.unit}</option>`).join('');
+  openModal(`<h3>「${d.name}」操作限制</h3><p class="modal-sub">超限的指令会被直接拒绝，不会下发到设备。今日已执行 ${L.used} 次。</p>
+    <div class="field"><label>每日最多操作次数</label><input id="limDaily" type="number" min="1" max="24" value="${L.daily}" /></div>
+    <div class="field"><label>单次${d.id === 'pet_feeder' ? '出粮量' : '出水量'}</label><select id="limPer">${perOpts}</select></div>
+    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-limits" data-id="${d.id}">保存</button></div>`);
+}
 
 /* 阈值与 ROI（默认值对齐 contracts） */
 const THRESHOLDS = {
@@ -398,6 +449,11 @@ const state = {
   envRange: 'today',
   devices: JSON.parse(JSON.stringify(DEVICE_DATA)),
   rules: JSON.parse(JSON.stringify(RULES)),
+  commands: JSON.parse(JSON.stringify(COMMANDS)),
+  limits: {
+    pet_feeder: { daily: 3, per: 15, used: 1, unit: 'g', opts: [5, 10, 15] },
+    water_fountain: { daily: 6, per: 100, used: 2, unit: 'mL', opts: [50, 100, 150] }
+  },
   care: JSON.parse(JSON.stringify(CARE_ITEMS)),
   thresholds: Object.assign({}, THRESHOLDS),
   roi: JSON.parse(JSON.stringify(ROI)),
@@ -1030,6 +1086,7 @@ renderers.devices = () => `<div class="page">
         </div>
         <span>${d.meta}</span>
       </div>
+      ${state.limits[d.id] ? `<button class="link-btn" data-action="limits" data-id="${d.id}">操作限制</button>` : ''}
       <button class="btn btn-soft btn-sm" data-action="device-act" data-id="${d.id}" ${(!d.authorized || !d.online) ? 'style="color:var(--ink-3)"' : ''}>${d.action}</button>
       <button class="switch ${d.authorized ? 'on' : ''}" data-action="auth-toggle" data-id="${d.id}" aria-label="授权 ${d.name}"></button>
       <button class="del-device" data-action="del-device" data-id="${d.id}" aria-label="移除 ${d.name}" title="移除设备">✕</button>
@@ -1038,17 +1095,21 @@ renderers.devices = () => `<div class="page">
   <p class="faint" style="font-size:11.5px;margin:10px 0 0">开关是「授权」而不是电源：授权后系统才能下发控制与执行自动规则，收回授权即只读。移除设备只影响这份授权清单，不影响物理设备本身。</p>
 
   <div style="margin-top:26px">
-    ${fold('cmds', '指令记录', `${COMMANDS.length} 条 · 三态`, `${COMMANDS.map(c => `<div class="cmd-row">
+    ${fold('cmds', '指令记录', `${state.commands.length} 条 · 三态`, `${state.commands.map(c => `<div class="cmd-row">
         <span class="cmd-t num">${c.time}</span>
-        <strong style="font-size:12px">${c.dev}</strong>
-        <span style="color:var(--ink-2)">${c.action}</span>
-        <span class="cmd-state ${c.state}" style="margin-left:auto">${CMD_LABEL[c.state]}</span>
-        <span class="faint" style="font-size:11px;width:190px;text-align:right">${c.note}</span>
+        <strong class="cmd-dev">${c.dev}</strong>
+        <span class="cmd-act">${c.action}</span>
+        <span class="cmd-note faint">${c.note}</span>
+        <span class="cmd-state ${c.state}">${CMD_LABEL[c.state]}</span>
       </div>`).join('')}`)}
-    ${fold('rules', '自动规则', `${state.rules.filter(r => r.on).length} 条启用`, state.rules.map(r => `<div class="switch-row">
-        <div><strong>${r.cond}</strong><span>${r.act} · ${r.need}</span></div>
-        <button class="switch ${r.on ? 'on' : ''}" data-action="rule-toggle" data-id="${r.id}" aria-label="${r.cond}"></button>
-      </div>`).join('') + '<p class="fold-foot">规则只在设备已授权时执行；食盆/水盆不足只会提示，不会自动补粮补水。</p>')}
+    ${fold('rules', '自动规则', `${state.rules.filter(r => r.on).length} 条启用`, `<div class="rule-head"><button class="link-btn" data-action="add-rule">＋ 新增规则</button></div>` + state.rules.map(r => {
+      const a = ruleAct(r);
+      return `<div class="switch-row">
+        <div><strong>${ruleCond(r)}</strong><span>${a.act} · ${a.need}</span></div>
+        <div class="row" style="gap:10px;flex:0 0 auto"><button class="link-btn" data-action="edit-rule" data-id="${r.id}">编辑</button>
+        <button class="switch ${r.on ? 'on' : ''}" data-action="rule-toggle" data-id="${r.id}" aria-label="${ruleCond(r)}"></button></div>
+      </div>`;
+    }).join('') + '<p class="fold-foot">规则只在设备已授权时执行；食盆/水盆不足只会提示，不会自动补粮补水。</p>')}
     ${fold('supply', '耗材余量', '猫粮 62% · 滤芯 68%', [
       ['猫粮 · 全价冻干', 62, '预计还可吃 18 天', '#2B82C9'],
       ['饮水机滤芯', 68, '建议 12 月 30 日更换', '#4E86C4'],
@@ -1267,11 +1328,70 @@ const actions = {
     if (!d) return;
     if (!d.authorized) { toast(`「${d.name}」未授权，只能查看状态`, '🔒'); return; }
     if (!d.online) { toast(`「${d.name}」离线，指令下发会超时`, '📵'); return; }
-    toast(`已向「${d.name}」下发：${d.action}（等待回执）`, '📤');
+    const short = d.name.replace('智能', '');
+    const L = state.limits[d.id];
+    if (L && L.used >= L.daily) {
+      state.commands.unshift({ time: nowHM(), dev: short, action: d.action, state: 'reject', note: `已拒绝 · 今日已达 ${L.daily} 次上限` });
+      renderPage();
+      toast(`「${d.name}」今日已达 ${L.daily} 次上限，指令被拒绝`, '⛔');
+      return;
+    }
+    let action = d.action;
+    if (L) {
+      L.used++;
+      action = d.id === 'pet_feeder' ? `出粮 ${L.per} ${L.unit}` : `出水 ${L.per} ${L.unit}`;
+      state.commands.unshift({ time: nowHM(), dev: short, action, state: 'ok', note: `回执 0.9 s · 今日第 ${L.used} 次` });
+      renderPage();
+      toast(`已向「${d.name}」下发：${action}（已确认）`, '✅');
+      return;
+    }
+    state.commands.unshift({ time: nowHM(), dev: short, action, state: 'wait', note: '已送达，等待回执' });
+    renderPage();
+    toast(`已向「${d.name}」下发：${action}（等待回执）`, '📤');
+  },
+  'limits': el => {
+    const d = state.devices.find(x => x.id === el.dataset.id);
+    if (d) limitsModal(d);
+  },
+  'save-limits': el => {
+    const d = state.devices.find(x => x.id === el.dataset.id);
+    const L = d && state.limits[d.id];
+    if (!L) { closeModal(); return; }
+    const daily = parseInt($('#limDaily').value, 10);
+    const per = parseInt($('#limPer').value, 10);
+    if (!Number.isNaN(daily) && daily > 0) L.daily = daily;
+    if (!Number.isNaN(per)) L.per = per;
+    closeModal(); renderPage();
+    toast(`「${d.name}」限制已保存：每日 ${L.daily} 次，单次 ${L.per} ${L.unit}`, '✅');
+  },
+  'add-rule': () => ruleModal(null),
+  'edit-rule': el => {
+    const r = state.rules.find(x => x.id === el.dataset.id);
+    if (r) ruleModal(r);
+  },
+  'save-rule': el => {
+    const id = el.dataset.id;
+    const kind = $('#ruleKind').value, op = $('#ruleOp').value, act = $('#ruleAct').value;
+    const val = parseFloat($('#ruleVal').value);
+    if (Number.isNaN(val)) { toast('请填写条件数值', '⚠️'); return; }
+    if (id) {
+      const r = state.rules.find(x => x.id === id);
+      if (r) { r.kind = kind; r.op = op; r.val = val; r.act = act; }
+      closeModal(); renderPage(); toast(`规则已更新：${ruleCond({ kind, op, val })}`, '⚙️');
+    } else {
+      state.rules.push({ id: 'r' + Date.now(), kind, op, val, act, on: true });
+      closeModal(); renderPage(); toast(`已新增规则：${ruleCond({ kind, op, val })}`, '➕');
+    }
+  },
+  'del-rule': el => {
+    const r = state.rules.find(x => x.id === el.dataset.id);
+    state.rules = state.rules.filter(x => x.id !== el.dataset.id);
+    closeModal(); renderPage();
+    toast(r ? `已删除规则：${ruleCond(r)}` : '规则已删除', '🗑️');
   },
   'rule-toggle': el => {
     const r = state.rules.find(x => x.id === el.dataset.id);
-    if (r) { r.on = !r.on; renderPage(); toast(`规则「${r.cond}」已${r.on ? '启用' : '停用'}`, '⚙️'); }
+    if (r) { r.on = !r.on; renderPage(); toast(`规则「${ruleCond(r)}」已${r.on ? '启用' : '停用'}`, '⚙️'); }
   },
   'add-device': () => {
     const opts = [
