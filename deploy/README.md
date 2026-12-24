@@ -1,0 +1,191 @@
+# PurrWatch 部署说明
+
+两条路线：**本机裸跑（已验证，推荐用于答辩演示）** 和 **Docker（可选，国内镜像受限）**。
+本文以 Windows + PowerShell 为准，命令均在仓库根目录 `D:\cat\purrwatch` 下执行。
+
+## 0. 组件与端口
+
+| 组件 | 作用 | 端口 | 必需性 |
+|---|---|---|---|
+| Mosquitto | MQTT Broker，设备和后台的通道 | 1883 | 必需 |
+| backend（FastAPI） | 订阅 MQTT、入库、对外 HTTP 接口 | 8000 | 必需 |
+| frontend（Vite/Vue3） | 页面 | 5173（dev）/ 8080（Docker nginx） | 演示必需 |
+| sensor_sim / virtual_devices / ai_event_sim | 无硬件时的数据源 | —— | 演示必需 |
+| MediaMTX | RTSP/HLS 推流，接摄像头 | 8554/8888 | 可选，无摄像头时可不起 |
+| ai-service | 图像推理 | 内部调用 | 可选，答辩阶段可用 `ai_event_sim.py` 替代 |
+
+## 1. 本机裸跑（推荐）
+
+### 1.1 环境要求
+
+| 项 | 版本（本机实测） | 检查命令 |
+|---|---|---|
+| Python | 3.13.16 | `python -V` |
+| Node.js / npm | 22.23.2 / 10.9.8 | `node -v` / `npm -v` |
+| Mosquitto | 2.1.x，装在 `D:\Mosquitto` | `Get-Service mosquitto` |
+
+Python 依赖：
+
+```powershell
+python -m pip install -r backend\requirements.txt
+```
+
+前端依赖：
+
+```powershell
+cd frontend
+npm install
+cd ..
+```
+
+### 1.2 Mosquitto
+
+服务方式运行（安装时已注册成 Windows 服务，服务名 `mosquitto`）：
+
+```powershell
+Get-Service mosquitto          # 应显示 Running
+net start mosquitto            # 没起来时启动
+```
+
+本机实测：默认配置下 **回环地址允许匿名连接**，模拟器直接连 `127.0.0.1:1883` 即可。
+如果换到别的机器或改成监听 `0.0.0.0` 后连不上，在 `D:\Mosquitto\mosquitto.conf` 末尾加：
+
+```conf
+listener 1883 0.0.0.0
+allow_anonymous true
+```
+
+然后 `Restart-Service mosquitto`。
+
+> `mosquitto_sub.exe` / `mosquitto_pub.exe` 没进 PATH，一律用完整路径 `D:\Mosquitto\mosquitto_sub.exe`。
+
+### 1.3 启动顺序
+
+**终端 1：后台**
+
+```powershell
+$env:PURRWATCH_MQTT_ENABLED="true"
+cd backend
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+首次启动会自动建表并写种子数据（4 台设备、2 个摄像头、猫档案、样例告警），库在 `data/purrwatch.db`。
+删库重来就删这个文件再启动。
+
+**终端 2：前端**
+
+```powershell
+cd frontend
+npm run dev
+```
+
+打开 http://127.0.0.1:5173。前端默认请求 `http://127.0.0.1:8000`，不用改配置。
+
+**终端 3、4…：数据源（没有硬件时）**
+
+```powershell
+# 传感器节点：食盆/水盆重量、温湿度
+python simulator\sensor_sim.py --node-id bowls-01 --count 0
+
+# 智能设备：空调/风扇/加湿器/出粮器，接收指令并回 ack
+python simulator\virtual_devices.py
+
+# AI 事件：进食、饮水、禁区、多猫、异常
+python simulator\ai_event_sim.py --scenario feed
+```
+
+### 1.4 验证部署成功
+
+| 检查 | 方法 | 期望 |
+|---|---|---|
+| 后台存活 | `Invoke-RestMethod http://127.0.0.1:8000/health` | `{"status":"ok"}` |
+| 后台连上 MQTT | 终端 1 无 `ConnectionRefusedError`；发数据后 `/api/telemetry/latest` 有值 | 遥测落库 |
+| 数据链路 | `python -m pytest simulator\tests\test_e2e_mqtt.py -q` | 8 passed |
+| 页面 | 浏览器打开 5173 | 首页有数据，事件/设备页可操作 |
+
+### 1.5 停止
+
+各终端 `Ctrl + C`；后台进程如果在后台起过，用：
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+  Where-Object { $_.CommandLine -like '*uvicorn*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+## 2. 演示脚本
+
+`deploy\demo.ps1` 用一条命令把演示链路拉起来（后台 + 三类模拟数据 + 打印入口地址），
+结束按 Enter 自动收摊。
+
+```powershell
+# 默认演示 30 秒，跑完自动停
+powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 30
+
+# 演示完保持后台不退出（自己 Ctrl+C）
+powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
+```
+
+参数：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `-DemoSeconds` | 30 | 数据源运行时长 |
+| `-KeepBackend` | 关 | 结束时不停后台 |
+| `-SkipChecks` | 关 | 跳过 Mosquitto / 端口预检 |
+| `-BackendPort` | 8000 | 后台端口 |
+
+脚本只做三件事：预检（服务在不在、端口占没占）、起进程、收尾清理。它不碰数据库，不删文件。
+
+## 3. Docker（可选）
+
+`deploy\docker-compose.yml` 定义了 mosquitto / mediamtx / backend / frontend 四个服务。
+
+```powershell
+cd deploy
+docker compose up -d          # 第一次要构建 backend、frontend 镜像
+docker compose ps
+docker compose down
+```
+
+**本机实测的限制**（必须知道，答辩别踩）：
+
+1. `eclipse-mosquitto:2`、`bluenviron/mediamtx:latest` 从 Docker Hub 拉取超时，国内网络直连基本拉不动；
+   配镜像加速也常常失效。→ 所以演示用第 1 节的本机裸跑，Docker 只作部署方案说明。
+2. 镜像拉不到时 compose 会报 `No such image`，那不是镜像不存在，是网络没下下来。
+3. backend 的 Dockerfile 构建需要能下基础镜像（python:3.x），同理受网络影响。
+
+## 4. 常见问题
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `python` 报 `ModuleNotFoundError: paho` | 没装依赖 | `python -m pip install -r backend\requirements.txt` |
+| 后台起不来，报端口占用 | 8000 被占（上次没退干净） | 见 1.5 的清理命令 |
+| `/api/telemetry/latest` 404 | 后台没开 MQTT 或没数据 | 确认 `PURRWATCH_MQTT_ENABLED=true`，并让模拟器发几条 |
+| 设备指令一直 `pending` | 虚拟设备没跑 / ack 没回 | 起 `virtual_devices.py`，或用 `--fail-ack` 测失败分支 |
+| 前端页面空白 | `npm install` 没跑 / 后端 CORS | 先 `npm install`；确认后端在 8000 |
+| `docker compose` 报 `no configuration file` | 在仓库根执行 | `cd deploy` 或用 `-f deploy\docker-compose.yml` |
+| `Get-Service` 在 CMD 里报错 | 那是 PowerShell 命令 | 换 PowerShell 或用 `sc query mosquitto` |
+
+## 5. 答辩演示建议顺序（约 5 分钟）
+
+1. **环境**：`Get-Service mosquitto` Running，后台 `/health` ok，页面能打开 —— 20 秒
+2. **实时数据**：`sensor_sim` 跑起来，`/api/telemetry/latest` 有数，页面环境页在变 —— 1 分钟
+3. **AI 事件**：`ai_event_sim.py --scenario feed`，事件页出现“疑似进食”，点开看到重量变化与片段路径 —— 1 分钟
+4. **设备控制闭环**：设备页点空调“开机/设定温度”，切到指令记录看到 `pending → success`，虚拟设备日志有 ack —— 1 分钟
+5. **异常与告警**：`ai_event_sim.py --scenario forbidden` 出“进入禁区”；`virtual_devices.py --fail-ack` 出“智能设备控制失败” —— 1 分钟
+6. **录像与片段**（可选，需要现场录 2 分钟）：`scripts\media_pipeline.py record --source ... --duration 120 --realtime`，中途发一条异常事件，录完 `clip` 出片段，事件页点开能播 —— 1 分钟
+7. **测试证据**：跑 `pytest simulator\tests -q` 展示 54 passed；`pytest scripts\tests -q` 展示 16 passed —— 30 秒
+
+> 讲的时候说清楚：数据来自模拟器，不是真实硬件。录像与片段这条链路已经实测打通（事件入库 → 截片段落盘 → `/api/events/{id}/clip/file` 返回 200 video/mp4），但录像文件并没有写进 `recordings` 表，那部分要等后台录制服务接。
+
+## 6. 相关文档
+
+| 文档 | 内容 |
+|---|---|
+| `docs/contracts/mqtt_topics.md`、`api.md`、`db_schema.md` | 协议与数据契约 |
+| `simulator/README-simulator.md` | 模拟器本机运行、虚拟设备、AI 事件发生器、测试命令 |
+| `simulator/tests/test_plan.md` | 测试计划与 9 类场景覆盖对照、前端验收清单 |
+| `scripts/README-media.md` | 录像分段、事件片段截取、超期录像清理（FFmpeg） |
+| `docs/test_report_template.md` | 测试报告模板（填数即用） |
+| `docs/presentation-outline.md` | 答辩 PPT 页级框架 + 常见追问答案 |
