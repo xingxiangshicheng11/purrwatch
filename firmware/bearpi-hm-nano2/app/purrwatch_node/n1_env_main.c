@@ -1,19 +1,21 @@
 /*
- * N1: local E53-IA1 environmental acquisition on BearPi-HM Nano 2.
+ * N1/N2: local E53-IA1 + E53-IS1 acquisition on BearPi-HM Nano 2.
  *
  * Sensors:
  *   SHT30  - temperature / humidity, I2C1 address 0x44 (existing driver reused)
  *   BH1750 - ambient light,       I2C1 address 0x23 (minimal driver in bh1750.c)
+ *   IS1 PIR - human/heat motion,  GPIO10 input pull-up (driver in is1_pir.c)
  * Bus: I2C1, SDA=GPIO16, SCL=GPIO15, initialised once by sensor_board_init().
  *
- * This N1 firmware is intentionally local-only: it does not start Wi-Fi,
+ * This local firmware is intentionally offline: it does not start Wi-Fi,
  * SNTP or MQTT. The existing MQTT node sources remain in this directory for
- * the later N5 integration stage and are not built by the N1 BUILD.gn.
+ * the later N5 integration stage and are not built by this BUILD.gn.
  *
- * Serial log (115200, one line per second):
+ * Serial log (115200, one round per second):
  *   [ENV] temp=25.6C humidity=58.2% light=320.4lux sht30=OK bh1750=OK
- * On failure the corresponding value is "--" and the status is an explicit
- * error label; a failed sensor never reuses its previous valid value.
+ *   [PIR] seq=12 state=IDLE gpio=10
+ * On failure the corresponding value is "--" or an explicit ERROR label; a
+ * failed sensor never reuses its previous valid value.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -23,6 +25,7 @@
 #include "ohos_init.h"
 
 #include "bh1750.h"
+#include "is1_pir.h"
 #include "sensor_service.h"
 #include "sensor_transport.h"
 
@@ -51,6 +54,20 @@ static uint32_t TicksToMs(uint32_t ticks, uint32_t freq)
     return (uint32_t)(((uint64_t)ticks * 1000ULL) / (uint64_t)freq);
 }
 
+static const char *PirErrorReason(is1_pir_status_t status)
+{
+    switch (status) {
+        case IS1_PIR_ERR_ARGUMENT:
+            return "ARGUMENT";
+        case IS1_PIR_ERR_INIT:
+            return "INIT";
+        case IS1_PIR_ERR_READ:
+            return "READ";
+        default:
+            return "UNKNOWN";
+    }
+}
+
 static void EnvSensorTask(void)
 {
     sensor_transport_t transport;
@@ -59,9 +76,12 @@ static void EnvSensorTask(void)
     uint32_t period_ticks;
     uint32_t next_tick;
     uint32_t seq = 0U;
+    uint32_t pir_seq = 0U;
     uint32_t overruns = 0U;
     int bus_ready;
     int bh1750_ready = 0;
+    int pir_ready = 0;
+    is1_pir_status_t pir_init_status;
 
     if (freq == 0U) {
         freq = 100U; /* defensive fallback; SDK default is 100 Hz */
@@ -72,6 +92,15 @@ static void EnvSensorTask(void)
     }
 
     printf("[ENV] N1 local acquisition: SHT30=0x44 BH1750=0x23 I2C1 SDA=GPIO16 SCL=GPIO15\n");
+
+    /* PIR is independent of the IA1 I2C bus and is initialised unconditionally. */
+    pir_init_status = is1_pir_init();
+    if (pir_init_status == IS1_PIR_OK) {
+        pir_ready = 1;
+        printf("[PIR] init OK gpio=10\n");
+    } else {
+        printf("[PIR] init FAIL: %s gpio=10\n", is1_pir_status_name(pir_init_status));
+    }
 
     bus_ready = (sensor_board_init() == 0);
     printf("[ENV] I2C1 init %s\n", bus_ready ? "OK" : "FAIL");
@@ -146,6 +175,29 @@ static void EnvSensorTask(void)
 
         printf("[ENV] temp=%sC humidity=%s%% light=%slux sht30=%s bh1750=%s\n",
                temp_text, humidity_text, light_text, sht30_text, bh1750_text);
+
+        pir_seq++;
+        if (!pir_ready) {
+            pir_init_status = is1_pir_init();
+            if (pir_init_status == IS1_PIR_OK) {
+                pir_ready = 1;
+            }
+        }
+        if (pir_ready) {
+            is1_pir_level_t level = IS1_PIR_LEVEL_IDLE;
+            is1_pir_status_t read_status = is1_pir_read(&level);
+            if (read_status == IS1_PIR_OK) {
+                printf("[PIR] seq=%lu state=%s gpio=10\n",
+                       (unsigned long)pir_seq,
+                       (level == IS1_PIR_LEVEL_MOTION) ? "MOTION" : "IDLE");
+            } else {
+                printf("[PIR] seq=%lu state=ERROR reason=%s\n",
+                       (unsigned long)pir_seq, PirErrorReason(read_status));
+                pir_ready = 0;
+            }
+        } else {
+            printf("[PIR] seq=%lu state=ERROR reason=INIT\n", (unsigned long)pir_seq);
+        }
 
         next_tick += period_ticks;
         now_tick = osKernelGetTickCount();
