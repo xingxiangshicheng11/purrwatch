@@ -32,9 +32,9 @@
 |---|---|---|
 | id | TEXT PK | 设备 ID |
 | name | TEXT | 设备名称 |
-| device_type | TEXT | `ac` / `fan` / `humidifier` / `dehumidifier` / `pet_feeder` / `water_fountain` |
+| device_type | TEXT | 任意设备类型字符串；示例 `ac` / `fan` / `humidifier` / `dehumidifier` / `pet_feeder` / `water_fountain` / `air_purifier`，不限制为预置枚举 |
 | online | BOOLEAN | 是否在线 |
-| state | JSON/TEXT | 设备状态 |
+| state | JSON/TEXT | 设备状态，任意 JSON 对象，用于保存该设备自定义字段 |
 | last_seen_ts_ms | INTEGER | 最近状态/心跳上报时间，可空；超过离线阈值判定离线 |
 | created_ts_ms | INTEGER | 创建时间 |
 

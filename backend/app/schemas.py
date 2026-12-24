@@ -147,6 +147,22 @@ class DeviceOut(BaseModel):
     created_ts_ms: int
 
 
+class DeviceCreate(BaseModel):
+    id: Optional[str] = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(min_length=1, max_length=128)
+    device_type: str = Field(min_length=1, max_length=64)
+    online: bool = False
+    state: dict[str, Any] = Field(default_factory=dict)
+    authorized: bool = False
+
+
+class DeviceUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    device_type: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    online: Optional[bool] = None
+    state: Optional[dict[str, Any]] = None
+
+
 class AuthorizationUpdate(BaseModel):
     authorized: bool
 

@@ -58,20 +58,6 @@ def _ensure_extended_defaults(db: Session, now: int) -> None:
                 updated_ts_ms=now,
             )
         )
-    if db.get(Device, "dispenser_01") is None:
-        db.add(
-            Device(
-                id="dispenser_01",
-                name="智能饮水机",
-                device_type="water_fountain",
-                online=True,
-                state={"power": "on", "last_dispense_ml": 0},
-                last_seen_ts_ms=now,
-                created_ts_ms=now,
-            )
-        )
-    if db.get(DeviceAuthorization, "dispenser_01") is None:
-        db.add(DeviceAuthorization(device_id="dispenser_01", authorized=False, updated_ts_ms=now))
 
 
 def seed_demo_data(db: Session) -> None:
@@ -147,6 +133,15 @@ def seed_demo_data(db: Session) -> None:
             last_seen_ts_ms=now,
             created_ts_ms=now,
         ),
+        Device(
+            id="dispenser_01",
+            name="智能饮水机",
+            device_type="water_fountain",
+            online=True,
+            state={"power": "on", "last_dispense_ml": 0},
+            last_seen_ts_ms=now,
+            created_ts_ms=now,
+        ),
     ]
     db.add_all(devices)
     db.add_all(
@@ -155,6 +150,7 @@ def seed_demo_data(db: Session) -> None:
             DeviceAuthorization(device_id="fan_living", authorized=False, updated_ts_ms=now),
             DeviceAuthorization(device_id="humidifier_living", authorized=False, updated_ts_ms=now),
             DeviceAuthorization(device_id="feeder_01", authorized=False, updated_ts_ms=now),
+            DeviceAuthorization(device_id="dispenser_01", authorized=False, updated_ts_ms=now),
         ]
     )
 
