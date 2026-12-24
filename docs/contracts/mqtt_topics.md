@@ -82,6 +82,8 @@
 - `state`: `enter`、`leave`
 - `cat_id` 可为 `null` 或 `"unknown"`；`identity`: `confirmed` 或 `uncertain`；推荐使用猫档案 ID 字符串（如 `"1"`），后台兼容旧别名 `cat_a`/`cat_b`/`cat_c` 和猫名称
 - 后台根据 `enter`/`leave` 记录活动时长，用于水盆倾倒融合判断与无活动/活动量下降关注提醒
+- 同一摄像头同一区域同时有多只猫（多个 `track_id` 重叠）时，后台等全部离开后生成一条共享整体事件；重复的同一 `enter` 消息会被忽略
+- 相同时间戳的重复遥测消息按幂等处理，不会重复入库或让节点最近在线时间倒退
 
 ## AI tracking
 
