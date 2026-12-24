@@ -61,8 +61,9 @@ def test_cat_crud_reference_images_and_register(client):
     registered = client.post(f"/api/cats/{cat_id}/register")
     assert registered.status_code == 200
     body = registered.json()
-    assert body["status"] == "accepted"
+    assert body["status"] == "deferred"
     assert body["reference_image_count"] == 2
+    assert "not available in v1" in body["message"]
 
     deleted = client.delete(f"/api/cats/{cat_id}")
     assert deleted.status_code == 204

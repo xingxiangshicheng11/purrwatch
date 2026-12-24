@@ -4,6 +4,8 @@
    说明：本文件基于 WorkBuddy 初版改造，已按《成员分工说明》
    2.10「项目不包含的内容」删除双向语音、定时投喂计划、
    多路机位等功能；数据口径对齐 docs/contracts/*。
+   第一版识别范围：只识别“猫”，不区分多猫个体身份；事件统一
+   记为未知猫/身份不确定，参考图与个体识别为后续扩展。
    ========================================================= */
 
 let uid = 0;
@@ -38,7 +40,7 @@ const CATS = {
     stripe: '#D9833F', eye: '#4E3C2B', tag: '黏人 · 到点守食盆', status: '在食盆区坐着',
     mood: '安静', food: '每日 3 餐', water: '约 180 ml / 天',
     like: '趴食盆边、晒太阳', fear: '吸尘器',
-    notes: '参考图 5 张，个体识别最稳；进食事件基本都能归到它名下。'
+    notes: '基础档案信息；第一版只检测到“猫”，不区分个体，事件统一记为未知猫。'
   },
   cat_2: {
     id: 'cat_2', code: 'cat_2', name: '奶盖', breed: '英短蓝白', age: '2 岁 6 个月', gender: '妹妹',
@@ -46,15 +48,15 @@ const CATS = {
     stripe: '#96A0AD', eye: '#C98A3E', tag: '高冷 · 与三花共用食盆', status: '在客厅窗边',
     mood: '悠闲', food: '每日 3 餐', water: '约 150 ml / 天',
     like: '高处、安静角落', fear: '陌生人',
-    notes: '与三花共用一个食盆，同时进食时只能记录整体重量，事件标注“身份不确定”。'
+    notes: '多猫同框时每个目标单独框出并显示“猫 #跟踪ID”，不显示具体名字。'
   },
   cat_3: {
     id: 'cat_3', code: 'cat_3', name: '三花', breed: '三花中华田园猫', age: '1 岁 1 个月', gender: '妹妹',
     weight: 3.4, refs: 0, color: '#F7F1E6', body: '#FAF3E8', ear: '#F4BFBA', muzzle: '#FFFFFF',
-    stripe: '#E79A55', eye: '#6F9B6E', tag: '好奇 · 还没录参考图', status: '画面里偶尔出现',
+    stripe: '#E79A55', eye: '#6F9B6E', tag: '好奇 · 画面里偶尔出现', status: '画面里偶尔出现',
     mood: '活跃', food: '每日 4 餐', water: '约 120 ml / 天',
     like: '追光斑、爬高', fear: '吹风机',
-    notes: '参考图 0 张，个体识别不可用；它相关的事件只记录整体重量变化，不强行归因。'
+    notes: '参考图上传与特征注册接口预留给后续扩展；第一版不参与识别。'
   }
 };
 
@@ -233,7 +235,7 @@ function sceneArt(scene = 'living', catId = 'cat_1', opts = {}) {
 }
 
 /* =========================================================
-   PurrWatch · 基于嵌入式 AI 的多宠物居家智能监测与远程管理
+   PurrWatch · 基于嵌入式 AI 的居家猫监测与远程管理
    管理端界面原型（Mock 数据，口径对齐 docs/contracts/*）
    底本：为猫弄的（WorkBuddy 初版）· 改造版另存于 D:\purrwatch-demo
    ========================================================= */
@@ -259,7 +261,7 @@ const SYSTEM = {
 };
 
 const SCENES = {
-  living: { name: '客厅', cat: 'cat_1', state: '画面中有 1 只猫（疑似煤球）· 食盆区', ai: '疑似煤球 · 94%', box: { left: '38%', top: '37%', width: '16%', height: '27%' }, pose: 'sit', cx: 330, cy: 186, cs: 1.05 }
+  living: { name: '客厅', state: '画面中有 1 只猫 · 食盆区', ai: '猫 · 94%', box: { left: '38%', top: '37%', width: '16%', height: '27%' }, pose: 'sit', cx: 330, cy: 186, cs: 1.05 }
 };
 
 const NAV = [
@@ -273,19 +275,19 @@ const NAV = [
   { id: 'settings', label: '阈值与 ROI', icon: 'gear', title: '阈值与 ROI' }
 ];
 
-/* 事件：字段对齐 api.md —— type / cat_id / identity / confidence / weight_change_g */
+/* 事件：字段对齐 api.md；第一版只识别“猫”，cat 统一为 null、identity 统一为不确定 */
 const EVENTS = [
-  { id: 'e1', title: '进食事件 · 煤球', time: '07:31', sec: 27100 + 60 + 0, type: '进食', cat: 'cat_1', identity: '确定', conf: 0.94,
-    weight: '−22.4 g', desc: '食盆 186.0 g → 163.6 g，持续 4 分 12 秒', read: true, clip: 'e1.mp4', dur: '0:38' },
-  { id: 'e2', title: '进食事件 · 身份不确定', time: '07:34', sec: 27240, type: '进食', cat: 'cat_2', identity: '不确定', conf: 0.58,
-    weight: '−22.6 g', desc: '食盆 163.6 g → 141.0 g；奶盖与三花共用一个食盆，仅记录整体重量变化', read: true, clip: 'e2.mp4', dur: '0:44' },
-  { id: 'e3', title: '饮水事件 · 三花', time: '09:12', sec: 33120, type: '饮水', cat: 'cat_3', identity: '确定', conf: 0.88,
-    weight: '−18.0 g', desc: '水盆 1284.0 g → 1266.0 g，持续 1 分 48 秒', read: true, clip: 'e3.mp4', dur: '0:25' },
+  { id: 'e1', title: '进食事件', time: '07:31', sec: 27100 + 60 + 0, type: '进食', cat: null, identity: '不确定', conf: 0.94,
+    weight: '−22.4 g', desc: '食盆 186.0 g → 163.6 g，持续 4 分 12 秒（不区分个体身份）', read: true, clip: 'e1.mp4', dur: '0:38' },
+  { id: 'e2', title: '进食事件 · 多猫共享', time: '07:34', sec: 27240, type: '进食', cat: null, identity: '不确定', conf: 0.58,
+    weight: '−22.6 g', desc: '食盆 163.6 g → 141.0 g；多猫共用食盆，仅记录整体重量变化', read: true, clip: 'e2.mp4', dur: '0:44' },
+  { id: 'e3', title: '饮水事件', time: '09:12', sec: 33120, type: '饮水', cat: null, identity: '不确定', conf: 0.88,
+    weight: '−18.0 g', desc: '水盆 1284.0 g → 1266.0 g，持续 1 分 48 秒（不区分个体身份）', read: true, clip: 'e3.mp4', dur: '0:25' },
   { id: 'e4', title: '疑似水盆倾倒', time: '11:48', sec: 42480, type: '异常', cat: null, identity: '不适用', conf: 0.71, tag: '重量骤降',
     weight: '−46.0 g', desc: '水盆 1266.0 g → 1220.0 g 且 3 分钟无回升，整盆读数，不归因到单只猫', read: false, clip: 'e4.mp4', dur: '1:20' },
-  { id: 'e5', title: '进食事件 · 奶盖', time: '13:05', sec: 47100, type: '进食', cat: 'cat_2', identity: '确定', conf: 0.91,
-    weight: '−23.0 g', desc: '食盆 141.0 g → 118.0 g，持续 3 分 36 秒', read: true, clip: 'e5.mp4', dur: '1:02' },
-  { id: 'e6', title: '饮水事件 · 身份不确定', time: '15:02', sec: 54120, type: '饮水', cat: null, identity: '不确定', conf: 0.47,
+  { id: 'e5', title: '进食事件', time: '13:05', sec: 47100, type: '进食', cat: null, identity: '不确定', conf: 0.91,
+    weight: '−23.0 g', desc: '食盆 141.0 g → 118.0 g，持续 3 分 36 秒（不区分个体身份）', read: true, clip: 'e5.mp4', dur: '1:02' },
+  { id: 'e6', title: '饮水事件 · 多猫共享', time: '15:02', sec: 54120, type: '饮水', cat: null, identity: '不确定', conf: 0.47,
     weight: '−18.0 g', desc: '水盆 1220.0 g → 1202.0 g；画面中同时有 2 只猫，仅记录整体重量变化', read: false, clip: 'e6.mp4', dur: '0:19' },
   { id: 'e7', title: '疑似长时间未检测到猫', time: '15:35', sec: 56100, type: '异常', cat: null, identity: '不适用', conf: 0.62, tag: '画面无猫',
     weight: '—', desc: '15:00–15:35 画面中未检测到猫，仅记录，不作为任何健康结论', read: false, clip: 'e7.mp4', dur: '0:51' },
@@ -367,15 +369,15 @@ const ROI = {
 
 const CARE_ITEMS = {
   cat_1: [
-    { id: 'c1', title: '参考图补充到 6 张', date: '当前 5 张 · 建议再加侧脸与俯视', done: false },
+    { id: 'c1', title: '核对基础档案信息', date: '名称、品种、年龄、体重为可选记录', done: false },
     { id: 'c2', title: '体重记录 5.6 kg', date: '12 月 20 日 · 无体重秤，来自称重平台推算', done: true }
   ],
   cat_2: [
-    { id: 'c3', title: '参考图补到 5 张', date: '当前 3 张 · 识别置信度偏低', done: false },
-    { id: 'c4', title: '共用食盆说明已登记', date: '与三花共用一个食盆，事件只记整体重量', done: true }
+    { id: 'c3', title: '完善基础档案信息', date: '仅作记录，不参与第一版识别', done: false },
+    { id: 'c4', title: '多猫共享容器说明已登记', date: '多猫同时进食只记整体重量变化', done: true }
   ],
   cat_3: [
-    { id: 'c5', title: '尚未上传参考图', date: '0 张 · 个体识别不可用，事件只记整体重量', done: false }
+    { id: 'c5', title: '档案已建立', date: '参考图与个体识别为后续扩展，第一版不参与识别', done: false }
   ]
 };
 
@@ -421,7 +423,6 @@ const pad = n => String(n).padStart(2, '0');
 const fmtSec = sec => `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec % 3600 / 60))}:${pad(Math.floor(sec % 60))}`;
 const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const unreadCount = () => state.events.filter(e => !e.read).length;
-const catName = id => (CATS[id] ? CATS[id].name : '未识别');
 
 function toast(text, emoji = '🐾') {
   const el = document.createElement('div');
@@ -512,10 +513,10 @@ renderers.home = () => {
   return `<div class="page">
     <section class="hero">
       <div class="hero-copy">
-        <div class="hero-status-line"><span class="status-dot"></span>系统正常 · 3 只猫 · 1 路摄像头 · 6 个可授权设备</div>
+        <div class="hero-status-line"><span class="status-dot"></span>系统正常 · 3 份猫档案 · 只识别猫 · 1 路摄像头 · 6 个可授权设备</div>
         <div class="hero-stats">
           <div class="hero-stat"><strong class="num">${state.events.length}</strong><span>事件</span></div>
-          <div class="hero-stat"><strong class="num">2</strong><span>身份不确定</span></div>
+          <div class="hero-stat"><strong class="num">${state.events.length}</strong><span>未知猫身份</span></div>
           <div class="hero-stat"><strong class="num">${foodNow}<small style="font-size:12px"> g</small></strong><span>食盆</span></div>
           <div class="hero-stat"><strong class="num">${waterNow}<small style="font-size:12px"> g</small></strong><span>水盆</span></div>
         </div>
@@ -554,7 +555,7 @@ renderers.home = () => {
           ${feed.map(e => `<button class="tl-item ${e.type === '进食' ? 'blue' : e.type === '饮水' ? 'blue' : 'rose'}" style="background:none;text-align:left;width:100%;padding:0 0 20px" data-action="open-event" data-id="${e.id}">
             <div class="tl-time num">${e.time} · ${e.type}${e.identity === '不确定' ? ' · 身份不确定' : ''}</div>
             <div class="tl-title" style="display:flex;gap:10px;align-items:center">${esc(e.desc.split('；')[0])}</div>
-            <div class="tl-desc">${e.cat ? catName(e.cat) : '未识别到具体猫'} · 重量 ${e.weight} · 置信度 ${Math.round(e.conf * 100)}%</div>
+            <div class="tl-desc">${e.type === '异常' ? '异常事件' : '未知猫（不区分个体）'} · 重量 ${e.weight} · 置信度 ${Math.round(e.conf * 100)}%</div>
           </button>`).join('')}
         </div>
       </section>
@@ -618,8 +619,8 @@ renderers.live = () => {
       <div class="cam-side">
         <section>
           <div class="section-head"><div><h3>AI 实时播报</h3><div class="sub">${online ? s.state : '摄像头离线，事件流暂停'}</div></div><span class="chip ${online ? 'chip-sage' : 'chip-gray'}">${online ? '识别中' : '已暂停'}</span></div>
-          ${feed.map(e => `<div class="ai-feed-item"><span class="t num">${e.time}</span><p>${e.type} · ${e.cat ? catName(e.cat) : '未识别'} · ${Math.round(e.conf * 100)}%
-            ${e.identity === '不确定' ? '<br><span class="faint" style="font-size:11px">身份不确定，仅记录整体重量</span>' : ''}</p></div>`).join('')}
+          ${feed.map(e => `<div class="ai-feed-item"><span class="t num">${e.time}</span><p>${e.type} · ${e.type === '异常' ? '异常事件' : '猫（不区分个体）'} · ${Math.round(e.conf * 100)}%
+            ${e.identity === '不确定' ? '<br><span class="faint" style="font-size:11px">未知猫身份，不归因到具体猫</span>' : ''}</p></div>`).join('')}
         </section>
       </div>
     </div>
@@ -628,7 +629,7 @@ renderers.live = () => {
       ${fold('clips', '事件片段', `${state.events.filter(e => e.clip).length} 段 · 每段 10–30 秒`, `<div class="grid-4">
         ${state.events.filter(e => e.clip).slice(0, 4).map(e => `<article class="moment-card" data-action="open-event" data-id="${e.id}" style="cursor:pointer">
           <div class="moment-art">${sceneArt('living', e.cat || 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}</div>
-          <div class="moment-body"><div class="row-between"><span class="chip ${MARK_TYPES[e.type] || 'chip-gray'}">${e.type}</span><span class="faint" style="font-size:11px">${e.time}</span></div><strong style="margin-top:8px">${e.cat ? catName(e.cat) : '未识别到具体猫'}</strong><span>${e.weight} · 置信度 ${Math.round(e.conf * 100)}%</span></div>
+          <div class="moment-body"><div class="row-between"><span class="chip ${MARK_TYPES[e.type] || 'chip-gray'}">${e.type}</span><span class="faint" style="font-size:11px">${e.time}</span></div><strong style="margin-top:8px">${e.type === '异常' ? e.title : '未知猫（不区分个体）'}</strong><span>${e.weight} · 置信度 ${Math.round(e.conf * 100)}%</span></div>
         </article>`).join('')}
       </div>`)}
     </div>
@@ -687,7 +688,7 @@ renderers.replay = () => {
         <div class="active-detail">
           <div class="row wrap" style="gap:8px"><strong>${active.time} · ${active.type}</strong>
             <span class="chip ${MARK_TYPES[active.type]}">${active.identity}</span>
-            ${active.cat ? `<span class="chip chip-gray">${catName(active.cat)}</span>` : ''}
+            ${active.type !== '异常' ? '<span class="chip chip-gray">未知猫（不区分个体）</span>' : ''}
           </div>
           <p class="muted" style="margin:6px 0 0;font-size:12.5px;line-height:1.65">${esc(active.desc)}</p>
           <div class="ev-meta" style="margin-top:8px"><span>重量变化 ${active.weight}</span><span>置信度 ${Math.round(active.conf * 100)}%</span><span>片段 ${active.clip || '无（未录到）'}</span></div>
@@ -712,9 +713,9 @@ renderers.replay = () => {
       <div class="mark-list">
           ${filtered.map(e => {
             const conf = Math.round(e.conf * 100);
-            const note = e.type === '异常' ? '' : e.identity === '不确定' ? `最高 ${conf}%，未达 72% 阈值` : `${conf}%`;
-            const chipText = e.cat ? catName(e.cat) : (e.type === '异常' ? (e.tag || '异常') : '身份不确定');
-            const chipCls = e.cat ? 'chip-gray' : (e.type === '异常' ? MARK_TYPES[e.type] : 'chip-amber');
+            const note = e.type === '异常' ? '' : `身份不确定 · 置信度 ${conf}%`;
+            const chipText = e.type === '异常' ? (e.tag || '异常') : '未知猫';
+            const chipCls = e.type === '异常' ? MARK_TYPES[e.type] : 'chip-amber';
             return `<div class="mark-row ${state.selectedEvent === e.id ? 'active' : ''}" data-action="open-event" data-id="${e.id}">
               <span class="mark-time num">${e.time}</span>
               <span class="mark-spine"><i style="background:${TYPE_COLOR[e.type]}"></i></span>
@@ -743,7 +744,7 @@ renderers.alerts = () => {
   const prefs = [
     ['eat', '进食事件', '重量下降达到阈值才记一条'],
     ['water', '饮水事件', '水盆重量变化 + 摄像头画面'],
-    ['identity', '身份不确定事件', '单独标出，不强行归到某只猫'],
+    ['identity', '未知猫事件', '第一版不归因到具体猫，统一按未知猫记录'],
     ['offline', '摄像头 / 设备离线', '心跳超时 30 s 触发'],
     ['dnd', '免打扰时段 23:00–07:00', '非紧急事件静默记录，仍可在列表查看']
   ];
@@ -762,7 +763,7 @@ renderers.alerts = () => {
             <span class="alert-ico">${e.type === '进食' ? '🍚' : e.type === '饮水' ? '💧' : '⚠️'}</span>
             <h3>${esc(e.title || e.type)}</h3>
             <span class="chip ${MARK_TYPES[e.type]}">${e.type}</span>
-            ${e.identity === '不确定' ? '<span class="chip chip-amber">身份不确定</span>' : ''}
+            ${e.type === '异常' ? '' : '<span class="chip chip-amber">身份不确定</span>'}
             <span class="alert-time num">${e.time}${e.read ? '' : ' · 未读'}</span>
             <div class="alert-actions">
               <button class="btn btn-soft btn-sm" data-action="event-detail" data-id="${e.id}">详情</button>
@@ -784,13 +785,11 @@ renderers.cats = () => {
   const c = CATS[state.selectedCat];
   const weights = state.selectedCat === 'cat_1' ? [5.4,5.4,5.5,5.5,5.6,5.6,5.6] : state.selectedCat === 'cat_2' ? [4.0,4.1,4.1,4.2,4.2,4.2,4.2] : [3.1,3.2,3.2,3.3,3.3,3.4,3.4];
   const items = state.care[state.selectedCat];
-  const evs = state.events.filter(e => e.cat === state.selectedCat);
-  const rel = c.refs >= 5 ? ['识别可靠', 'chip-sage'] : c.refs >= 3 ? ['识别偏弱', 'chip-amber'] : ['无法个体识别', 'chip-rose'];
   return `<div class="page">
-    <div class="section-head"><div><h2>猫档案</h2><div class="sub">3 只 · 参考图张数决定个体识别是否可用</div></div><button class="btn btn-ghost btn-sm" data-action="add-cat">${I.plus} 添加一只猫</button></div>
+    <div class="section-head"><div><h2>猫档案（基础信息）</h2><div class="sub">3 份 · 仅记录基础信息，不参与第一版识别</div></div><button class="btn btn-ghost btn-sm" data-action="add-cat">${I.plus} 添加一只猫</button></div>
     <div class="cat-tabs">
       ${Object.values(CATS).map(cat => `<button class="cat-tab ${state.selectedCat === cat.id ? 'active' : ''}" data-action="select-cat" data-id="${cat.id}">
-        <strong>${cat.name}</strong><span class="meta">参考图 ${cat.refs} 张</span>
+        <strong>${cat.name}</strong><span class="meta">基础档案</span>
       </button>`).join('')}
     </div>
 
@@ -798,22 +797,22 @@ renderers.cats = () => {
       <section class="card card-focus">
         <div class="profile-hero">
           <span class="cat-avatar">${catAvatar(c.id)}</span>
-          <div><div class="row" style="gap:8px"><h2>${c.name}</h2><span class="chip ${rel[1]}">${rel[0]}</span></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.tag} · ${c.gender} · ${c.breed}</p><p class="faint" style="margin:4px 0 0;font-size:12px">档案编号 ${c.code} · 对应 data/cat_gallery/${c.code}/</p></div>
+          <div><div class="row" style="gap:8px"><h2>${c.name}</h2><span class="chip chip-gray">仅基础档案</span></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.tag} · ${c.gender} · ${c.breed}</p><p class="faint" style="margin:4px 0 0;font-size:12px">档案编号 ${c.code} · 对应 data/cat_gallery/${c.code}/</p></div>
         </div>
         <div class="fact-grid" style="grid-template-columns:repeat(4,1fr)">
           <div class="fact"><span>年龄</span><strong>${c.age}</strong></div>
           <div class="fact"><span>体重</span><strong class="num">${c.weight} kg</strong></div>
-          <div class="fact"><span>参考图</span><strong class="num">${c.refs} 张</strong></div>
-          <div class="fact"><span>今日事件</span><strong class="num">${evs.length} 条</strong></div>
+          <div class="fact"><span>参考图（预留）</span><strong class="num">${c.refs} 张</strong></div>
+          <div class="fact"><span>第一版识别</span><strong>只识别猫</strong></div>
         </div>
         <div style="margin-top:16px;padding:14px 0 0;border-top:1px solid var(--line)">
-          <div class="row-between"><strong style="font-size:12.5px">🖼️ 参考图</strong><button class="link-btn" data-action="upload-ref" data-id="${c.id}">${I.plus} 上传参考图</button></div>
-          <p class="muted" style="margin:6px 0 0;font-size:12px">参考图只用于个体识别；不足 3 张时不出个体结论，事件只记录整体重量变化。</p>
-          ${c.refs === 0 ? '<div class="empty" style="padding:20px 0">还没有参考图</div>'
+          <div class="row-between"><strong style="font-size:12.5px">🖼️ 参考图（后续扩展预留）</strong><button class="link-btn" data-action="upload-ref" data-id="${c.id}">${I.plus} 上传参考图</button></div>
+          <p class="muted" style="margin:6px 0 0;font-size:12px">第一版只检测“猫”，不做多猫个体身份识别；参考图与特征注册接口仅预留给后续扩展，不参与当前识别和事件归因。</p>
+          ${c.refs === 0 ? '<div class="empty" style="padding:20px 0">还没有参考图（第一版不要求）</div>'
             : Array.from({ length: Math.min(c.refs, 3) }).map((_, i) => `<div class="ref-row">
                 <span class="ref-thumb">${catAvatar(c.id)}</span>
                 <div class="ref-info"><strong>ref_00${i + 1}.jpg</strong><span>正面 · 自然光 · 2026-12-2${i + 1} 上传</span></div>
-                <span class="chip chip-sage">已标注</span>
+                <span class="chip chip-gray">预留</span>
               </div>`).join('') + (c.refs > 3 ? `<p class="faint" style="font-size:11px;margin:8px 0 0">另有 ${c.refs - 3} 张收在同目录</p>` : '')}
         </div>
       </section>
@@ -827,11 +826,8 @@ renderers.cats = () => {
           </div>
         </section>
         <section>
-          <div class="section-head"><h3>今日相关事件</h3></div>
-          ${evs.length ? evs.map(e => `<div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--line)">
-            <div><strong class="num" style="font-size:12.5px">${e.time}</strong> <span class="chip ${MARK_TYPES[e.type]}">${e.type}</span></div>
-            <span class="faint" style="font-size:11.5px">${e.weight} · ${Math.round(e.conf * 100)}%</span>
-          </div>`).join('') : '<div class="empty">今天没有归到它名下的确定事件</div>'}
+          <div class="section-head"><h3>按猫归因（后续扩展）</h3></div>
+          <div class="empty">第一版只识别到“猫”，事件统一记为未知猫，暂不按具体猫归因。</div>
         </section>
         <div>${fold('care', '档案待办', `${items.filter(it => !it.done).length} 项待办`, items.map(it => `<div class="care-item"><div><strong>${it.title}</strong><span>${it.date}</span></div><button class="check-btn ${it.done ? 'done' : ''}" data-action="care-toggle" data-id="${it.id}">${I.check}</button></div>`).join(''))}</div>
       </div>
@@ -871,7 +867,7 @@ renderers.env = () => {
       </section>
       <div class="stack" style="gap:0">
         ${fold('env-bowl', '盆重与进食联动', '今日 3 次进食 · 2 次饮水', `<div class="tip-item"><span class="tip-emoji">🍚</span><div><strong>食盆 186 g → 118 g</strong><p>07:31 / 07:34 共 −45 g（7:34 那次两只猫共用一个盆，只记整体重量）；13:05 再 −23 g。当前 118 g，低于阈值 80 g 才提示。</p></div></div>
-          <div class="tip-item"><span class="tip-emoji">🥣</span><div><strong>水盆 1284 g → 1202 g</strong><p>09:12 −18 g（三花）；11:48 疑似倾倒 −46 g 且 3 分钟无回升；15:02 −18 g 画面中有 2 只猫。</p></div></div>
+          <div class="tip-item"><span class="tip-emoji">🥣</span><div><strong>水盆 1284 g → 1202 g</strong><p>09:12 −18 g（不区分个体）；11:48 疑似倾倒 −46 g 且 3 分钟无回升；15:02 −18 g 画面中有 2 只猫。</p></div></div>
           <div class="tip-item"><span class="tip-emoji">⚖️</span><div><strong>称重平台</strong><p>盆放在称重平台上，扣掉盆自重后得到净重量；不做专用盆，用户现有容器即可。</p></div></div>`)}
         ${fold('env-tips', '环境提示', '2 条', `<div class="tip-item"><span class="tip-emoji">☀️</span><div><strong>午后客厅偏热</strong><p>13:00–15:00 到 27.9 °C，仍在 30 °C 阈值内；超过 30 °C 持续 10 分钟才会触发空调规则（需授权）。</p></div></div>
           <div class="tip-item"><span class="tip-emoji">💧</span><div><strong>湿度稳定</strong><p>今日 46–58%，未触发加湿/除湿规则。</p></div></div>`)}
@@ -1032,9 +1028,9 @@ const actions = {
     openModal(`<div class="modal-head"><h3>${esc(e.title || e.type)}</h3><button class="icon-btn" data-action="close-modal" aria-label="关闭">✕</button></div>
       <div class="modal-sub num">${e.time} · ${e.type}${e.read ? '' : ' · 未读'}</div>
       <div class="detail-list">
-        <div><span>疑似对象</span><strong>${e.cat ? catName(e.cat) : '未识别到具体猫'}</strong></div>
+        <div><span>识别对象</span><strong>${e.type === '异常' ? '异常事件' : '未知猫（不区分个体）'}</strong></div>
         <div><span>重量变化</span><strong class="num">${e.weight}</strong></div>
-        <div><span>置信度</span><strong class="num">${Math.round(e.conf * 100)}%${e.identity === '不确定' ? ' · 身份不确定' : ''}</strong></div>
+        <div><span>置信度</span><strong class="num">${Math.round(e.conf * 100)}%${e.type === '异常' ? '' : ' · 身份不确定'}</strong></div>
         <div><span>事件片段</span><strong>${esc(e.clip || '无')}</strong></div>
       </div>
       <p class="detail-desc">${esc(e.desc)}</p>
@@ -1057,7 +1053,7 @@ const actions = {
   'care-toggle': el => { for (const list of Object.values(state.care)) { const it = list.find(x => x.id === el.dataset.id); if (it) { it.done = !it.done; toast(it.done ? '已打勾记下 ✓' : '已取消勾选', '📋'); break; } } renderPage(); },
   'upload-ref': el => {
     const c = CATS[el.dataset.id];
-    openModal(`<h3>上传「${c.name}」的参考图</h3><p class="modal-sub">存到 storage/reference_images/${c.code}/，建议正面、侧脸、俯视各一张，总数 ≥5 张识别才稳。</p>
+    openModal(`<h3>上传「${c.name}」的参考图（后续扩展预留）</h3><p class="modal-sub">存到 storage/reference_images/${c.code}/；第一版不做个体识别，参考图仅保存给后续扩展，不参与当前识别与事件归因。</p>
       <div class="field"><label>文件名</label><input id="refName" value="ref_00${c.refs + 1}.jpg" /></div>
       <div class="field"><label>拍摄说明</label><input id="refNote" placeholder="例如：正面 · 自然光 · 手机拍摄" /></div>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-ref" data-id="${c.id}">保存</button></div>`);
@@ -1069,7 +1065,7 @@ const actions = {
     closeModal(); renderPage();
     toast(`已加入第 ${c.refs} 张参考图（Mock 不真正上传）`, '🖼️');
   },
-  'add-cat': () => openModal(`<h3>添加一只猫</h3><p class="modal-sub">先记名字和参考图目录，识别能力随参考图增加</p>
+  'add-cat': () => openModal(`<h3>添加一只猫</h3><p class="modal-sub">仅记录猫的基础档案信息；第一版只识别“猫”，不会把事件归因到具体猫</p>
     <div class="field"><label>名字</label><input id="newCatName" placeholder="例如：汤圆" /></div>
     <div class="field"><label>品种</label><input id="newCatBreed" placeholder="例如：银渐层" /></div>
     <div class="field"><label>一句话</label><input id="newCatTag" placeholder="例如：慢热 · 爱蹭腿" /></div>
@@ -1079,7 +1075,7 @@ const actions = {
     if (!name) { toast('先给它起个名字吧', '🐾'); return; }
     const id = 'cat_' + (Object.keys(CATS).length + 1);
     CATS[id] = { id, code: 'cat_' + (Object.keys(CATS).length + 1), name, breed: $('#newCatBreed').value.trim() || '中华田园猫', age: '待补充', gender: '待补充', weight: 4.0, refs: 0, color: '#E8B98A', body: '#E8B98A', ear: '#F2C3C6', muzzle: '#FFF6EA', stripe: '#D69A68', eye: '#4E3C2B', tag: $('#newCatTag').value.trim() || '新朋友' };
-    state.care[id] = [{ id: 'nc' + Date.now(), title: '上传参考图', date: '0 张 · 不足 3 张时不做个体识别', done: false }];
+    state.care[id] = [{ id: 'nc' + Date.now(), title: '完善基础档案信息', date: '参考图与个体识别为后续扩展', done: false }];
     state.selectedCat = id; closeModal(); renderPage(); toast(`${name} 已加入猫档案`, '🎉');
   },
   'env-metric': el => { state.envMetric = el.dataset.metric; renderPage(); },

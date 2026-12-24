@@ -10,7 +10,6 @@ from ..models import (
     ActivityRecord,
     Alert,
     Camera,
-    Cat,
     ControlCommand,
     Device,
     Event,
@@ -18,7 +17,6 @@ from ..models import (
     SensorReading,
 )
 from ..ws_manager import manager
-from .cat_refs import resolve_cat
 from .event_engine import (
     WATER_TIP_ZONE_DROP_G,
     build_feeding_event,
@@ -228,8 +226,8 @@ def ingest_ai_event(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         camera_id=camera_id,
         event_type=str(payload.get("event_type") or "unknown_event"),
         category=category,
-        cat_id=payload.get("cat_id"),
-        identity=str(payload.get("identity") or "uncertain"),
+        cat_id=None,
+        identity="uncertain",
         confidence=float(payload.get("confidence") or 0.0),
         start_ts_ms=int(payload.get("start_ts_ms") or payload.get("ts_ms") or now),
         end_ts_ms=int(payload.get("end_ts_ms") or payload.get("ts_ms") or now),
@@ -476,15 +474,12 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     if state == "enter":
         if key in _active_zones:
             return None
-        raw_cat_id = payload.get("cat_id")
-        cat_id = None if raw_cat_id in (None, "unknown") else raw_cat_id
-        identity = payload.get("identity") or ("confirmed" if cat_id else "uncertain")
         activity = ActivityRecord(
             owner_id=owner_id,
             camera_id=camera_id,
             zone=zone,
-            cat_id=cat_id,
-            identity=identity,
+            cat_id=None,
+            identity="uncertain",
             track_id=None if track_id is None else str(track_id),
             enter_ts_ms=ts_ms,
             leave_ts_ms=None,
@@ -496,8 +491,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         db.refresh(activity)
         _active_zones[key] = {
             "enter_ts_ms": ts_ms,
-            "cat_id": cat_id,
-            "identity": identity,
+            "cat_id": None,
+            "identity": "uncertain",
             "activity_id": activity.id,
             "owner_id": owner_id,
         }
@@ -539,10 +534,6 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     if not started:
         return None
     enter_ts = int(started["enter_ts_ms"])
-    cat_id = started.get("cat_id")
-    if cat_id == "unknown":
-        cat_id = None
-    identity = started.get("identity") or ("confirmed" if cat_id else "uncertain")
     duration_s = round(max(0, ts_ms - enter_ts) / 1000.0, 1)
 
     activity_id = started.get("activity_id")
@@ -569,8 +560,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
             camera_id=camera_id,
             event_type="zone_intrusion",
             category="anomaly",
-            cat_id=cat_id,
-            identity=identity,
+            cat_id=None,
+            identity="uncertain",
             confidence=float(payload.get("confidence") or 0.7),
             start_ts_ms=enter_ts,
             end_ts_ms=ts_ms,
@@ -611,8 +602,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
             camera_id=camera_id,
             event_type="anomaly_bowl_tipped",
             category="anomaly",
-            cat_id=cat_id,
-            identity=identity,
+            cat_id=None,
+            identity="uncertain",
             confidence=float(payload.get("confidence") or 0.8),
             start_ts_ms=enter_ts,
             end_ts_ms=ts_ms,
@@ -654,8 +645,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         start_ts_ms=enter_ts,
         end_ts_ms=ts_ms,
         weight_change_g=weight_change,
-        cat_id=cat_id,
-        identity=identity,
+        cat_id=None,
+        identity="uncertain",
         confidence=float(payload.get("confidence") or 0.8),
         meta={"zone": zone, "track_id": track_id, "duration_s": duration_s},
     )
@@ -665,8 +656,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         camera_id=data["camera_id"],
         event_type=data["event_type"],
         category=data["category"],
-        cat_id=data["cat_id"] if data["cat_id"] != "unknown" else None,
-        identity=data["identity"],
+        cat_id=None,
+        identity="uncertain",
         confidence=data["confidence"],
         start_ts_ms=data["start_ts_ms"],
         end_ts_ms=data["end_ts_ms"],
@@ -768,8 +759,6 @@ def ingest_ai_tracking(
     frame_width = _positive_int_or_none(payload.get("frame_width"))
     frame_height = _positive_int_or_none(payload.get("frame_height"))
 
-    cats = db.query(Cat).filter(Cat.owner_id == owner_id).order_by(Cat.id).all()
-
     detections: list[dict[str, Any]] = []
     for item in raw_detections:
         if not isinstance(item, dict):
@@ -782,20 +771,6 @@ def ingest_ai_tracking(
             track_id = raw_track_id
         else:
             track_id = str(raw_track_id)
-        identity = str(item.get("identity") or "uncertain").strip().lower()
-        if identity not in {"confirmed", "uncertain"}:
-            identity = "uncertain"
-        raw_cat_id = item.get("cat_id")
-        cat_id = None if identity != "confirmed" or raw_cat_id in (None, "", "unknown") else str(raw_cat_id)
-        cat_name = None
-        if cat_id is not None:
-            matched_cat = resolve_cat(db, cat_id, cats=cats)
-            if matched_cat is not None:
-                cat_id = str(matched_cat.id)
-                cat_name = matched_cat.name
-            explicit_name = item.get("cat_name")
-            if isinstance(explicit_name, str) and explicit_name.strip():
-                cat_name = explicit_name.strip()
         try:
             confidence = float(item.get("confidence") or 0.0)
         except (TypeError, ValueError):
@@ -805,9 +780,9 @@ def ingest_ai_tracking(
             {
                 "track_id": track_id,
                 "bbox": bbox,
-                "cat_id": cat_id,
-                "cat_name": cat_name,
-                "identity": identity,
+                "cat_id": None,
+                "cat_name": None,
+                "identity": "uncertain",
                 "confidence": confidence,
             }
         )

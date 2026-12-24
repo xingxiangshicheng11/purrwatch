@@ -117,10 +117,5 @@ def register_cat_features(
 ):
     cat = _get_owned_cat(db, cat_id, current_user.id)
     count = len(cat.reference_images or [])
-    status = "pending" if count == 0 else "accepted"
-    message = (
-        "no reference images uploaded yet"
-        if count == 0
-        else "feature registration queued; waiting for AI service integration"
-    )
-    return CatRegisterOut(cat_id=cat.id, status=status, reference_image_count=count, message=message)
+    message = "individual cat recognition is not available in v1; reference images are stored only for future extension"
+    return CatRegisterOut(cat_id=cat.id, status="deferred", reference_image_count=count, message=message)

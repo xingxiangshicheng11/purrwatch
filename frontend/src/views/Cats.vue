@@ -32,7 +32,7 @@ async function addCat() {
       reference_images: []
     })
     cats.value = [...cats.value, created]
-    message.value = `已新增猫档案：${created.name}（图片注册与个体识别接入将在后续完善）`
+    message.value = `已新增猫档案：${created.name}（基础信息记录；参考图与个体识别为后续扩展）`
     form.name = ''
     form.breed = ''
     form.age = ''
@@ -47,7 +47,7 @@ onMounted(load)
 
 <template>
   <div>
-    <h2 class="page-title">猫档案与个体识别</h2>
+    <h2 class="page-title">猫档案（基础信息）</h2>
     <div v-if="message" class="card" style="margin-bottom: 10px">{{ message }}</div>
 
     <div class="grid-2">
@@ -59,7 +59,9 @@ onMounted(load)
           <input v-model="form.age" type="number" min="0" placeholder="年龄（可选）" />
           <input v-model="form.weight_kg" type="number" step="0.1" placeholder="体重 kg（可选）" />
           <button class="btn primary" @click="addCat">保存档案</button>
-          <p class="muted">个体识别参考图片采集与上传接口已预留，后续接入特征比对后会返回身份或“身份不确定”。</p>
+          <p class="muted">
+            猫档案仅记录基础信息；第一版只检测并跟踪“猫”，不做多猫个体身份识别，也不把事件按具体猫归因。参考图与特征注册接口为后续扩展预留。
+          </p>
         </div>
       </div>
 
@@ -75,7 +77,7 @@ onMounted(load)
             <div class="list-item-main">
               <div class="list-item-title">{{ cat.name }}</div>
               <div class="list-item-desc">
-                {{ cat.breed || '品种未知' }} · {{ cat.age ?? '-' }} 岁 · {{ cat.weight_kg ?? '-' }} kg · 参考图
+                {{ cat.breed || '品种未知' }} · {{ cat.age ?? '-' }} 岁 · {{ cat.weight_kg ?? '-' }} kg · 参考图（预留）
                 {{ cat.reference_images?.length || 0 }} 张
               </div>
             </div>
