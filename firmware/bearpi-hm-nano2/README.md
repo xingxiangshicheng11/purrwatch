@@ -1,8 +1,10 @@
 # BearPi-HM Nano 2 传感器节点（PurrWatch）
 
-实际硬件固件：**BearPi-HM Nano 2（WS63E）+ E53_IA1 扩展板**。本目录是固件源码；SDK 中的实际构建目录为 `device/board/bearpi/bearpi_hm_nano_2/app/purrwatch_node/`。
+实际硬件固件：**BearPi-HM Nano 2（WS63E）+ E53_IA1 / E53_IS1 扩展板**。本目录是固件源码；SDK 中的实际构建目录为 `device/board/bearpi/bearpi_hm_nano_2/app/purrwatch_node/`。
 
-**当前 N1 阶段构建为本地环境采集固件**：只读取 SHT30 温湿度和 BH1750 光照并通过串口输出，不连接 Wi-Fi/SNTP/MQTT。此前 PR #5 的 MQTT 节点源码（`purrwatch_main.c`、`pw_net.c`、`pw_mqtt.c`）保留在本目录中，供后续 N5 阶段重新启用。
+**当前本地构建已包含 N1 环境采集与 N2 PIR 检测**：读取 SHT30 温湿度、BH1750 光照和 E53-IS1 PIR 活动状态并通过串口输出，不连接 Wi-Fi/SNTP/MQTT。此前 PR #5 的 MQTT 节点源码（`purrwatch_main.c`、`pw_net.c`、`pw_mqtt.c`）保留在本目录中，供后续 N5 阶段重新启用。
+
+E53-IS1 PIR 用于感知监测区域内的运动活动，是 PurrWatch 智能家居自动化的活动感知输入；其采集结果未来可作为自动化规则的触发输入，并可结合 IA1 温度等环境数据判断是否满足空调等设备的控制条件。当前 N2 阶段仅完成 PIR 底层采集，不负责规则判断、MQTT 通信或空调控制。
 
 > `firmware/esp32-s3-sensor/` 是项目书早期硬件方案留下的 ESP32-S3 骨架，不是当前实际运行硬件。
 
@@ -11,31 +13,34 @@
 | 项目 | 内容 |
 |---|---|
 | 主控 | BearPi-HM Nano 2，WS63E，OpenHarmony mini / LiteOS-M |
-| 扩展板 | E53_IA1（智慧农业） |
+| 扩展板 | E53_IA1（智慧农业）、E53_IS1（人体红外感应） |
 | 温湿度 | SHT30，7-bit I2C 地址 `0x44` |
 | 总线 | I2C1，400 kHz，SDA = GPIO16，SCL = GPIO15，pin function 2 |
 | 光照 | BH1750，7-bit I2C 地址 `0x23`（连续高分辨率模式，原始值 / 1.2 得 lux） |
-| 扩展板其他器件 | 板载电机（项目不用） |
+| PIR 活动检测 | E53-IS1 D_OUT 接 GPIO10，普通 GPIO 输入、内部上拉；高电平 `MOTION`，低电平 `IDLE` |
+| 扩展板其他器件 | E53_IA1 板载电机、E53-IS1 板载蜂鸣器（本项目均不使用） |
 | 串口日志 | CH340，`COM3`，115200 bps（烧录时 BurnTool 使用 921600） |
 | 网络 | 2.4 GHz 手机热点，手机、笔记本、开发板同一局域网 |
 
-E53_IA1 一次插一块即可；板载 I2C 上拉和 3.3V 电平沿用官方例程，不需要额外电平转换。
+E53_IA1 与 E53_IS1 共用 E53 接口，当前一次插接一块；板载 I2C 上拉和 3.3V 电平沿用官方例程，不需要额外电平转换。IA1 + IS1 同时接入的联合测试推迟到 N4 多传感器整合阶段。
 
 ## 源码结构
 
 | 文件 | 说明 |
 |---|---|
-| `app/purrwatch_node/n1_env_main.c` | **N1 本地采集入口**：每秒一轮 SHT30 + BH1750，串口输出 `[ENV] ...` |
+| `app/purrwatch_node/n1_env_main.c` | **N1/N2 本地采集入口**：每秒一轮 SHT30 + BH1750 + IS1 PIR，串口输出 `[ENV] ...` 和 `[PIR] ...` |
 | `app/purrwatch_node/bh1750.c/.h` | BH1750 最小驱动：0x23 地址、上电 + 连续高分辨率模式、两字节读取与 raw/1.2 换算；不在主循环等待 180ms |
+| `app/purrwatch_node/is1_pir.c/.h` | E53-IS1 PIR 最小驱动：GPIO10 普通输入 + 内部上拉、1Hz 电平读取、`MOTION`/`IDLE`/`ERROR` 状态；不启用蜂鸣器/中断 |
 | `app/purrwatch_node/sensor_transport.c/.h` | I2C1（GPIO15/16）初始化与 SHT30 传输层；转换等待使用 RTOS `osDelay` |
 | `app/purrwatch_node/sensor_service.c/.h` | SHT30 一次测量事务与最近有效值状态（N1 直接复用） |
 | `app/purrwatch_node/sht3x_codec.c/.h` | SHT3x 原始帧解码、CRC 校验（N1 直接复用） |
-| `app/purrwatch_node/BUILD.gn` | N1 构建配置：当前只编译本地采集 + SHT30/BH1750，不编译 MQTT/网络源码 |
-| `app/purrwatch_node/purrwatch_main.c` | 原 MQTT 节点任务（N5 预留，当前 N1 不参与编译） |
-| `app/purrwatch_node/pw_mqtt.c/.h` | 原本地 MQTT 3.1.1 客户端（N5 预留，当前 N1 不参与编译） |
-| `app/purrwatch_node/pw_net.c/.h` | 原 Wi-Fi/SNTP 支持（N5 预留，当前 N1 不参与编译） |
-| `app/purrwatch_node/purrwatch_config.example.h` | 原 MQTT 配置模板（N5 使用；N1 不需要真实配置） |
-| `build/purrwatch_n1_env.fwpkg` | 当前 N1 本地采集固件副本（本地生成，不提交 git） |
+| `app/purrwatch_node/BUILD.gn` | N1/N2 构建配置：当前只编译本地采集 + SHT30/BH1750/IS1 PIR，不编译 MQTT/网络源码 |
+| `app/purrwatch_node/purrwatch_main.c` | 原 MQTT 节点任务（N5 预留，当前本地构建不参与编译） |
+| `app/purrwatch_node/pw_mqtt.c/.h` | 原本地 MQTT 3.1.1 客户端（N5 预留，当前本地构建不参与编译） |
+| `app/purrwatch_node/pw_net.c/.h` | 原 Wi-Fi/SNTP 支持（N5 预留，当前本地构建不参与编译） |
+| `app/purrwatch_node/purrwatch_config.example.h` | 原 MQTT 配置模板（N5 使用；本地采集阶段不需要真实配置） |
+| `build/purrwatch_n2_is1_env.fwpkg` | 当前 N2 PIR 本地采集固件副本（本地生成，不提交 git） |
+| `build/purrwatch_n1_env.fwpkg` | N1 本地采集历史固件副本（本地生成，不提交 git） |
 | `build/purrwatch_env01_all.fwpkg` | 原 MQTT 节点固件副本（N5 参考，本地生成，不提交 git） |
 
 ## N1 本地环境采集（当前构建）
@@ -134,7 +139,7 @@ SDK 路径：`/home/bearpi/project/bearpi-hm_nano_2`。
    "purrwatch_node:purrwatch_node",
    ```
    并注释掉原来的示例项（如 `lab02_board`）。
-3. N1 阶段无需准备 `purrwatch_config.h`（该文件仅 N5 MQTT 节点使用）。
+3. 本地采集阶段（N1/N2）无需准备 `purrwatch_config.h`（该文件仅 N5 MQTT 节点使用）。
 4. 构建：
 
 ```bash
@@ -149,12 +154,12 @@ hb build -f
 out/bearpi_hm_nano_2/bearpi_hm_nano_2/ws63-liteos-app/ws63-liteos-app_all.fwpkg
 ```
 
-N1 本地采集固件副本为 `firmware/bearpi-hm-nano2/build/purrwatch_n1_env.fwpkg`；原 MQTT 节点固件副本为 `build/purrwatch_env01_all.fwpkg`（SHA-256 见同目录 `.sha256` 文件）。不要直接从 `Z:` 映射路径选刚覆盖的文件，RaiDrive 可能仍缓存旧版本；烧录前核对文件大小和时间，或使用本地副本。
+当前 N2 本地采集固件副本为 `firmware/bearpi-hm-nano2/build/purrwatch_n2_is1_env.fwpkg`；N1 历史固件副本为 `build/purrwatch_n1_env.fwpkg`；原 MQTT 节点固件副本为 `build/purrwatch_env01_all.fwpkg`（SHA-256 见同目录 `.sha256` 文件）。不要直接从 `Z:` 映射路径选刚覆盖的文件，RaiDrive 可能仍缓存旧版本；烧录前核对文件大小和时间，或使用本地副本。
 
 ## 烧录
 
 1. 打开 BurnTool，Setting 里波特率设 `921600`，端口选 `COM3`。
-2. 选择本地固件：N1 本地采集选 `purrwatch_n1_env.fwpkg`；N5 MQTT 节点选 `purrwatch_env01_all.fwpkg`。
+2. 选择本地固件：N2 本地采集选 `purrwatch_n2_is1_env.fwpkg`；N1 选 `purrwatch_n1_env.fwpkg`；N5 MQTT 节点选 `purrwatch_env01_all.fwpkg`。
 3. 勾选 **Auto burn** 和 **Auto disconnect**。
 4. 点 **Connect**，然后**短按一次开发板 Reset 键**进入下载握手。
 5. 烧录完成后再次短按 Reset，运行新固件。
@@ -172,6 +177,67 @@ N1 本地采集固件副本为 `firmware/bearpi-hm-nano2/build/purrwatch_n1_env.
 - BH1750：正常环境光照约 **565–718 lux**；遮挡传感器后约 **0–5 lux**；手机手电筒照射时约 **4000–5100 lux**，移开后恢复正常读数。
 - 传感器独立性：通过**受控软件故障注入**（仅在临时测试固件中注入错误，未修改正式源码，**不是真实硬件断线测试**）验证；SHT30 或 BH1750 任一方失败时，另一传感器仍正常输出，失败方输出 `--` 与明确错误状态，恢复后重新采集。
 - 数据说明：温湿度尚未与标准仪表比对；BH1750 暗场未进行零值标定，以上读数不作为计量级准确值。
+
+## N2 E53-IS1 PIR 本地采集板级验证记录
+
+### 硬件与驱动
+
+| 项目 | 内容 |
+|---|---|
+| 主控 | BearPi-HM Nano 2 |
+| 扩展板 | E53-IS1 |
+| D_OUT | GPIO10 |
+| 有效电平 | 高电平 `MOTION`，低电平 `IDLE` |
+| GPIO 配置 | 普通 GPIO、输入模式、内部上拉 |
+| 采样方式 | 1Hz 轮询（不使用中断，不启用 IS1 蜂鸣器/PWM） |
+| 驱动文件 | `app/purrwatch_node/is1_pir.c/.h` |
+
+### 软件实现
+
+- `is1_pir_init()` 依次执行 GPIO 初始化、功能复用、输入方向和内部上拉配置，每一步检查返回值，任一步失败返回 `IS1_PIR_ERR_INIT`。
+- `is1_pir_read()` 读取 GPIO10 电平：高电平映射为 `MOTION`，低电平映射为 `IDLE`；参数为空返回 `IS1_PIR_ERR_ARGUMENT`，GPIO 读取失败或异常返回值返回 `IS1_PIR_ERR_READ`，不伪装为 `IDLE`/`MOTION`。
+- PIR 与 I2C 采集解耦：`n1_env_main.c` 在 `sensor_board_init()` 之前无条件初始化 PIR；PIR 初始化、读取和错误处理不依赖 `bus_ready`，不影响 SHT30/BH1750 采集。
+- 保留 N1 原有 `[ENV]` 日志格式、采样周期和异常处理；每轮 1 秒循环在 `[ENV]` 日志后输出独立的 `[PIR]` 日志。
+- PIR 日志格式：
+  - `[PIR] seq=12 state=IDLE gpio=10`
+  - `[PIR] seq=13 state=MOTION gpio=10`
+  - `[PIR] seq=14 state=ERROR reason=READ`
+  - 初始化失败时循环记录 `[PIR] seq=... state=ERROR reason=INIT`，不输出缓存状态。
+- `MOTION` 仅表示 PIR 检测到人体或热源活动，`IDLE` 表示未检测到活动，不代表“猫出现”或“猫离开”。
+
+### 智能家居联动用途与当前边界
+
+- E53-IS1 PIR 用于感知监测区域内的运动活动，是 PurrWatch 智能家居自动化的活动感知输入。
+- PIR 采集结果未来可作为智能家居自动化规则的触发输入。
+- 后续可将 PIR 活动状态与 IA1 温度等环境数据结合，判断是否满足空调等设备的自动化控制条件。
+- 完整联动计划通过 MQTT 上报、后端自动化规则和设备控制接口实现。
+- **当前 N2 阶段仅完成 PIR 底层采集**，不负责自动化规则判断、MQTT 通信或空调/其他设备控制。
+
+技术边界：
+
+- PIR 只能检测红外变化对应的运动，不能确认活动者是否为猫，也不能区分具体活动对象。
+- PIR 不等于持续存在检测；日志中的 `MOTION`/`IDLE` 是当前采样时刻得到的数字状态，不等同于“有人/猫持续在场”。
+- 当前 N2 尚未实现智能家居控制或空调自动开启功能，以上联动属于后续规划，不应视为已实现能力。
+
+### 实板验证结果
+
+验证环境：BearPi-HM Nano 2 + E53-IS1，串口 `COM3` 115200，当前仅插接 IS1（未连接 E53-IA1）。
+
+- 固件：`purrwatch_n2_is1_env.fwpkg`，大小 **1,493,804 bytes**，SHA-256 `fcd00843f33ef76d886b22f033019f9be8dce2ba90d77250e6d400e4d12ceefd`。
+- 编译：`hb build -f` 构建成功。
+- 初始化：启动日志出现 `[PIR] init OK gpio=10`，GPIO10 初始化成功。
+- 静止状态：复位后除 `seq=1` 单拍 `MOTION`（启动瞬态/复位时靠近）外，观测窗口内持续 `IDLE`，无持续误触发。
+- 触发状态：手部/身体在传感器前方活动可稳定触发 `MOTION`。
+- 恢复状态：停止活动并离开感应区域后恢复 `IDLE`，后续静止保持无再触发。
+- 重复触发：连续 5 轮 `IDLE → MOTION → IDLE` 全部成功，无漏检、无卡死。
+- 连续运行：串口记录 **660.1 秒**，共 **660 行** `[PIR]` 日志（`seq` 285–944 连续递增），状态全部为 `IDLE`，**0 ERROR**，无异常重启或卡死；采样周期约 **1 秒**。
+
+### 验证限制
+
+- D_OUT 静止和触发电压**未使用万用表测量**，电气安全裕量尚未直接确认。
+- 本轮仅连接 E53-IS1，未同时连接 E53-IA1；IA1 + IS1 联合测试推迟到 N4 多传感器整合阶段。
+- 当前 E53-IA1 未连接时 `[ENV]` 出现的 `sht30=ERR:CMD_WRITE` / `bh1750=ERR_WRITE` 属于预期现象，不属于 PIR 故障。
+- PIR 预热时间、探测范围和环境适应性尚未形成计量级标定结果。
 
 ## 原 MQTT 节点固件板级验证记录（2026-12-23，PR #5）
 
@@ -197,7 +263,7 @@ N1 本地采集固件副本为 `firmware/bearpi-hm-nano2/build/purrwatch_n1_env.
 
 - 未做 24 小时连续运行、热点 IP 变化后的恢复测试。
 - 手机热点关闭移动数据导致 Wi-Fi 断开后，板子自身的 Wi-Fi 重连循环未能恢复连接（日志持续 `connect failed or timed out`），需短按 Reset 才重新上线；Wi-Fi 断线自恢复仍需后续单独修复（不属于本次 SNTP 重试改动）。
-- N1 本地采集固件已接入 E53_IA1 的 BH1750 光照（见上节）；原 MQTT 节点尚未接入光照（N5 集成）；IS1 红外、SF1 烟雾、SC2 六轴等其他扩展板未写固件。
+- N1 本地采集固件已接入 E53_IA1 的 BH1750 光照（见上节）；N2 本地采集固件已接入 E53_IS1 PIR（见 N2 节）；原 MQTT 节点尚未接入光照和 PIR（N5 集成）；SF1 烟雾、SC2 六轴等其他扩展板未写固件。
 - 无称重传感器，`food_g`/`water_g` 为 `null`，进食饮水联动未在实物上实现。
 - 后台 main 已具备 MQTT 订阅和遥测入库（`PURRWATCH_MQTT_ENABLED=true`）；本次已验证真实节点遥测可入库并经 `/api/telemetry/latest` 查询，但前端页面展示、`status`/LWT 离线状态在后台侧的持久化行为尚未核对。
 - 当前时间戳来自公共 SNTP；若热点无外网，需要与后台约定局域网对时方式。

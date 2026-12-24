@@ -5,6 +5,7 @@ static_library("purrwatch_node") {
   sources = [
     "n1_env_main.c",
     "bh1750.c",
+    "is1_pir.c",
     "sensor_transport.c",
     "sensor_service.c",
     "sht3x_codec.c",
