@@ -18,8 +18,8 @@ import threading
 import time
 from pathlib import Path
 
-import pytest
 import paho.mqtt.client as mqtt
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -106,9 +106,14 @@ def test_simulator_reconnects_after_broker_restart():
     def run_node():
         try:
             sensor_sim.run_mqtt(
-                "127.0.0.1", BROKER_PORT, node_id,
-                count=0, interval=1.0, status_interval=2.0,
-                keepalive=15, run_seconds=45,
+                "127.0.0.1",
+                BROKER_PORT,
+                node_id,
+                count=0,
+                interval=1.0,
+                status_interval=2.0,
+                keepalive=15,
+                run_seconds=45,
             )
         except Exception as exc:  # noqa: BLE001 - 线程里把异常带回主线程断言
             errors.append(repr(exc))
@@ -120,7 +125,6 @@ def test_simulator_reconnects_after_broker_restart():
         first_batch = _wait_until_messages(collector, 0.0, "/telemetry", count=2, timeout=8)
         assert first_batch, "Broker 正常时就没收到遥测，后续重连测试没意义"
 
-        kill_ts = time.time()
         broker.kill()
         broker.wait(timeout=5)
         assert not _wait_port(BROKER_PORT, timeout=2.0), "Broker 应该已经停掉了"
@@ -131,9 +135,7 @@ def test_simulator_reconnects_after_broker_restart():
         broker = _start_broker()
 
         after = _wait_until_messages(collector, restart_ts, "/telemetry", count=2, timeout=20)
-        assert after, (
-            f"Broker 重启后 {node_id} 没有恢复上报；重启后收到的报文：{collector.since(restart_ts)}"
-        )
+        assert after, f"Broker 重启后 {node_id} 没有恢复上报；重启后收到的报文：{collector.since(restart_ts)}"
         assert not errors, errors
     finally:
         broker.kill()

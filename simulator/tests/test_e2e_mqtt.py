@@ -39,8 +39,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import sensor_sim
 import ai_event_sim
+import sensor_sim
 import virtual_devices as vdev
 
 API_BASE = os.environ.get("PURRWATCH_API_BASE", "http://127.0.0.1:8000")
@@ -127,8 +127,11 @@ def test_sensor_telemetry_is_persisted(api: httpx.Client):
     sensor_sim.run_mqtt(MQTT_HOST, MQTT_PORT, node_id, count=2, interval=0.2, run_seconds=5)
 
     reading = _wait_until(
-        lambda: (api.get(f"/api/telemetry/latest?node_id={node_id}").json()
-                 if api.get(f"/api/telemetry/latest?node_id={node_id}").status_code == 200 else None),
+        lambda: (
+            api.get(f"/api/telemetry/latest?node_id={node_id}").json()
+            if api.get(f"/api/telemetry/latest?node_id={node_id}").status_code == 200
+            else None
+        ),
         message=f"节点 {node_id} 的遥测没有入库",
     )
 
@@ -170,9 +173,7 @@ def test_device_online_state_and_offline_alert(api: httpx.Client, baseline_alert
 
 
 def test_manual_command_ack_roundtrip(api: httpx.Client):
-    thread, codes = _start_device_thread(
-        ["--devices", "ac_living", "--run-seconds", "12", "--state-interval", "0"]
-    )
+    thread, codes = _start_device_thread(["--devices", "ac_living", "--run-seconds", "12", "--state-interval", "0"])
     try:
         _wait_until(lambda: _device_by_id(api, "ac_living")["online"], message="空调虚拟设备没上线")
 
@@ -186,8 +187,11 @@ def test_manual_command_ack_roundtrip(api: httpx.Client):
 
         acked = _wait_until(
             lambda: next(
-                (item for item in api.get("/api/devices/ac_living/commands?limit=20").json()
-                 if item["command_id"] == command["command_id"] and item["status"] in {"success", "failed"}),
+                (
+                    item
+                    for item in api.get("/api/devices/ac_living/commands?limit=20").json()
+                    if item["command_id"] == command["command_id"] and item["status"] in {"success", "failed"}
+                ),
                 None,
             ),
             message="指令没有收到 ack 回写",
@@ -215,8 +219,11 @@ def test_failed_command_creates_alert(api: httpx.Client, baseline_alert_ids):
 
         acked = _wait_until(
             lambda: next(
-                (item for item in api.get("/api/devices/fan_living/commands?limit=20").json()
-                 if item["command_id"] == command["command_id"] and item["status"] in {"success", "failed"}),
+                (
+                    item
+                    for item in api.get("/api/devices/fan_living/commands?limit=20").json()
+                    if item["command_id"] == command["command_id"] and item["status"] in {"success", "failed"}
+                ),
                 None,
             ),
             message="失败指令没有收到 ack",
@@ -288,8 +295,12 @@ def test_ai_multi_cat_records_are_uncertain(api: httpx.Client):
 def test_ai_anomaly_event_creates_alert(api: httpx.Client, baseline_alert_ids):
     camera_id = _unique_camera("e2e-anom")
     ai_event_sim.run_scenario(
-        "anomaly", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id,
-        event_type="anomaly_cat_conflict", step_delay=0.4,
+        "anomaly",
+        host=MQTT_HOST,
+        port=MQTT_PORT,
+        camera_id=camera_id,
+        event_type="anomaly_cat_conflict",
+        step_delay=0.4,
     )
 
     events = _wait_until(

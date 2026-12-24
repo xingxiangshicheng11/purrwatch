@@ -48,19 +48,24 @@ _LOG_LOCK = threading.Lock()
 # 与 backend/app/seed.py 中的 devices 表保持一致；water_fountain 默认不启用，
 # 因为后台目前没有 dispenser_01 这条设备记录。
 DEVICE_DEFS = [
-    {"device_id": "ac_living", "device_type": "ac", "name": "客厅空调",
-     "state": {"power": "off", "target_temp_c": 26}},
-    {"device_id": "fan_living", "device_type": "fan", "name": "客厅风扇",
-     "state": {"power": "off"}},
-    {"device_id": "humidifier_living", "device_type": "humidifier", "name": "加湿器",
-     "state": {"power": "off"}},
-    {"device_id": "feeder_01", "device_type": "pet_feeder", "name": "智能出粮器",
-     "state": {"power": "on", "last_feed_portions": 0}},
+    {"device_id": "ac_living", "device_type": "ac", "name": "客厅空调", "state": {"power": "off", "target_temp_c": 26}},
+    {"device_id": "fan_living", "device_type": "fan", "name": "客厅风扇", "state": {"power": "off"}},
+    {"device_id": "humidifier_living", "device_type": "humidifier", "name": "加湿器", "state": {"power": "off"}},
+    {
+        "device_id": "feeder_01",
+        "device_type": "pet_feeder",
+        "name": "智能出粮器",
+        "state": {"power": "on", "last_feed_portions": 0},
+    },
 ]
 
 EXTRA_DEVICE_DEFS = [
-    {"device_id": "dispenser_01", "device_type": "water_fountain", "name": "智能饮水机",
-     "state": {"power": "on", "last_dispense_ml": 0}},
+    {
+        "device_id": "dispenser_01",
+        "device_type": "water_fountain",
+        "name": "智能饮水机",
+        "state": {"power": "on", "last_dispense_ml": 0},
+    },
 ]
 
 
@@ -92,7 +97,9 @@ def build_state_payload(device_id: str, state: dict, online: bool = True) -> dic
     }
 
 
-def build_command_payload(device_id: str, command: str, params: dict | None = None, command_id: str | None = None) -> dict:
+def build_command_payload(
+    device_id: str, command: str, params: dict | None = None, command_id: str | None = None
+) -> dict:
     """构造一条设备指令报文，仅用于测试和 dry-run。"""
     return {
         "command_id": command_id or f"cmd-sim-{_now_ms()}",
@@ -270,10 +277,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=int(os.environ.get("PURRWATCH_MQTT_PORT", DEFAULT_PORT)))
     parser.add_argument("--topic-prefix", default=DEFAULT_TOPIC_PREFIX)
     parser.add_argument("--devices", default="", help="逗号分隔的 device_id，默认全部启用")
-    parser.add_argument("--include-water-fountain", action="store_true",
-                        help="额外启用 dispenser_01（后台暂无该设备记录，状态会被忽略）")
-    parser.add_argument("--state-interval", type=float, default=DEFAULT_STATE_INTERVAL,
-                        help="状态重发周期（秒），0 表示只在启动和指令后上报")
+    parser.add_argument(
+        "--include-water-fountain",
+        action="store_true",
+        help="额外启用 dispenser_01（后台暂无该设备记录，状态会被忽略）",
+    )
+    parser.add_argument(
+        "--state-interval",
+        type=float,
+        default=DEFAULT_STATE_INTERVAL,
+        help="状态重发周期（秒），0 表示只在启动和指令后上报",
+    )
     parser.add_argument("--keepalive", type=int, default=DEFAULT_KEEPALIVE)
     parser.add_argument("--ack-delay", type=float, default=DEFAULT_ACK_DELAY, help="ack 延迟（秒），用于测超时")
     parser.add_argument("--fail-ack", action="store_true", help="所有指令都回报 failed")
@@ -304,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         import paho.mqtt.client  # noqa: F401
     except ImportError:
-        print("missing dependency: python -m pip install \"paho-mqtt>=2.1\"", file=sys.stderr)
+        print('missing dependency: python -m pip install "paho-mqtt>=2.1"', file=sys.stderr)
         return 1
 
     devices = [

@@ -27,8 +27,9 @@ def test_parse_segment_start_ok():
 
 def test_parse_segment_start_with_collision_suffix():
     # 同一秒里第二次录制会加 _817 后缀，时间戳仍要能解出来
-    assert mp.parse_segment_start("cam_bowls_20261224_123416_817.mp4") == \
-        mp.parse_segment_start("cam_bowls_20261224_123416.mp4")
+    assert mp.parse_segment_start("cam_bowls_20261224_123416_817.mp4") == mp.parse_segment_start(
+        "cam_bowls_20261224_123416.mp4"
+    )
 
 
 @pytest.mark.parametrize("name", ["random.mp4", "cam_1_2_3.mp4", "noext"])
@@ -51,8 +52,7 @@ def test_clip_path():
 
 def test_read_segment_list(tmp_path):
     csv = tmp_path / "list.csv"
-    csv.write_text("seg_000.mp4,0.000000,30.080000\nseg_001.mp4,30.080000,60.080000\ngarbage\n",
-                   encoding="utf-8")
+    csv.write_text("seg_000.mp4,0.000000,30.080000\nseg_001.mp4,30.080000,60.080000\ngarbage\n", encoding="utf-8")
     rows = mp.read_segment_list(csv)
     assert [row["name"] for row in rows] == ["seg_000.mp4", "seg_001.mp4"]
     assert rows[1]["start_s"] == pytest.approx(30.08)
@@ -65,11 +65,7 @@ def test_read_segment_list_missing(tmp_path):
 def test_sidecar_assigns_run_ids(tmp_path):
     sidecar = tmp_path / "segments.csv"
     sidecar.write_text(
-        "#run,1000,30\n"
-        "a_1.mp4,1000,31000\n"
-        "a_2.mp4,31000,61000\n"
-        "#run,61500,30\n"
-        "b_1.mp4,61500,91500\n",
+        "#run,1000,30\na_1.mp4,1000,31000\na_2.mp4,31000,61000\n#run,61500,30\nb_1.mp4,61500,91500\n",
         encoding="utf-8",
     )
     mapping = mp.read_segments_sidecar(tmp_path)
@@ -138,8 +134,7 @@ def test_collect_segments_reads_sidecar(tmp_path):
     day = tmp_path / "recordings" / "cam" / "2026-12-24"
     day.mkdir(parents=True)
     (day / "cam_20261224_100000.mp4").write_bytes(b"x")
-    (day / "segments.csv").write_text("#run,1000,30\ncam_20261224_100000.mp4,1000,31000\n",
-                                       encoding="utf-8")
+    (day / "segments.csv").write_text("#run,1000,30\ncam_20261224_100000.mp4,1000,31000\n", encoding="utf-8")
     segments = mp.collect_segments(tmp_path, "cam")
     assert segments[0]["start_ts_ms"] == 1000
     assert segments[0]["end_ts_ms"] == 31000

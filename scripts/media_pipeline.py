@@ -67,8 +67,7 @@ def find_tool(name: str, override: str | None = None) -> str:
             if candidate.exists():
                 return str(candidate)
     raise SystemExit(
-        f"找不到 {name}。装一下：winget install --id Gyan.FFmpeg -e\n"
-        f"（装完后新开终端，或用 --ffmpeg 指定完整路径）"
+        f"找不到 {name}。装一下：winget install --id Gyan.FFmpeg -e\n（装完后新开终端，或用 --ffmpeg 指定完整路径）"
     )
 
 
@@ -85,8 +84,16 @@ def _ffprobe_for(ffmpeg_path: str, override: str | None) -> str:
 
 def probe_duration_s(ffprobe: str, path: Path) -> float | None:
     command = [
-        ffprobe, "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(path),
+        ffprobe,
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=nk=1:nw=1",
+        str(path),
     ]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=30)
@@ -237,10 +244,7 @@ def pick_run(runs: list[list[dict]], start_ms: int, end_ms: int) -> tuple[list[d
     best_run: list[dict] = []
     best_cover = 0
     for run in runs:
-        cover = sum(
-            max(0, min(end_ms, item["end_ts_ms"]) - max(start_ms, item["start_ts_ms"]))
-            for item in run
-        )
+        cover = sum(max(0, min(end_ms, item["end_ts_ms"]) - max(start_ms, item["start_ts_ms"])) for item in run)
         if cover > best_cover:
             best_run, best_cover = run, cover
     return best_run, best_cover
@@ -285,11 +289,24 @@ def cmd_testvideo(args: argparse.Namespace) -> int:
     ffmpeg = find_tool("ffmpeg", _tool_override(args))
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    run_ffmpeg(ffmpeg, [
-        "-f", "lavfi", "-i", f"testsrc2=size={args.size}:rate={args.fps}",
-        "-t", str(args.duration), "-c:v", "libx264", "-pix_fmt", "yuv420p",
-        "-preset", "veryfast", str(out),
-    ])
+    run_ffmpeg(
+        ffmpeg,
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=size={args.size}:rate={args.fps}",
+            "-t",
+            str(args.duration),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "veryfast",
+            str(out),
+        ],
+    )
     ffprobe = _ffprobe_for(ffmpeg, _tool_override(args))
     print(f"[ok] 测试视频：{out}  时长 {probe_duration_s(ffprobe, out)}s")
     return 0
@@ -316,14 +333,22 @@ def cmd_record(args: argparse.Namespace) -> int:
     pattern = str(today / ".tmp_seg_%03d.mp4")
 
     ff_args = [
-        "-i", args.source,
-        "-c", "copy",
-        "-f", "segment",
-        "-segment_format", "mp4",
-        "-segment_time", str(args.segment),
-        "-reset_timestamps", "1",
-        "-segment_list", str(list_csv),
-        "-segment_list_type", "csv",
+        "-i",
+        args.source,
+        "-c",
+        "copy",
+        "-f",
+        "segment",
+        "-segment_format",
+        "mp4",
+        "-segment_time",
+        str(args.segment),
+        "-reset_timestamps",
+        "1",
+        "-segment_list",
+        str(list_csv),
+        "-segment_list_type",
+        "csv",
         pattern,
     ]
     if args.realtime:
@@ -358,13 +383,15 @@ def cmd_record(args: argparse.Namespace) -> int:
             target = target.with_name(f"{target.stem}_{start_ms % 1000:03d}.mp4")
         source.rename(target)
         sidecar_lines.append(f"{target.name},{start_ms},{end_ms}")
-        done.append({
-            "file_path": f"storage/recordings/{camera_id}/{today.name}/{target.name}",
-            "start_ts_ms": start_ms,
-            "end_ts_ms": end_ms,
-            "duration_s": round((end_ms - start_ms) / 1000, 2),
-            "size_mb": round(target.stat().st_size / 1024 / 1024, 2),
-        })
+        done.append(
+            {
+                "file_path": f"storage/recordings/{camera_id}/{today.name}/{target.name}",
+                "start_ts_ms": start_ms,
+                "end_ts_ms": end_ms,
+                "duration_s": round((end_ms - start_ms) / 1000, 2),
+                "size_mb": round(target.stat().st_size / 1024 / 1024, 2),
+            }
+        )
 
     list_csv.unlink(missing_ok=True)
     for leftover in today.glob(".tmp_seg_*.mp4"):
@@ -415,8 +442,7 @@ def cmd_clip(args: argparse.Namespace) -> int:
     if covered_ms < (range_end - range_start):
         print(f"[!] 录像只覆盖了 {covered_ms / 1000:.1f}s / {(range_end - range_start) / 1000:.1f}s，片段会短一些")
 
-    covering = [item for item in run
-                if item["start_ts_ms"] < range_end and item["end_ts_ms"] > range_start]
+    covering = [item for item in run if item["start_ts_ms"] < range_end and item["end_ts_ms"] > range_start]
     offset_s = max(0.0, (target_ts - segment["start_ts_ms"]) / 1000)
 
     out = clip_path(storage, args.event_id)
@@ -430,11 +456,22 @@ def cmd_clip(args: argparse.Namespace) -> int:
         if local_len <= 0.05:
             continue
         part = tmp_dir / f"part_{index:02d}.mp4"
-        run_ffmpeg(ffmpeg, [
-            "-ss", f"{local_start:.3f}", "-i", str(item["path"]),
-            "-t", f"{local_len:.3f}", "-c", "copy", "-avoid_negative_ts", "make_zero",
-            str(part),
-        ])
+        run_ffmpeg(
+            ffmpeg,
+            [
+                "-ss",
+                f"{local_start:.3f}",
+                "-i",
+                str(item["path"]),
+                "-t",
+                f"{local_len:.3f}",
+                "-c",
+                "copy",
+                "-avoid_negative_ts",
+                "make_zero",
+                str(part),
+            ],
+        )
         parts.append(part)
 
     if not parts:
@@ -449,26 +486,43 @@ def cmd_clip(args: argparse.Namespace) -> int:
             "\n".join(f"file '{part.resolve().as_posix()}'" for part in parts),
             encoding="utf-8",
         )
-        run_ffmpeg(ffmpeg, [
-            "-f", "concat", "-safe", "0", "-i", str(list_file),
-            "-c", "copy", "-movflags", "+faststart", str(out),
-        ])
+        run_ffmpeg(
+            ffmpeg,
+            [
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(list_file),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(out),
+            ],
+        )
     for leftover in sorted(tmp_dir.rglob("*"), reverse=True):
         leftover.unlink(missing_ok=True) if leftover.is_file() else leftover.rmdir()
     tmp_dir.rmdir()
 
     duration = probe_duration_s(ffprobe, out)
-    print(json.dumps({
-        "event_id": args.event_id,
-        "range_start_ts_ms": range_start,
-        "range_end_ts_ms": range_end,
-        "segments_used": [item["path"].name for item in covering],
-        "first_segment": str(segment["path"]),
-        "offset_in_first_s": round(offset_s, 3),
-        "clip_path": f"storage/clips/{out.name}",
-        "clip_duration_s": duration,
-        "size_mb": round(out.stat().st_size / 1024 / 1024, 2),
-    }, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                "event_id": args.event_id,
+                "range_start_ts_ms": range_start,
+                "range_end_ts_ms": range_end,
+                "segments_used": [item["path"].name for item in covering],
+                "first_segment": str(segment["path"]),
+                "offset_in_first_s": round(offset_s, 3),
+                "clip_path": f"storage/clips/{out.name}",
+                "clip_duration_s": duration,
+                "size_mb": round(out.stat().st_size / 1024 / 1024, 2),
+            },
+            ensure_ascii=False,
+        )
+    )
     return 0
 
 
@@ -499,13 +553,15 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     # 侧车文件里删掉已不存在的行，避免 segments.csv 越积越长
     for sidecar in (storage / "recordings").rglob("segments.csv"):
         lines = sidecar.read_text(encoding="utf-8", errors="ignore").splitlines()
-        kept = [line for line in lines
-                if not (line and not line.startswith("#") and line.split(",")[0] in deleted_names)]
+        kept = [
+            line for line in lines if not (line and not line.startswith("#") and line.split(",")[0] in deleted_names)
+        ]
         if len(kept) != len(lines):
             sidecar.write_text("\n".join(kept) + "\n", encoding="utf-8")
 
-    for directory in sorted((p for p in (storage / "recordings").rglob("*") if p.is_dir()),
-                            key=lambda p: len(p.parts), reverse=True):
+    for directory in sorted(
+        (p for p in (storage / "recordings").rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True
+    ):
         if any(directory.glob("*.mp4")):
             continue
         (directory / "segments.csv").unlink(missing_ok=True)
@@ -559,8 +615,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_record.add_argument("--camera-id", default=DEFAULT_CAMERA)
     p_record.add_argument("--segment", type=int, default=DEFAULT_SEGMENT_S, help="每段秒数，契约建议 60~120")
     p_record.add_argument("--duration", type=int, default=0, help="总时长秒数，0 表示录到源结束/Ctrl+C")
-    p_record.add_argument("--realtime", action="store_true",
-                          help="按实时速度读源（文件源当摄像头用时加这个，墙钟时间才和录像时间对齐）")
+    p_record.add_argument(
+        "--realtime", action="store_true", help="按实时速度读源（文件源当摄像头用时加这个，墙钟时间才和录像时间对齐）"
+    )
     p_record.set_defaults(func=cmd_record)
 
     p_clip = sub.add_parser("clip", help="按事件时间截取片段")

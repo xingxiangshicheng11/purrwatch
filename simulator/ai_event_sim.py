@@ -136,13 +136,17 @@ def scenario_steps(
         drop = 18.0 if scenario == "feed" else 25.0
         steps.append(("zone", build_zone_payload(camera_id, zone, "enter", cat_id=cat_id, ts_ms=ts(0))))
         steps.append(("sensor", build_telemetry_payload(node_id, base_food, base_water, ts_ms=ts(1))))
-        steps.append((
-            "sensor",
-            build_telemetry_payload(node_id,
-                                    base_food - drop if scenario == "feed" else base_food,
-                                    base_water - drop if scenario == "drink" else base_water,
-                                    ts_ms=ts(2)),
-        ))
+        steps.append(
+            (
+                "sensor",
+                build_telemetry_payload(
+                    node_id,
+                    base_food - drop if scenario == "feed" else base_food,
+                    base_water - drop if scenario == "drink" else base_water,
+                    ts_ms=ts(2),
+                ),
+            )
+        )
         steps.append(("zone", build_zone_payload(camera_id, zone, "leave", cat_id=cat_id, ts_ms=ts(3))))
         return steps
 
@@ -155,14 +159,30 @@ def scenario_steps(
     if scenario == "multi-cat":
         # 两只猫同一时间进食物区、身份都不确定：后台应按 track_id 分别记两条 uncertain 活动
         return [
-            ("zone", build_zone_payload(camera_id, "food", "enter", track_id=1,
-                                        cat_id=None, identity="uncertain", ts_ms=ts(0))),
-            ("zone", build_zone_payload(camera_id, "food", "enter", track_id=2,
-                                        cat_id=None, identity="uncertain", ts_ms=ts(0))),
-            ("zone", build_zone_payload(camera_id, "food", "leave", track_id=1,
-                                        cat_id=None, identity="uncertain", ts_ms=ts(2))),
-            ("zone", build_zone_payload(camera_id, "food", "leave", track_id=2,
-                                        cat_id=None, identity="uncertain", ts_ms=ts(2))),
+            (
+                "zone",
+                build_zone_payload(
+                    camera_id, "food", "enter", track_id=1, cat_id=None, identity="uncertain", ts_ms=ts(0)
+                ),
+            ),
+            (
+                "zone",
+                build_zone_payload(
+                    camera_id, "food", "enter", track_id=2, cat_id=None, identity="uncertain", ts_ms=ts(0)
+                ),
+            ),
+            (
+                "zone",
+                build_zone_payload(
+                    camera_id, "food", "leave", track_id=1, cat_id=None, identity="uncertain", ts_ms=ts(2)
+                ),
+            ),
+            (
+                "zone",
+                build_zone_payload(
+                    camera_id, "food", "leave", track_id=2, cat_id=None, identity="uncertain", ts_ms=ts(2)
+                ),
+            ),
         ]
 
     if scenario == "anomaly":
@@ -214,15 +234,17 @@ def run_scenario(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PurrWatch 虚拟 AI 事件发生器")
-    parser.add_argument("--scenario", required=True,
-                        choices=["feed", "drink", "forbidden", "multi-cat", "anomaly"])
+    parser.add_argument("--scenario", required=True, choices=["feed", "drink", "forbidden", "multi-cat", "anomaly"])
     parser.add_argument("--host", default=os.environ.get("PURRWATCH_MQTT_HOST", DEFAULT_HOST))
     parser.add_argument("--port", type=int, default=int(os.environ.get("PURRWATCH_MQTT_PORT", DEFAULT_PORT)))
     parser.add_argument("--camera-id", default=DEFAULT_CAMERA_ID)
     parser.add_argument("--cat-id", default="cat_a")
     parser.add_argument("--node-id", default=DEFAULT_NODE_ID, help="重量变化用的传感器节点")
-    parser.add_argument("--event-type", default="anomaly_cat_conflict",
-                        help="anomaly 场景下的事件类型，如 anomaly_cat_conflict / zone_intrusion / prolonged_stay")
+    parser.add_argument(
+        "--event-type",
+        default="anomaly_cat_conflict",
+        help="anomaly 场景下的事件类型，如 anomaly_cat_conflict / zone_intrusion / prolonged_stay",
+    )
     parser.add_argument("--topic-prefix", default=DEFAULT_TOPIC_PREFIX)
     parser.add_argument("--step-delay", type=float, default=1.0)
     parser.add_argument("--dry-run", action="store_true")
