@@ -1,0 +1,64 @@
+diff --git a/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154.c b/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154.c
+index b5c184e..0d3d6f2 100755
+--- a/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154.c
++++ b/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154.c
+@@ -290,6 +290,8 @@ static errcode_t hal_adc_fifo_data_print(void)
+     uint32_t code, ch, index, voltage;
+     uint32_t data_s = 0U, data_b = 0U, data_k = 0U;
+     uint32_t fifo_count;
++    uint32_t fifo_words[FIFO_DATA_LENS];
++    uint32_t irq_sts;
+     bool next = false;
+ 
+     errcode_t res = adc_port_get_cali_param((uint8_t *)&data_s, (uint8_t *)&data_b, (uint8_t *)&data_k);
+@@ -300,7 +302,12 @@ static errcode_t hal_adc_fifo_data_print(void)
+     /* data_s is kept for the porting API; B carries the signed offset. */
+     (void)data_s;
+ 
++    irq_sts = adc_irq_lock();
+     fifo_count = g_fifo_data_cnt;
++    for (uint32_t i = 0U; i < FIFO_DATA_LENS; i++) {
++        fifo_words[i] = g_fifo_data[i];
++    }
++    adc_irq_unlock(irq_sts);
+     if (fifo_count == 0U || fifo_count > FIFO_DATA_LENS) {
+         return ERRCODE_ADC_INVALID_PARAMETER;
+     }
+@@ -308,7 +315,7 @@ static errcode_t hal_adc_fifo_data_print(void)
+     memset_s(g_ch_data_cnt, sizeof(uint32_t) * CH_NUM, 0, sizeof(uint32_t) * CH_NUM);
+ 
+     for (uint32_t i = 0; i < fifo_count; i++) {
+-        ret.d32 = g_fifo_data[i];
++        ret.d32 = fifo_words[i];
+         code = ret.b.data;
+         ch = ret.b.channel;
+         if (ch >= CH_NUM || g_ch_data_cnt[ch] >= FIFO_DATA_LENS) {
+@@ -362,6 +369,7 @@ static errcode_t hal_adc_v154_auto_scan_ch_enable(adc_channel_t ch, bool en)
+ static errcode_t hal_adc_v154_auto_scan_ch_config(adc_channel_t ch, hal_adc_scan_config_t *config,
+                                                   hal_adc_callback_t callback)
+ {
++    uint32_t irq_sts;
+     unused(config);
+     if (ch >= ADC_CHANNEL_MAX_NUM) {
+         return ERRCODE_ADC_INVALID_CH_TYPE;
+@@ -369,7 +377,9 @@ static errcode_t hal_adc_v154_auto_scan_ch_config(adc_channel_t ch, hal_adc_scan
+     if (callback == NULL) {
+         return ERRCODE_ADC_INVALID_PARAMETER;
+     }
++    irq_sts = adc_irq_lock();
+     g_fifo_data_cnt = 0U;
++    adc_irq_unlock(irq_sts);
+     g_adc_receive_data_callback = callback;
+     errcode_t ret = hal_adc_v154_channel_set(ch, true);
+     if (ret != ERRCODE_SUCC) {
+@@ -403,7 +413,9 @@ void hal_adc_irq_handler(void)
+             cnt++;
+         }
+     }
+-    g_fifo_data_cnt = index;
++    if (index > 0U) {
++        g_fifo_data_cnt = index;
++    }
+ }
+ 
+ static int32_t hal_adc_v154_manual_sample(adc_channel_t channel)
