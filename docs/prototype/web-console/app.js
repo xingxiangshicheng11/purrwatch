@@ -18,6 +18,7 @@ const I = {
   cat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 3.5 4.5l4.7 3.2a9 9 0 0 1 7.6 0l4.7-3.2-.5 6"/><path d="M4.5 10.5c0 4.8 3.4 8.5 7.5 8.5s7.5-3.7 7.5-8.5c0-2.8-2.8-4.5-7.5-4.5s-7.5 1.7-7.5 4.5Z"/><path d="M9 12.5h.01M15 12.5h.01M10.5 15.5c.9.8 2.1.8 3 0"/></svg>',
   env: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17.5 8 12l3.5 3.5L17 9l4 4.5"/><path d="M3 20.5h18"/><circle cx="8" cy="12" r="1.2"/><circle cx="17" cy="9" r="1.2"/></svg>',
   device: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M8 9.5h8M8 14h4"/><circle cx="16.5" cy="14" r="1.5"/></svg>',
+  history: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V22a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H2a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H8.3a1.7 1.7 0 0 0 1-1.5V2a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H22a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.5" height="14" rx="1"/><rect x="13.5" y="5" width="3.5" height="14" rx="1"/></svg>',
@@ -269,6 +270,7 @@ const NAV = [
   { id: 'live', label: '实时监控', icon: 'live', title: '实时监控' },
   { id: 'replay', label: '回放与标记', icon: 'replay', title: '回放与标记' },
   { id: 'alerts', label: '事件与告警', icon: 'alert', title: '事件与告警' },
+  { id: 'history', label: '历史记录', icon: 'history', title: '历史与活动记录' },
   { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' },
   { id: 'env', label: '环境与盆重', icon: 'env', title: '环境与盆重' },
   { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' },
@@ -443,6 +445,11 @@ const state = {
   speedReplay: '1.0×',
   alertFilter: 'all',
   alertType: '全部',
+  histRange: '7d',
+  histCat: 'all',
+  histKind: 'all',
+  histLoading: false,
+  histFail: false,
   events: JSON.parse(JSON.stringify(EVENTS)),
   selectedCat: 'cat_1',
   envMetric: 'temp',
@@ -543,6 +550,54 @@ const momentOf = (evs, sec) => {
 const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const unreadCount = () => state.events.filter(e => !e.read && e.type === '异常').length;
 const catName = id => (CATS[id] ? CATS[id].name : '未识别');
+
+/* ===== 历史与活动记录 ===== */
+const HIST_KIND = {
+  act: ['活动', 'chip-blue'],
+  eat: ['进食', 'chip-sage'],
+  water: ['饮水', 'chip-blue'],
+  alert: ['异常', 'chip-rose'],
+  dev: ['设备', 'chip-gray']
+};
+const ACT_TEXTS = ['进入食盆区，停留 3 分钟', '进入水盆区，停留 2 分钟', '客厅来回活动 12 分钟', '跳上猫爬架顶层', '窗边晒太阳 25 分钟', '在门口徘徊 6 分钟'];
+const DEV_TEXTS = [['出粮器', '按规则出粮 15 g', 'ok'], ['空调', '自动开启制冷 26 °C', 'ok'], ['加湿器', '切到低档', 'ok'], ['饮水机', '切换流动模式', 'ok'], ['除湿机', '开启除湿失败 · 设备离线', 'fail']];
+function loadHist() {
+  state.histLoading = true;
+  renderPage();
+  setTimeout(() => { state.histLoading = false; renderPage(); }, 420);
+}
+const histCache = {};
+function histRecords(date) {
+  if (histCache[date]) return histCache[date];
+  let h = 11;
+  for (const ch of date) h = (h * 197 + ch.charCodeAt(0)) % 99989;
+  const out = [];
+  dayEvents(date).forEach(e => out.push({
+    date, time: e.time, sec: e.sec,
+    kind: e.type === '异常' ? 'alert' : e.type === '进食' ? 'eat' : 'water',
+    cat: e.cat,
+    text: e.type === '异常' ? (e.title || '异常') : `疑似${e.type} · 重量 ${e.weight}`,
+    sub: e.type === '异常' ? (e.tag || '') : (e.cat ? '已确认' : '身份不确定'),
+    evId: e.id, bad: e.type === '异常'
+  }));
+  const catKeys = Object.keys(CATS);
+  const n = 5 + h % 4;
+  for (let i = 0; i < n; i++) {
+    const seed = (h + i * 6607) % 99989;
+    const sec = 7 * 3600 + (seed % (13 * 3600));
+    out.push({ date, time: fmtSec(sec).slice(0, 5), sec, kind: 'act', cat: catKeys[seed % catKeys.length], text: ACT_TEXTS[seed % ACT_TEXTS.length], sub: '' });
+  }
+  const m = 2 + h % 3;
+  for (let i = 0; i < m; i++) {
+    const seed = (h + i * 3313) % 99989;
+    const sec = 8 * 3600 + (seed % (11 * 3600));
+    const d = DEV_TEXTS[seed % DEV_TEXTS.length];
+    out.push({ date, time: fmtSec(sec).slice(0, 5), sec, kind: 'dev', cat: null, text: `${d[0]} · ${d[1]}`, sub: d[2] === 'fail' ? '失败' : '已确认', bad: d[2] === 'fail' });
+  }
+  out.sort((a, b) => b.sec - a.sec);
+  histCache[date] = out;
+  return out;
+}
 
 const SPEEDS = ['0.5×', '1.0×', '1.5×', '2.0×'];
 const speedPop = (scope, cur) => `<div class="speed-pop">${SPEEDS.map(v =>
@@ -950,7 +1005,7 @@ renderers.alerts = () => {
             <span class="alert-ico">${e.type === '进食' ? '🍚' : e.type === '饮水' ? '💧' : '⚠️'}</span>
             <h3>${esc(e.title || e.type)}</h3>
             <span class="chip ${MARK_TYPES[e.type]}">${e.type}</span>
-            ${e.identity === '不确定' ? '<span class="chip chip-amber">身份不确定</span>' : ''}
+            ${e.identity === '不确定' ? '<span class="chip chip-amber">身份不确定</span>' : '<span class="chip-ghost"></span>'}
             <span class="alert-time num">${e.time}${e.read ? '' : ' · 未读'}</span>
             <div class="alert-actions">
               <button class="btn btn-soft btn-sm" data-action="event-detail" data-id="${e.id}">详情</button>
@@ -965,6 +1020,89 @@ renderers.alerts = () => {
         <p class="fold-foot">断网/离线会自动重连并补记事件；漏水、烟雾传感器首版不采购、不实现，仅保留扩展接口。</p>`)}
       </div>
     </div>
+  </div>`;
+};
+
+renderers.history = () => {
+  const ranges = [['1d', '今天'], ['7d', '近 7 天'], ['30d', '近 30 天']];
+  const days = state.histRange === '1d' ? 1 : state.histRange === '7d' ? 7 : 30;
+  const dates = Array.from({ length: days }, (_, i) => shiftDate(TODAY, -i));
+  let recs = [];
+  dates.forEach(d => { recs = recs.concat(histRecords(d)); });
+  const list = recs.filter(r => (state.histCat === 'all' || r.cat === state.histCat) && (state.histKind === 'all' || r.kind === state.histKind));
+  const shown = list.slice(0, 60);
+  const trend = Array.from({ length: 7 }, (_, i) => {
+    const d = shiftDate(TODAY, -(6 - i));
+    const rs = histRecords(d);
+    return { d, eat: rs.filter(r => r.kind === 'eat').length, act: rs.filter(r => r.kind === 'act').length, alert: rs.filter(r => r.kind === 'alert').length };
+  });
+  const maxEat = Math.max(2, ...trend.map(t => t.eat));
+  const maxAct = Math.max(4, ...trend.map(t => t.act));
+  const catOpts = [['all', '全部猫']].concat(Object.keys(CATS).map(k => [k, CATS[k].name]));
+  const kindOpts = [['all', '全部类型']].concat(Object.keys(HIST_KIND).map(k => [k, HIST_KIND[k][0]]));
+  const sum = {
+    eat: recs.filter(r => r.kind === 'eat').length,
+    water: recs.filter(r => r.kind === 'water').length,
+    alert: recs.filter(r => r.kind === 'alert').length,
+    act: recs.filter(r => r.kind === 'act').length
+  };
+  const rows = state.histLoading
+    ? Array.from({ length: 6 }).map(() => '<div class="hist-row skel"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div>').join('')
+    : (() => {
+      if (!shown.length) return '<div class="empty">这段时间没有符合条件记录，换个范围或类型试试</div>';
+      let lastDate = null;
+      return shown.map(r => {
+        let head = '';
+        if (r.date !== lastDate) {
+          lastDate = r.date;
+          const cnt = shown.filter(x => x.date === r.date).length;
+          head = `<div class="hist-day">${r.date === TODAY ? '今天' : dayLabel(r.date)} · ${mdLabel(r.date)}<span>${cnt} 条</span></div>`;
+        }
+        return `${head}<div class="hist-row" data-action="hist-detail" data-date="${r.date}" data-time="${r.time}" data-kind="${r.kind}">
+        <span class="hist-time num">${r.time}</span>
+        <span class="chip ${HIST_KIND[r.kind][1]}">${HIST_KIND[r.kind][0]}</span>
+        <span class="hist-cat">${r.cat ? esc(catName(r.cat)) : '—'}</span>
+        <span class="hist-text">${esc(r.text)}</span>
+        <span class="hist-sub ${r.bad ? 'bad' : ''}">${esc(r.sub || '')}</span>
+      </div>`;
+      }).join('');
+    })();
+  return `<div class="page">
+    <div class="section-head"><div><h2>历史与活动记录</h2><div class="sub">按时间与猫查活动、进食饮水、异常和设备记录 · 近 ${days} 天 ${recs.length} 条</div></div>
+      <div class="row" style="gap:10px"><span class="chip chip-gray">只读 · 不做趋势预测</span><button class="btn btn-soft btn-sm" data-action="hist-reload">重新加载</button></div></div>
+
+    <div class="filter-bar">
+      <div class="seg">${ranges.map(([k, v]) => `<button class="${state.histRange === k ? 'active' : ''}" data-action="hist-range" data-range="${k}">${v}</button>`).join('')}</div>
+      <div class="filter-right">
+        <select class="mini-select" id="histCat">${catOpts.map(([k, v]) => `<option value="${k}" ${state.histCat === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <select class="mini-select" id="histKind">${kindOpts.map(([k, v]) => `<option value="${k}" ${state.histKind === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      </div>
+    </div>
+
+    ${(state.histFail || !SYSTEM.camera.ok) ? `<div class="err-bar"><strong>数据加载失败</strong><span>${SYSTEM.camera.ok ? '后台不可用，下面显示的是上一次缓存，可能不完整。' : '摄像头断流，录像与画面事件索引暂时拉不到，下面只显示传感器与设备记录。'}</span><button class="link-btn" data-action="hist-retry">重试</button></div>` : ''}
+
+    <div class="hist-stats">
+      <div class="fact"><span>进食</span><strong class="num">${sum.eat}</strong></div>
+      <div class="fact"><span>饮水</span><strong class="num">${sum.water}</strong></div>
+      <div class="fact"><span>异常</span><strong class="num">${sum.alert}</strong></div>
+      <div class="fact"><span>活动记录</span><strong class="num">${sum.act}</strong></div>
+    </div>
+
+    <section class="card" style="margin-top:16px">
+      <div class="section-head" style="margin-bottom:8px"><div><h3>近 7 天趋势</h3><div class="sub">柱高＝当天条数，绿色进食、蓝色活动</div></div><div class="row" style="gap:14px"><span class="legend-dot" style="background:#2AA37E"></span><span class="faint" style="font-size:11px">进食</span><span class="legend-dot" style="background:#2B82C9"></span><span class="faint" style="font-size:11px">活动</span></div></div>
+      <div class="hist-trend">${trend.map(t => `<div class="hist-col">
+        <div class="hist-bars"><i class="b-eat" style="height:${Math.max(4, Math.round(t.eat / maxEat * 62))}px" title="进食 ${t.eat} 次"></i><i class="b-act" style="height:${Math.max(4, Math.round(t.act / maxAct * 62))}px" title="活动 ${t.act} 条"></i></div>
+        <span class="faint">${t.d.slice(5).replace('-', '/')}</span>
+      </div>`).join('')}</div>
+    </section>
+
+    ${fold('hist-focus', '关注提醒', '2 条 · 只作参考，不是疾病判断', `<div class="focus-row"><span class="chip chip-amber">饮水偏少</span><div><strong>奶盖 · 近 3 天日均饮水 118 ml</strong><span>比近 7 日均值低 34%，可留意水盆位置与水质；仅提示，不判断生病。</span></div><button class="link-btn" data-action="hist-jump" data-cat="cat_2">看它的记录</button></div>
+      <div class="focus-row"><span class="chip chip-amber">长时间无活动</span><div><strong>三花 · 14:00 后已 5 小时 12 分钟未检测到活动</strong><span>可能只是躲起来睡觉；对照回放画面确认，不要直接当成异常。</span></div><button class="link-btn" data-action="hist-jump" data-cat="cat_3">看它的记录</button></div>`)}
+
+    <section style="margin-top:16px">
+      <div class="section-head" style="margin-bottom:4px"><div><h3>记录</h3><div class="sub">${state.histCat === 'all' ? '全部猫' : catName(state.histCat)} · ${state.histKind === 'all' ? '全部类型' : HIST_KIND[state.histKind][0]} · 共 ${list.length} 条${list.length > 60 ? '（先显示 60 条）' : ''}</div></div></div>
+      <div class="hist-list">${rows}</div>
+    </section>
   </div>`;
 };
 
@@ -989,7 +1127,7 @@ renderers.cats = () => {
       <section class="card card-focus">
         <div class="profile-hero">
           <span class="cat-avatar">${catAvatar(c.id)}</span>
-          <div><div class="row" style="gap:8px"><h2>${c.name}</h2><span class="chip ${rel[1]}">${rel[0]}</span></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.tag} · ${c.gender} · ${c.breed}</p><p class="faint" style="margin:4px 0 0;font-size:12px">档案编号 ${c.code} · 对应 data/cat_gallery/${c.code}/</p></div>
+          <div><div class="row" style="gap:8px"><h2>${c.name}</h2><span class="chip ${rel[1]}">${rel[0]}</span><button class="link-btn" data-action="edit-cat" data-id="${c.id}">编辑档案</button></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.tag} · ${c.gender} · ${c.breed}</p><p class="faint" style="margin:4px 0 0;font-size:12px">档案编号 ${c.code} · 对应 data/cat_gallery/${c.code}/</p></div>
         </div>
         <div class="fact-grid" style="grid-template-columns:repeat(auto-fit,minmax(96px,1fr))">
           <div class="fact"><span>年龄</span><strong>${c.age}</strong></div>
@@ -1309,15 +1447,82 @@ const actions = {
     <div class="field"><label>品种</label><input id="newCatBreed" placeholder="例如：银渐层" /></div>
     <div class="field"><label>一句话</label><input id="newCatTag" placeholder="例如：慢热 · 爱蹭腿" /></div>
     <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-cat">加入档案</button></div>`),
+  'edit-cat': el => {
+    const c = CATS[el.dataset.id];
+    if (!c) return;
+    openModal(`<h3>编辑「${c.name}」的档案</h3><p class="modal-sub">档案编号与参考图目录不变，改名只影响页面显示。</p>
+      <div class="row" style="gap:10px;align-items:flex-start">
+        <div class="field" style="flex:1;min-width:0"><label>名字</label><input id="editCatName" value="${esc(c.name)}" /></div>
+        <div class="field" style="flex:1;min-width:0"><label>品种</label><input id="editCatBreed" value="${esc(c.breed)}" /></div>
+      </div>
+      <div class="row" style="gap:10px;align-items:flex-start">
+        <div class="field" style="flex:1;min-width:0"><label>年龄</label><input id="editCatAge" value="${esc(c.age)}" /></div>
+        <div class="field" style="flex:1;min-width:0"><label>性别</label><input id="editCatGender" value="${esc(c.gender)}" /></div>
+        <div class="field" style="flex:0 0 104px"><label>体重 kg</label><input id="editCatWeight" type="number" step="0.1" value="${c.weight}" /></div>
+      </div>
+      <div class="field"><label>一句话</label><input id="editCatTag" value="${esc(c.tag)}" /></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" data-action="del-cat" data-id="${c.id}" style="margin-right:auto;color:#C04C5D">删除档案</button>
+        <button class="btn btn-ghost" data-action="close-modal">取消</button>
+        <button class="btn btn-primary" data-action="save-edit-cat" data-id="${c.id}">保存</button>
+      </div>`);
+  },
+  'save-edit-cat': el => {
+    const c = CATS[el.dataset.id];
+    if (!c) { closeModal(); return; }
+    const name = $('#editCatName').value.trim();
+    if (!name) { toast('名字不能为空', '🐾'); return; }
+    c.name = name;
+    c.breed = $('#editCatBreed').value.trim() || c.breed;
+    c.age = $('#editCatAge').value.trim() || c.age;
+    c.gender = $('#editCatGender').value.trim() || c.gender;
+    const w = parseFloat($('#editCatWeight').value);
+    if (!Number.isNaN(w)) c.weight = w;
+    c.tag = $('#editCatTag').value.trim() || c.tag;
+    closeModal(); renderPage(); toast(`「${c.name}」的档案已更新`, '✏️');
+  },
+  'del-cat': el => {
+    const c = CATS[el.dataset.id];
+    if (!c) return;
+    if (Object.keys(CATS).length <= 1) { toast('至少要留一只猫的档案', '🐾'); return; }
+    openModal(`<h3>删除「${c.name}」的档案</h3><p class="modal-sub">档案和它的参考图目录会一起移除；历史事件里仍保留「${c.name}」的记录，不做批量改写。</p>
+      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">先留着</button><button class="btn btn-primary" data-action="confirm-del-cat" data-id="${c.id}" style="background:#C04C5D">确认删除</button></div>`);
+  },
+  'confirm-del-cat': el => {
+    const id = el.dataset.id;
+    const name = CATS[id] ? CATS[id].name : '猫';
+    delete CATS[id];
+    delete state.care[id];
+    if (state.selectedCat === id) state.selectedCat = Object.keys(CATS)[0];
+    closeModal(); renderPage(); toast(`已删除「${name}」的档案`, '🗑️');
+  },
   'save-cat': () => {
     const name = $('#newCatName').value.trim();
     if (!name) { toast('先给它起个名字吧', '🐾'); return; }
-    const id = 'cat_' + (Object.keys(CATS).length + 1);
-    CATS[id] = { id, code: 'cat_' + (Object.keys(CATS).length + 1), name, breed: $('#newCatBreed').value.trim() || '中华田园猫', age: '待补充', gender: '待补充', weight: 4.0, refs: 0, color: '#E8B98A', body: '#E8B98A', ear: '#F2C3C6', muzzle: '#FFF6EA', stripe: '#D69A68', eye: '#4E3C2B', tag: $('#newCatTag').value.trim() || '新朋友' };
+    const id = (() => { let n = 1; while (CATS['cat_' + n]) n++; return 'cat_' + n; })();
+    CATS[id] = { id, code: id, name, breed: $('#newCatBreed').value.trim() || '中华田园猫', age: '待补充', gender: '待补充', weight: 4.0, refs: 0, color: '#E8B98A', body: '#E8B98A', ear: '#F2C3C6', muzzle: '#FFF6EA', stripe: '#D69A68', eye: '#4E3C2B', tag: $('#newCatTag').value.trim() || '新朋友' };
     state.care[id] = [{ id: 'nc' + Date.now(), title: '上传参考图', date: '0 张 · 不足 3 张时不做个体识别', done: false }];
     state.selectedCat = id; closeModal(); renderPage(); toast(`${name} 已加入猫档案`, '🎉');
   },
   'env-metric': el => { state.envMetric = el.dataset.metric; renderPage(); },
+  'hist-range': el => { state.histRange = el.dataset.range; loadHist(); },
+  'hist-reload': () => loadHist(),
+  'hist-retry': () => { state.histFail = false; loadHist(); toast('正在重新拉取历史记录', '🔄'); },
+  'hist-jump': el => { state.histCat = el.dataset.cat; state.histKind = 'all'; state.histRange = '7d'; loadHist(); },
+  'hist-detail': el => {
+    const date = el.dataset.date, time = el.dataset.time, kind = el.dataset.kind;
+    const r = histRecords(date).find(x => x.time === time && x.kind === kind);
+    if (!r) return;
+    openModal(`<div class="modal-head"><h3>${HIST_KIND[r.kind][0]}记录</h3><button class="icon-btn" data-action="close-modal" aria-label="关闭">✕</button></div>
+      <div class="modal-sub num">${r.date} ${r.time}</div>
+      <div class="detail-list">
+        <div><span>对象</span><strong>${r.cat ? esc(catName(r.cat)) : '未关联到具体猫'}</strong></div>
+        <div><span>内容</span><strong>${esc(r.text)}</strong></div>
+        <div><span>来源</span><strong>${r.kind === 'dev' ? '设备指令回执' : r.kind === 'act' ? 'AI 区域事件（区域进出 + 停留时长）' : '称重事件 + 画面事件'}</strong></div>
+        <div><span>状态</span><strong>${esc(r.sub || '已记录')}</strong></div>
+      </div>
+      ${r.kind === 'alert' ? `<div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button><button class="btn btn-primary" data-action="open-event" data-id="${r.evId}">看回放</button></div>` : ''}`);
+  },
   'env-range': el => { state.envRange = el.dataset.range; renderPage(); },
   'auth-toggle': el => {
     const d = state.devices.find(x => x.id === el.dataset.id);
@@ -1463,6 +1668,8 @@ document.addEventListener('change', e => {
     state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; renderPage(); return;
   }
   if (e.target.id === 'alertDate') { state.alertDate = e.target.value || TODAY; renderPage(); return; }
+  if (e.target.id === 'histCat') { state.histCat = e.target.value; loadHist(); return; }
+  if (e.target.id === 'histKind') { state.histKind = e.target.value; loadHist(); return; }
   const el = e.target.closest('.roi-input');
   if (!el) return;
   const v = Math.max(0, Math.min(100, parseFloat(el.value) || 0));
