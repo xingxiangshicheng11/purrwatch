@@ -26,6 +26,7 @@ from app.services.activity_manager import close_open_activity_records
 from app.services.cat_refs import resolve_cat_name
 from app.services.rule_engine import execute_auto_rules
 from app.services.tracking import clear_latest_tracking
+from tests.helpers import authenticate_demo, demo_user_id
 
 MS_PER_HOUR = 3600 * 1000
 
@@ -38,6 +39,7 @@ def ensure_database():
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
+        authenticate_demo(test_client)
         yield test_client
 
 
@@ -66,14 +68,28 @@ def test_zone_weight_uses_configured_sensor_node(monkeypatch):
     target_node = f"test-weight-{uuid.uuid4().hex[:6]}"
     other_node = f"test-env-{uuid.uuid4().hex[:6]}"
     camera_id = f"test-zone-cam-{uuid.uuid4().hex[:8]}"
+    owner_id = demo_user_id()
     monkeypatch.setattr(settings, "sensor_node_id", target_node)
     base = 1_700_000_000_000 + (uuid.uuid4().int % 100_000_000)
     t1, t2 = base, base + 30_000
     try:
         with SessionLocal() as db:
+            db.add(
+                Camera(
+                    id=camera_id,
+                    owner_id=owner_id,
+                    name="测试摄像头",
+                    location="测试区域",
+                    rtsp_url=None,
+                    hls_url=None,
+                    status="online",
+                    created_ts_ms=int(time.time() * 1000),
+                )
+            )
             db.add_all(
                 [
                     SensorReading(
+                        owner_id=owner_id,
                         node_id=target_node,
                         ts_ms=t1,
                         food_g=400.0,
@@ -83,6 +99,7 @@ def test_zone_weight_uses_configured_sensor_node(monkeypatch):
                         sampling_mode="normal",
                     ),
                     SensorReading(
+                        owner_id=owner_id,
                         node_id=other_node,
                         ts_ms=t1,
                         food_g=400.0,
@@ -92,6 +109,7 @@ def test_zone_weight_uses_configured_sensor_node(monkeypatch):
                         sampling_mode="normal",
                     ),
                     SensorReading(
+                        owner_id=owner_id,
                         node_id=target_node,
                         ts_ms=t2,
                         food_g=400.0,
@@ -101,6 +119,7 @@ def test_zone_weight_uses_configured_sensor_node(monkeypatch):
                         sampling_mode="normal",
                     ),
                     SensorReading(
+                        owner_id=owner_id,
                         node_id=other_node,
                         ts_ms=t2,
                         food_g=400.0,
@@ -138,9 +157,22 @@ def test_zone_weight_uses_configured_sensor_node(monkeypatch):
 def test_alert_dedupe_scoped_by_node_and_camera(monkeypatch):
     node_a = f"test-dedupe-a-{uuid.uuid4().hex[:6]}"
     node_b = f"test-dedupe-b-{uuid.uuid4().hex[:6]}"
+    owner_id = demo_user_id()
     now = int(time.time() * 1000) + 5_000_000
     try:
         with SessionLocal() as db:
+            for node_id in (node_a, node_b):
+                db.add(
+                    SensorNode(
+                        node_id=node_id,
+                        owner_id=owner_id,
+                        online=True,
+                        last_seen_ts_ms=now,
+                        sampling_mode="normal",
+                        updated_ts_ms=now,
+                    )
+                )
+            db.commit()
             for node_id, ts in ((node_a, now), (node_a, now + 1000), (node_b, now + 2000)):
                 ingest.ingest_telemetry(
                     db,
@@ -166,11 +198,24 @@ def test_alert_dedupe_scoped_by_node_and_camera(monkeypatch):
         try:
             with SessionLocal() as db:
                 for index, camera_id in enumerate((camera_a, camera_b)):
+                    db.add(
+                        Camera(
+                            id=camera_id,
+                            owner_id=owner_id,
+                            name="水盆测试摄像头",
+                            location="测试区域",
+                            rtsp_url=None,
+                            hls_url=None,
+                            status="online",
+                            created_ts_ms=int(time.time() * 1000),
+                        )
+                    )
                     t1 = base + index * 5000
                     t2 = t1 + 2000
                     db.add_all(
                         [
                             SensorReading(
+                                owner_id=owner_id,
                                 node_id=target_node,
                                 ts_ms=t1,
                                 food_g=400.0,
@@ -180,6 +225,7 @@ def test_alert_dedupe_scoped_by_node_and_camera(monkeypatch):
                                 sampling_mode="normal",
                             ),
                             SensorReading(
+                                owner_id=owner_id,
                                 node_id=target_node,
                                 ts_ms=t2,
                                 food_g=400.0,
@@ -228,12 +274,14 @@ def test_alert_dedupe_scoped_by_node_and_camera(monkeypatch):
 
 def test_open_activity_prevents_false_inactivity_and_closes_on_restart():
     camera_id = f"test-open-activity-{uuid.uuid4().hex[:8]}"
+    owner_id = demo_user_id()
     base = int(time.time() * 1000) + 10_000_000
     now = base + 10 * MS_PER_HOUR
     record_id = None
     try:
         with SessionLocal() as db:
             record = ActivityRecord(
+                owner_id=owner_id,
                 camera_id=camera_id,
                 zone="food",
                 cat_id=None,
@@ -267,6 +315,7 @@ def test_open_activity_prevents_false_inactivity_and_closes_on_restart():
 
 def test_auto_rule_cooldown_and_pending_gate():
     device_id = f"test-rule-device-{uuid.uuid4().hex[:8]}"
+    owner_id = demo_user_id()
     now = int(time.time() * 1000)
     rule_id = None
     try:
@@ -274,6 +323,7 @@ def test_auto_rule_cooldown_and_pending_gate():
             db.add(
                 Device(
                     id=device_id,
+                    owner_id=owner_id,
                     name="规则冷却测试设备",
                     device_type="smart_plug",
                     online=True,
@@ -284,6 +334,7 @@ def test_auto_rule_cooldown_and_pending_gate():
             )
             db.add(DeviceAuthorization(device_id=device_id, authorized=True, updated_ts_ms=now))
             rule = AutoRule(
+                owner_id=owner_id,
                 device_id=device_id,
                 description="湿度高开插座",
                 condition={
@@ -316,6 +367,7 @@ def test_auto_rule_cooldown_and_pending_gate():
 
             db.add(
                 ControlCommand(
+                    owner_id=owner_id,
                     command_id=f"cmd-pending-{uuid.uuid4().hex[:8]}",
                     device_id=device_id,
                     command="turn_on",
@@ -354,12 +406,14 @@ def test_cat_alias_resolution_and_tracking_name(client):
 
     camera_id = f"test-alias-cam-{uuid.uuid4().hex[:8]}"
     event_id = f"evt-alias-{uuid.uuid4().hex[:8]}"
+    owner_id = demo_user_id()
     now = int(time.time() * 1000)
     try:
         with SessionLocal() as db:
             db.add(
                 Camera(
                     id=camera_id,
+                    owner_id=owner_id,
                     name="别名测试摄像头",
                     location="测试区域",
                     rtsp_url=None,
@@ -371,6 +425,7 @@ def test_cat_alias_resolution_and_tracking_name(client):
             db.add(
                 Event(
                     id=event_id,
+                    owner_id=owner_id,
                     camera_id=camera_id,
                     event_type="suspected_eating",
                     category="eating",

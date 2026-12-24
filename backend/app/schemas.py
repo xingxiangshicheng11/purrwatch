@@ -13,6 +13,29 @@ class HealthOut(BaseModel):
     version: str
 
 
+class UserOut(ORMModel):
+    id: int
+    username: str
+    role: str
+    created_ts_ms: int
+
+
+class AuthRegister(BaseModel):
+    username: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9_.\-\u4e00-\u9fff]+$")
+    password: str = Field(min_length=6, max_length=128)
+
+
+class AuthLogin(BaseModel):
+    username: str = Field(min_length=2, max_length=32)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
 class CameraOut(ORMModel):
     id: str
     name: str

@@ -10,6 +10,7 @@ from app.main import app
 from app.models import Camera, Cat
 from app.services import ingest
 from app.services.tracking import clear_latest_tracking, get_latest_tracking
+from tests.helpers import authenticate_demo, demo_user_id
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -20,6 +21,7 @@ def ensure_database():
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
+        authenticate_demo(test_client)
         yield test_client
 
 
@@ -27,11 +29,13 @@ def client():
 def tracking_env():
     camera_id = f"test-track-cam-{uuid.uuid4().hex[:8]}"
     cat_name = f"测试猫-{uuid.uuid4().hex[:6]}"
+    owner_id = demo_user_id()
     now = int(time.time() * 1000)
     with SessionLocal() as db:
         db.add(
             Camera(
                 id=camera_id,
+                owner_id=owner_id,
                 name="跟踪测试摄像头",
                 location="测试区域",
                 rtsp_url=None,
@@ -40,7 +44,15 @@ def tracking_env():
                 created_ts_ms=now,
             )
         )
-        cat = Cat(name=cat_name, breed=None, age=None, weight_kg=None, reference_images=[], created_ts_ms=now)
+        cat = Cat(
+            owner_id=owner_id,
+            name=cat_name,
+            breed=None,
+            age=None,
+            weight_kg=None,
+            reference_images=[],
+            created_ts_ms=now,
+        )
         db.add(cat)
         db.commit()
         db.refresh(cat)
@@ -158,7 +170,11 @@ def test_tracking_mqtt_dispatch_and_snapshot(client, tracking_env, monkeypatch):
     camera_id, cat_id, cat_name = tracking_env
     now = int(time.time() * 1000)
     published: list[dict] = []
-    monkeypatch.setattr(ingest.manager, "broadcast_sync", published.append)
+
+    def fake_broadcast(message: dict, user_id: int | None = None) -> None:
+        published.append(message)
+
+    monkeypatch.setattr(ingest.manager, "broadcast_sync", fake_broadcast)
     payload = {
         "ts_ms": now,
         "frame_width": 1280,

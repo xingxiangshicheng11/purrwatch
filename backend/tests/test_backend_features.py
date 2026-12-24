@@ -22,11 +22,13 @@ from app.services.event_engine import (
     should_confirm_feeding,
 )
 from app.services.rule_engine import evaluate_condition, execute_auto_rules
+from tests.helpers import authenticate_demo
 
 
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
+        authenticate_demo(test_client)
         yield test_client
 
 

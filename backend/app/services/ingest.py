@@ -57,7 +57,8 @@ def _broadcast_event(event: Event) -> None:
                 "start_ts_ms": event.start_ts_ms,
                 "end_ts_ms": event.end_ts_ms,
             },
-        }
+        },
+        event.owner_id,
     )
 
 
@@ -73,15 +74,21 @@ def _broadcast_alert(alert: Alert) -> None:
                 "message": alert.message,
                 "created_ts_ms": alert.created_ts_ms,
             },
-        }
+        },
+        alert.owner_id,
     )
 
 
-def ingest_telemetry(db: Session, payload: dict[str, Any]) -> SensorReading:
+def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorReading]:
     now = _now_ms()
     node_id = str(payload.get("node_id") or "bowls-01")
+    node = db.get(SensorNode, node_id)
+    if node is None or node.owner_id is None:
+        return None
+    owner_id = int(node.owner_id)
     ts_ms = int(payload.get("ts_ms") or now)
     reading = SensorReading(
+        owner_id=owner_id,
         node_id=node_id,
         ts_ms=ts_ms,
         food_g=payload.get("food_g"),
@@ -91,25 +98,15 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> SensorReading:
         sampling_mode=str(payload.get("sampling_mode") or "normal"),
     )
     db.add(reading)
-    node = db.get(SensorNode, node_id)
-    if node is None:
-        node = SensorNode(
-            node_id=node_id,
-            online=True,
-            last_seen_ts_ms=ts_ms,
-            sampling_mode=reading.sampling_mode,
-            updated_ts_ms=now,
-        )
-        db.add(node)
-    else:
-        node.online = True
+    node.online = True
+    if node.last_seen_ts_ms is None or ts_ms >= node.last_seen_ts_ms:
         node.last_seen_ts_ms = ts_ms
-        node.sampling_mode = reading.sampling_mode
-        node.updated_ts_ms = now
+    node.sampling_mode = reading.sampling_mode
+    node.updated_ts_ms = now
     db.commit()
     db.refresh(reading)
 
-    settings = get_settings(db)
+    settings = get_settings(db, owner_id)
     alerts: list[Alert] = []
     source = f"传感器节点 {node_id}"
     checks = [
@@ -153,6 +150,7 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> SensorReading:
     for condition, title, message, level in checks:
         if condition and not _alert_exists(db, title, ts_ms - 60_000, source=source):
             alert = Alert(
+                owner_id=owner_id,
                 event_id=None,
                 level=level,
                 title=title,
@@ -177,6 +175,7 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> SensorReading:
             "water_g": reading.water_g,
         },
         now_ms=ts_ms,
+        owner_id=owner_id,
     )
     return reading
 
@@ -187,10 +186,16 @@ def ingest_ai_event(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     if existing:
         return existing
     now = _now_ms()
+    camera_id = str(payload.get("camera_id") or "cam_bowls")
+    camera = db.get(Camera, camera_id)
+    if camera is None or camera.owner_id is None:
+        return None
+    owner_id = int(camera.owner_id)
     category = str(payload.get("category") or "anomaly")
     event = Event(
         id=event_id,
-        camera_id=str(payload.get("camera_id") or "cam_bowls"),
+        owner_id=owner_id,
+        camera_id=camera_id,
         event_type=str(payload.get("event_type") or "unknown_event"),
         category=category,
         cat_id=payload.get("cat_id"),
@@ -222,6 +227,7 @@ def ingest_ai_event(db: Session, payload: dict[str, Any]) -> Optional[Event]:
             "abnormal_activity": "异常剧烈活动",
         }
         alert = Alert(
+            owner_id=owner_id,
             event_id=event.id,
             level=level,
             title=title_map.get(event.event_type, "异常事件"),
@@ -242,6 +248,10 @@ def ingest_ai_event(db: Session, payload: dict[str, Any]) -> Optional[Event]:
 def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     now = _now_ms()
     camera_id = str(payload.get("camera_id") or "cam_bowls")
+    camera = db.get(Camera, camera_id)
+    if camera is None or camera.owner_id is None:
+        return None
+    owner_id = int(camera.owner_id)
     zone = str(payload.get("zone") or "food")
     state = str(payload.get("state") or "leave")
     ts_ms = int(payload.get("ts_ms") or now)
@@ -253,6 +263,7 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         cat_id = None if raw_cat_id in (None, "unknown") else raw_cat_id
         identity = payload.get("identity") or ("confirmed" if cat_id else "uncertain")
         activity = ActivityRecord(
+            owner_id=owner_id,
             camera_id=camera_id,
             zone=zone,
             cat_id=cat_id,
@@ -271,6 +282,7 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
             "cat_id": cat_id,
             "identity": identity,
             "activity_id": activity.id,
+            "owner_id": owner_id,
         }
         try:
             from ..mqtt_client import publish_message
@@ -304,6 +316,7 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         event_id = f"evt-{uuid.uuid4().hex[:10]}"
         event = Event(
             id=event_id,
+            owner_id=owner_id,
             camera_id=camera_id,
             event_type="zone_intrusion",
             category="anomaly",
@@ -319,6 +332,7 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         )
         db.add(event)
         alert = Alert(
+            owner_id=owner_id,
             event_id=event_id,
             level="warning",
             title="进入禁区",
@@ -373,6 +387,7 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         event_id = f"evt-{uuid.uuid4().hex[:10]}"
         event = Event(
             id=event_id,
+            owner_id=owner_id,
             camera_id=camera_id,
             event_type="anomaly_bowl_tipped",
             category="anomaly",
@@ -391,6 +406,7 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         alert_source = f"摄像头 {camera_id}"
         if not _alert_exists(db, "疑似水盆倾倒", ts_ms - 60_000, source=alert_source):
             alert = Alert(
+                owner_id=owner_id,
                 event_id=event_id,
                 level="critical",
                 title="疑似水盆倾倒",
@@ -425,6 +441,7 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     )
     event = Event(
         id=data["id"],
+        owner_id=owner_id,
         camera_id=data["camera_id"],
         event_type=data["event_type"],
         category=data["category"],
@@ -449,28 +466,22 @@ def ingest_sensor_status(db: Session, payload: dict[str, Any]) -> Optional[Senso
     node_id = str(payload.get("node_id") or "")
     if not node_id:
         return None
+    node = db.get(SensorNode, node_id)
+    if node is None or node.owner_id is None:
+        return None
+    owner_id = int(node.owner_id)
     now = _now_ms()
     ts_ms = int(payload.get("ts_ms") or now)
     online = bool(payload.get("online", True))
-    node = db.get(SensorNode, node_id)
-    was_online = bool(node.online) if node is not None else False
-    if node is None:
-        node = SensorNode(
-            node_id=node_id,
-            online=online,
-            last_seen_ts_ms=ts_ms if online else None,
-            sampling_mode="normal",
-            updated_ts_ms=now,
-        )
-        db.add(node)
-    else:
-        node.online = online
-        if online:
-            node.last_seen_ts_ms = ts_ms
-        node.updated_ts_ms = now
+    was_online = bool(node.online)
+    node.online = online
+    if online:
+        node.last_seen_ts_ms = ts_ms
+    node.updated_ts_ms = now
     alert = None
     if not online and was_online:
         alert = Alert(
+            owner_id=owner_id,
             event_id=None,
             level="warning",
             title="传感器离线",
@@ -522,8 +533,9 @@ def ingest_ai_tracking(
     if not resolved_camera:
         return None
     camera = db.get(Camera, resolved_camera)
-    if camera is None:
+    if camera is None or camera.owner_id is None:
         return None
+    owner_id = int(camera.owner_id)
     raw_detections = payload.get("detections")
     if not isinstance(raw_detections, list):
         return None
@@ -536,7 +548,7 @@ def ingest_ai_tracking(
     frame_width = _positive_int_or_none(payload.get("frame_width"))
     frame_height = _positive_int_or_none(payload.get("frame_height"))
 
-    cats = db.query(Cat).all()
+    cats = db.query(Cat).filter(Cat.owner_id == owner_id).order_by(Cat.id).all()
 
     detections: list[dict[str, Any]] = []
     for item in raw_detections:
@@ -588,15 +600,16 @@ def ingest_ai_tracking(
         "detections": detections,
     }
     set_latest_tracking(resolved_camera, normalized)
-    manager.broadcast_sync({"type": "tracking", "data": normalized})
+    manager.broadcast_sync({"type": "tracking", "data": normalized}, owner_id)
     return normalized
 
 
 def ingest_device_state(db: Session, payload: dict[str, Any]) -> Optional[Device]:
     device_id = str(payload.get("device_id") or "")
     device = db.get(Device, device_id)
-    if not device:
+    if not device or device.owner_id is None:
         return None
+    owner_id = int(device.owner_id)
     now = _now_ms()
     ts_ms = int(payload.get("ts_ms") or now)
     was_online = bool(device.online)
@@ -608,6 +621,7 @@ def ingest_device_state(db: Session, payload: dict[str, Any]) -> Optional[Device
     alert = None
     if "online" in payload and not device.online and was_online:
         alert = Alert(
+            owner_id=owner_id,
             event_id=None,
             level="warning",
             title="智能设备离线",
@@ -622,7 +636,8 @@ def ingest_device_state(db: Session, payload: dict[str, Any]) -> Optional[Device
         db.refresh(alert)
         _broadcast_alert(alert)
     manager.broadcast_sync(
-        {"type": "device_state", "data": {"device_id": device.id, "online": device.online, "state": device.state}}
+        {"type": "device_state", "data": {"device_id": device.id, "online": device.online, "state": device.state}},
+        owner_id,
     )
     return device
 
@@ -641,8 +656,10 @@ def ingest_device_ack(db: Session, payload: dict[str, Any]) -> Optional[ControlC
     command.status = status
     command.message = str(payload.get("message") or command.message or "")
     command.acked_ts_ms = int(payload.get("ts_ms") or _now_ms())
+    owner_id = command.owner_id
     if status != "success":
         alert = Alert(
+            owner_id=owner_id,
             event_id=None,
             level="warning",
             title="智能设备控制失败",
@@ -667,6 +684,7 @@ def ingest_device_ack(db: Session, payload: dict[str, Any]) -> Optional[ControlC
                 "status": command.status,
                 "message": command.message,
             },
-        }
+        },
+        owner_id,
     )
     return command

@@ -105,7 +105,8 @@ def _broadcast_alert(alert: Alert) -> None:
                 "message": alert.message,
                 "created_ts_ms": alert.created_ts_ms,
             },
-        }
+        },
+        alert.owner_id,
     )
 
 
@@ -119,10 +120,12 @@ def execute_command(
 ) -> tuple[ControlCommand, bool, str]:
     now = int(now_ms if now_ms is not None else time.time() * 1000)
     params = params or {}
+    owner_id = device.owner_id
     command_id = f"cmd-{uuid.uuid4().hex[:10]}"
     allowed, reason = validate_operation_limits(db, device, command, params, now)
     if not allowed:
         record = ControlCommand(
+            owner_id=owner_id,
             command_id=command_id,
             device_id=device.id,
             command=command,
@@ -139,6 +142,7 @@ def execute_command(
 
     if settings.mqtt_enabled:
         record = ControlCommand(
+            owner_id=owner_id,
             command_id=command_id,
             device_id=device.id,
             command=command,
@@ -170,6 +174,7 @@ def execute_command(
         record.message = "mqtt publish failed"
         record.acked_ts_ms = now
         alert = Alert(
+            owner_id=owner_id,
             event_id=None,
             level="warning",
             title="智能设备控制失败",
@@ -186,6 +191,7 @@ def execute_command(
 
     device.state = apply_device_command(device.device_type, device.state, command, params)
     record = ControlCommand(
+        owner_id=owner_id,
         command_id=command_id,
         device_id=device.id,
         command=command,

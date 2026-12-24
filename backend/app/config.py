@@ -35,6 +35,8 @@ class Settings:
         self.media_hls_base = os.getenv("PURRWATCH_MEDIA_HLS_BASE", "http://127.0.0.1:8888").rstrip("/")
         self.recording_retention_days = int(os.getenv("PURRWATCH_RECORDING_RETENTION_DAYS", "7"))
         self.sensor_node_id = os.getenv("PURRWATCH_SENSOR_NODE_ID", "bowls-01")
+        self.auth_secret = os.getenv("PURRWATCH_SECRET_KEY", "purrwatch-dev-secret-change-me")
+        self.auth_token_ttl_s = int(os.getenv("PURRWATCH_TOKEN_TTL_S", str(7 * 24 * 3600)))
 
 
 settings = Settings()

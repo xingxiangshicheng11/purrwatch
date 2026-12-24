@@ -51,7 +51,8 @@ uv pip install --python .venv\Scripts\python.exe -r backend\requirements.txt
 
 - 健康检查：<http://127.0.0.1:8000/health>
 - OpenAPI 文档：<http://127.0.0.1:8000/docs>
-- 首次启动会自动创建 `data/purrwatch.db` 并写入演示数据
+- 首次启动会自动创建 `data/purrwatch.db`，创建默认演示账号 `demo` / `demo123456` 并写入演示数据
+- 多用户接口需先调用 `/api/auth/register` 或 `/api/auth/login` 获取 token，请求头使用 `Authorization: Bearer <token>`；WebSocket 和文件地址可用 `?token=<token>`
 
 ### 3. 启动前端
 

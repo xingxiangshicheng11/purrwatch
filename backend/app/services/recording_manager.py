@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from ..config import BASE_DIR, settings
-from ..models import Recording
+from ..models import Camera, Recording
 from .settings_manager import get_settings
 
 MS_PER_DAY = 24 * 3600 * 1000
@@ -95,7 +95,11 @@ def _remove_empty_dirs(root: Path) -> None:
             continue
 
 
-def cleanup_expired_recordings(now_ms: int, retention_days: int | None = None) -> list[Path]:
+def cleanup_expired_recordings(
+    now_ms: int,
+    retention_days: int | None = None,
+    allowed_camera_ids: set[str] | None = None,
+) -> list[Path]:
     days = retention_days if retention_days is not None else settings.recording_retention_days
     cutoff = now_ms - max(1, int(days)) * MS_PER_DAY
     deleted: list[Path] = []
@@ -108,6 +112,10 @@ def cleanup_expired_recordings(now_ms: int, retention_days: int | None = None) -
             resolved = path.resolve()
             if not _is_within_root(resolved, root):
                 continue
+            if allowed_camera_ids is not None:
+                relative = resolved.relative_to(root)
+                if not relative.parts or relative.parts[0] not in allowed_camera_ids:
+                    continue
             if int(resolved.stat().st_mtime * 1000) < cutoff:
                 resolved.unlink()
                 deleted.append(resolved)
@@ -121,19 +129,28 @@ def run_recording_cleanup(
     db: Session,
     now_ms: int,
     retention_days: int | None = None,
+    owner_id: int | None = None,
 ) -> dict[str, Any]:
     if retention_days is None:
-        values = get_settings(db)
+        values = get_settings(db, user_id=owner_id)
         days = int(values.get("recording_retention_days", settings.recording_retention_days))
     else:
         days = int(retention_days)
     days = max(1, days)
     cutoff_ms = now_ms - days * MS_PER_DAY
-    deleted_files = cleanup_expired_recordings(now_ms, days)
+    allowed_camera_ids: set[str] | None = None
+    if owner_id is not None:
+        allowed_camera_ids = {
+            camera_id for (camera_id,) in db.query(Camera.id).filter(Camera.owner_id == owner_id).all()
+        }
+    deleted_files = cleanup_expired_recordings(now_ms, days, allowed_camera_ids=allowed_camera_ids)
     deleted_set = {path.resolve() for path in deleted_files}
     updated_records = 0
 
-    expired_records = db.query(Recording).filter(Recording.end_ts_ms < cutoff_ms).all()
+    expired_query = db.query(Recording).filter(Recording.end_ts_ms < cutoff_ms)
+    if owner_id is not None:
+        expired_query = expired_query.filter(Recording.owner_id == owner_id)
+    expired_records = expired_query.all()
     for record in expired_records:
         path = resolve_storage_path(record.file_path)
         if path is not None and path.is_file() and _is_in_allowed_subdirs(path, ("recordings",)):

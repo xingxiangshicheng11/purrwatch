@@ -2,6 +2,23 @@
 
 基础地址：`http://<host>:8000`。接口由 FastAPI 自动生成 OpenAPI 文档：`/docs`、`/openapi.json`。
 
+## 认证与数据隔离
+
+除 `/health`、`/api/auth/register`、`/api/auth/login`、`/docs` 外，所有接口均需登录。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/auth/register` | 用户自助注册，body: `{"username": "alice", "password": "pass123456"}`；用户名重复返回 409，返回 token 与用户信息 |
+| POST | `/api/auth/login` | 用户名密码登录，body 同上；失败返回 401 |
+| GET | `/api/auth/me` | 获取当前登录用户信息 |
+
+- 登录响应：`{"access_token": "...", "token_type": "bearer", "user": {"id": 1, "username": "alice", "role": "user", "created_ts_ms": ...}}`
+- 请求认证：默认使用请求头 `Authorization: Bearer <token>`；WebSocket `/ws/events` 和录像/片段文件 URL 支持 `?token=<token>` 查询参数（方便浏览器 `<video>`/WebSocket 连接）。
+- 默认演示账号：首次启动自动创建 `demo` / `demo123456`，原有演示数据（猫、摄像头、设备、事件、告警、录像、规则、设置）归属该账号。
+- 数据隔离：猫档案、摄像头、设备、传感器节点、事件、活动记录、告警、设置、ROI、录像/片段、自动规则、指令记录全部按当前用户隔离；普通用户不能查看或修改其他用户数据（越权访问返回 404）。
+- 用户角色字段 `role` 预留给后续管理员扩展；当前所有用户权限一致。
+- 现有 MQTT 主题不增加用户字段：`camera_id`、`device_id`、`node_id` 全局唯一，后台通过 ID 查所属用户；未知 ID 的消息会被忽略。
+
 ## 健康检查
 
 | 方法 | 路径 | 说明 |
@@ -196,9 +213,11 @@
 
 ## 设置与 ROI 配置
 
+设置与 ROI 按当前登录用户隔离：每个用户拥有独立的阈值、离线/超时阈值、录像保留天数、码率上限和摄像头 ROI 配置。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/settings` | 获取当前提醒阈值、设备离线阈值、指令 ack 超时阈值、录像保留天数（默认 7 天）、码率上限等设置 |
+| GET | `/api/settings` | 获取当前用户的提醒阈值、设备离线阈值、指令 ack 超时阈值、录像保留天数（默认 7 天）、码率上限等设置 |
 | PUT / PATCH | `/api/settings` | 修改设置（温湿度范围、食水低重量提醒值、设备离线阈值、指令 ack 超时阈值、录像保留天数与码率上限等） |
 | GET | `/api/settings/roi?camera_id=` | 获取指定摄像头的食盆/水盆/禁区 ROI 配置 |
 | PUT | `/api/settings/roi` | 保存 ROI 配置；持久化成功后向 `pet/ai/{camera_id}/config/roi` 发布最新 ROI，MQTT 发布失败不影响保存；AI 也可轮询 `GET /api/settings/roi` 刷新 |
@@ -218,8 +237,8 @@ ROI 配置示例：
 
 ## WebSocket
 
-- 路径：`/ws/events`
-- 用途：向前端推送新事件、异常提醒、设备状态变化和实时跟踪结果
+- 路径：`/ws/events?token=<token>`
+- 用途：向当前登录用户推送新事件、异常提醒、设备状态变化和实时跟踪结果；未带有效 token 的连接会被拒绝，推送按用户隔离
 
 实时跟踪消息示例：
 

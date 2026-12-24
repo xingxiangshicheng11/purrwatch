@@ -3,10 +3,21 @@ from sqlalchemy import JSON, Boolean, Column, Float, Integer, String, Text
 from .database import Base
 
 
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(64), unique=True, nullable=False, index=True)
+    password_hash = Column(String(256), nullable=False)
+    role = Column(String(16), default="user", nullable=False)
+    created_ts_ms = Column(Integer, nullable=False)
+
+
 class Cat(Base):
     __tablename__ = "cats"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     name = Column(String(64), nullable=False)
     breed = Column(String(64), nullable=True)
     age = Column(Integer, nullable=True)
@@ -19,6 +30,7 @@ class Camera(Base):
     __tablename__ = "cameras"
 
     id = Column(String(64), primary_key=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     name = Column(String(128), nullable=False)
     location = Column(String(128), nullable=True)
     rtsp_url = Column(String(512), nullable=True)
@@ -31,6 +43,7 @@ class Device(Base):
     __tablename__ = "devices"
 
     id = Column(String(64), primary_key=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     name = Column(String(128), nullable=False)
     device_type = Column(String(64), nullable=False)
     online = Column(Boolean, default=True)
@@ -60,6 +73,7 @@ class AutoRule(Base):
     __tablename__ = "auto_rules"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     device_id = Column(String(64), nullable=False)
     description = Column(String(256), nullable=False)
     condition = Column(JSON, default=dict)
@@ -71,6 +85,7 @@ class ControlCommand(Base):
     __tablename__ = "control_commands"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     command_id = Column(String(64), nullable=False)
     device_id = Column(String(64), nullable=False)
     command = Column(String(64), nullable=False)
@@ -85,6 +100,7 @@ class SensorNode(Base):
     __tablename__ = "sensor_nodes"
 
     node_id = Column(String(64), primary_key=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     online = Column(Boolean, default=True)
     last_seen_ts_ms = Column(Integer, nullable=True)
     sampling_mode = Column(String(16), default="normal")
@@ -95,6 +111,7 @@ class SensorReading(Base):
     __tablename__ = "sensor_readings"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     node_id = Column(String(64), nullable=False)
     ts_ms = Column(Integer, nullable=False, index=True)
     food_g = Column(Float, nullable=True)
@@ -108,6 +125,7 @@ class Event(Base):
     __tablename__ = "events"
 
     id = Column(String(64), primary_key=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     camera_id = Column(String(64), nullable=False)
     event_type = Column(String(64), nullable=False)
     category = Column(String(32), nullable=False)
@@ -126,6 +144,7 @@ class Recording(Base):
     __tablename__ = "recordings"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     camera_id = Column(String(64), nullable=False)
     file_path = Column(String(512), nullable=False)
     start_ts_ms = Column(Integer, nullable=False)
@@ -138,6 +157,7 @@ class ActivityRecord(Base):
     __tablename__ = "activity_records"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     camera_id = Column(String(64), nullable=False)
     zone = Column(String(32), nullable=False)
     cat_id = Column(String(64), nullable=True)
@@ -153,6 +173,7 @@ class Alert(Base):
     __tablename__ = "alerts"
 
     id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     event_id = Column(String(64), nullable=True)
     level = Column(String(16), default="warning")
     title = Column(String(128), nullable=False)
@@ -173,5 +194,6 @@ class ROIConfig(Base):
     __tablename__ = "roi_configs"
 
     camera_id = Column(String(64), primary_key=True)
+    owner_id = Column(Integer, nullable=True, index=True)
     zones = Column(JSON, default=dict)
     updated_ts_ms = Column(Integer, nullable=False)

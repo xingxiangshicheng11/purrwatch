@@ -18,22 +18,32 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 
-def get_settings(db: Session) -> dict[str, Any]:
+def _settings_key(user_id: int | None) -> str:
+    return f"user:{user_id}" if user_id is not None else "system"
+
+
+def get_settings(db: Session, user_id: int | None = None) -> dict[str, Any]:
     values = dict(DEFAULT_SETTINGS)
-    row = db.get(AppSetting, "system")
+    row = db.get(AppSetting, _settings_key(user_id))
     if row and isinstance(row.value, dict):
         values.update(row.value)
     return values
 
 
-def update_settings(db: Session, updates: dict[str, Any], now_ms: int) -> dict[str, Any]:
-    current = get_settings(db)
+def update_settings(
+    db: Session,
+    updates: dict[str, Any],
+    now_ms: int,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    current = get_settings(db, user_id)
     for key, value in updates.items():
         if value is not None and key in DEFAULT_SETTINGS:
             current[key] = value
-    row = db.get(AppSetting, "system")
+    key = _settings_key(user_id)
+    row = db.get(AppSetting, key)
     if row is None:
-        row = AppSetting(key="system", value=current, updated_ts_ms=now_ms)
+        row = AppSetting(key=key, value=current, updated_ts_ms=now_ms)
         db.add(row)
     else:
         row.value = current
@@ -43,6 +53,7 @@ def update_settings(db: Session, updates: dict[str, Any], now_ms: int) -> dict[s
     return current
 
 
-def ensure_default_settings(db: Session, now_ms: int) -> None:
-    if db.get(AppSetting, "system") is None:
-        db.add(AppSetting(key="system", value=dict(DEFAULT_SETTINGS), updated_ts_ms=now_ms))
+def ensure_default_settings(db: Session, now_ms: int, user_id: int | None = None) -> None:
+    key = _settings_key(user_id)
+    if db.get(AppSetting, key) is None:
+        db.add(AppSetting(key=key, value=dict(DEFAULT_SETTINGS), updated_ts_ms=now_ms))

@@ -7,11 +7,13 @@ from fastapi.testclient import TestClient
 from app.database import SessionLocal
 from app.main import app
 from app.models import ActivityRecord, Event
+from tests.helpers import authenticate_demo, demo_user_id
 
 
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
+        authenticate_demo(test_client)
         yield test_client
 
 
@@ -30,11 +32,13 @@ def test_events_history_filters_and_pagination(client, camera_id):
     cat_b = f"cat-b-{uuid.uuid4().hex[:6]}"
     base = 1_700_000_000_000
     event_ids = [f"evt-hist-{uuid.uuid4().hex[:8]}" for _ in range(3)]
+    owner_id = demo_user_id()
     with SessionLocal() as db:
         db.add_all(
             [
                 Event(
                     id=event_ids[0],
+                    owner_id=owner_id,
                     camera_id=camera_id,
                     event_type="suspected_eating",
                     category="eating",
@@ -49,6 +53,7 @@ def test_events_history_filters_and_pagination(client, camera_id):
                 ),
                 Event(
                     id=event_ids[1],
+                    owner_id=owner_id,
                     camera_id=camera_id,
                     event_type="suspected_drinking",
                     category="drinking",
@@ -63,6 +68,7 @@ def test_events_history_filters_and_pagination(client, camera_id):
                 ),
                 Event(
                     id=event_ids[2],
+                    owner_id=owner_id,
                     camera_id=camera_id,
                     event_type="anomaly_bowl_tipped",
                     category="anomaly",
@@ -105,9 +111,11 @@ def test_activity_records_filters_and_pagination(client, camera_id):
     cat_a = f"cat-a-{uuid.uuid4().hex[:6]}"
     cat_b = f"cat-b-{uuid.uuid4().hex[:6]}"
     base = 1_700_100_000_000
+    owner_id = demo_user_id()
     with SessionLocal() as db:
         records = [
             ActivityRecord(
+                owner_id=owner_id,
                 camera_id=camera_id,
                 zone="food",
                 cat_id=cat_a,
@@ -119,6 +127,7 @@ def test_activity_records_filters_and_pagination(client, camera_id):
                 created_ts_ms=base,
             ),
             ActivityRecord(
+                owner_id=owner_id,
                 camera_id=camera_id,
                 zone="water",
                 cat_id=cat_a,
@@ -130,6 +139,7 @@ def test_activity_records_filters_and_pagination(client, camera_id):
                 created_ts_ms=base,
             ),
             ActivityRecord(
+                owner_id=owner_id,
                 camera_id=camera_id,
                 zone="food",
                 cat_id=cat_b,
@@ -186,10 +196,12 @@ def test_activity_summary_buckets_totals_and_filters(client, camera_id):
     t1 = datetime(2026, 1, 1, 10, 0, 0)
     t1b = datetime(2026, 1, 1, 11, 0, 0)
     t2 = datetime(2026, 1, 2, 11, 0, 0)
+    owner_id = demo_user_id()
     with SessionLocal() as db:
         db.add_all(
             [
                 ActivityRecord(
+                    owner_id=owner_id,
                     camera_id=camera_id,
                     zone="food",
                     cat_id=cat_a,
@@ -201,6 +213,7 @@ def test_activity_summary_buckets_totals_and_filters(client, camera_id):
                     created_ts_ms=_ts(t1),
                 ),
                 ActivityRecord(
+                    owner_id=owner_id,
                     camera_id=camera_id,
                     zone="food",
                     cat_id=cat_a,
@@ -212,6 +225,7 @@ def test_activity_summary_buckets_totals_and_filters(client, camera_id):
                     created_ts_ms=_ts(t1b),
                 ),
                 ActivityRecord(
+                    owner_id=owner_id,
                     camera_id=camera_id,
                     zone="water",
                     cat_id=cat_b,
