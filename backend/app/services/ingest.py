@@ -5,6 +5,7 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
+from ..config import settings as app_settings
 from ..models import (
     ActivityRecord,
     Alert,
@@ -17,6 +18,7 @@ from ..models import (
     SensorReading,
 )
 from ..ws_manager import manager
+from .cat_refs import resolve_cat
 from .event_engine import (
     WATER_TIP_ZONE_DROP_G,
     build_feeding_event,
@@ -34,8 +36,11 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _alert_exists(db: Session, title: str, since_ms: int) -> bool:
-    return db.query(Alert).filter(Alert.title == title, Alert.created_ts_ms >= since_ms).first() is not None
+def _alert_exists(db: Session, title: str, since_ms: int, source: str | None = None) -> bool:
+    query = db.query(Alert).filter(Alert.title == title, Alert.created_ts_ms >= since_ms)
+    if source:
+        query = query.filter(Alert.message.like(f"%{source}%"))
+    return query.first() is not None
 
 
 def _broadcast_event(event: Event) -> None:
@@ -106,46 +111,47 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> SensorReading:
 
     settings = get_settings(db)
     alerts: list[Alert] = []
+    source = f"传感器节点 {node_id}"
     checks = [
         (
             reading.temp_c is not None and reading.temp_c > settings["temp_max_c"],
             "室内温度过高",
-            f"当前温度 {reading.temp_c}℃ 超过上限 {settings['temp_max_c']}℃",
+            f"{source}：当前温度 {reading.temp_c}℃ 超过上限 {settings['temp_max_c']}℃",
             "warning",
         ),
         (
             reading.temp_c is not None and reading.temp_c < settings["temp_min_c"],
             "室内温度过低",
-            f"当前温度 {reading.temp_c}℃ 低于下限 {settings['temp_min_c']}℃",
+            f"{source}：当前温度 {reading.temp_c}℃ 低于下限 {settings['temp_min_c']}℃",
             "warning",
         ),
         (
             reading.humidity is not None and reading.humidity > settings["humidity_max"],
             "室内湿度过高",
-            f"当前湿度 {reading.humidity}% 超过上限 {settings['humidity_max']}%",
+            f"{source}：当前湿度 {reading.humidity}% 超过上限 {settings['humidity_max']}%",
             "warning",
         ),
         (
             reading.humidity is not None and reading.humidity < settings["humidity_min"],
             "室内湿度过低",
-            f"当前湿度 {reading.humidity}% 低于下限 {settings['humidity_min']}%",
+            f"{source}：当前湿度 {reading.humidity}% 低于下限 {settings['humidity_min']}%",
             "warning",
         ),
         (
             reading.food_g is not None and reading.food_g < settings["food_low_g"],
             "食盆重量偏低",
-            f"当前食盆重量 {reading.food_g}g 低于提醒值 {settings['food_low_g']}g",
+            f"{source}：当前食盆重量 {reading.food_g}g 低于提醒值 {settings['food_low_g']}g",
             "warning",
         ),
         (
             reading.water_g is not None and reading.water_g < settings["water_low_g"],
             "水盆重量偏低",
-            f"当前水盆重量 {reading.water_g}g 低于提醒值 {settings['water_low_g']}g",
+            f"{source}：当前水盆重量 {reading.water_g}g 低于提醒值 {settings['water_low_g']}g",
             "warning",
         ),
     ]
     for condition, title, message, level in checks:
-        if condition and not _alert_exists(db, title, ts_ms - 60_000):
+        if condition and not _alert_exists(db, title, ts_ms - 60_000, source=source):
             alert = Alert(
                 event_id=None,
                 level=level,
@@ -330,15 +336,33 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
 
     if zone not in {"food", "water"}:
         return None
+    field = "food_g" if zone == "food" else "water_g"
+    field_column = getattr(SensorReading, field)
+    target_node_id = str(payload.get("sensor_node_id") or app_settings.sensor_node_id)
     readings = (
         db.query(SensorReading)
-        .filter(SensorReading.ts_ms >= enter_ts, SensorReading.ts_ms <= ts_ms)
+        .filter(
+            SensorReading.node_id == target_node_id,
+            SensorReading.ts_ms >= enter_ts,
+            SensorReading.ts_ms <= ts_ms,
+            field_column.isnot(None),
+        )
         .order_by(SensorReading.ts_ms.asc())
         .all()
     )
+    if not readings:
+        readings = (
+            db.query(SensorReading)
+            .filter(
+                SensorReading.ts_ms >= enter_ts,
+                SensorReading.ts_ms <= ts_ms,
+                field_column.isnot(None),
+            )
+            .order_by(SensorReading.ts_ms.asc())
+            .all()
+        )
     if len(readings) < 2:
         return None
-    field = "food_g" if zone == "food" else "water_g"
     before = getattr(readings[0], field)
     after = getattr(readings[-1], field)
     if before is None or after is None:
@@ -364,12 +388,13 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         )
         db.add(event)
         alert = None
-        if not _alert_exists(db, "疑似水盆倾倒", ts_ms - 60_000):
+        alert_source = f"摄像头 {camera_id}"
+        if not _alert_exists(db, "疑似水盆倾倒", ts_ms - 60_000, source=alert_source):
             alert = Alert(
                 event_id=event_id,
                 level="critical",
                 title="疑似水盆倾倒",
-                message=f"摄像头 {camera_id} 检测到水盆区域重量下降 {abs(weight_change)}g，疑似水盆倾倒",
+                message=f"{alert_source} 检测到水盆区域重量下降 {abs(weight_change)}g，疑似水盆倾倒",
                 created_ts_ms=now,
                 read=False,
             )
@@ -512,8 +537,6 @@ def ingest_ai_tracking(
     frame_height = _positive_int_or_none(payload.get("frame_height"))
 
     cats = db.query(Cat).all()
-    cat_names = {str(cat.id): cat.name for cat in cats}
-    cat_names.update({cat.name: cat.name for cat in cats})
 
     detections: list[dict[str, Any]] = []
     for item in raw_detections:
@@ -534,11 +557,13 @@ def ingest_ai_tracking(
         cat_id = None if identity != "confirmed" or raw_cat_id in (None, "", "unknown") else str(raw_cat_id)
         cat_name = None
         if cat_id is not None:
+            matched_cat = resolve_cat(db, cat_id, cats=cats)
+            if matched_cat is not None:
+                cat_id = str(matched_cat.id)
+                cat_name = matched_cat.name
             explicit_name = item.get("cat_name")
             if isinstance(explicit_name, str) and explicit_name.strip():
                 cat_name = explicit_name.strip()
-            else:
-                cat_name = cat_names.get(cat_id)
         try:
             confidence = float(item.get("confidence") or 0.0)
         except (TypeError, ValueError):

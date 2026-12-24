@@ -10,6 +10,7 @@ from .mqtt_client import start_mqtt_client, stop_mqtt_client
 from .routers import activity, alerts, cameras, cats, devices, events, health, recordings, telemetry, ws
 from .routers import settings as settings_router
 from .seed import seed_demo_data
+from .services.activity_manager import close_open_activity_records
 from .services.monitor import monitor_loop, recording_cleanup_loop
 
 
@@ -18,6 +19,7 @@ async def lifespan(app: FastAPI):
     init_db()
     with SessionLocal() as db:
         seed_demo_data(db)
+        close_open_activity_records(db)
     start_mqtt_client()
     monitor_task = asyncio.create_task(monitor_loop())
     cleanup_task = asyncio.create_task(recording_cleanup_loop())
