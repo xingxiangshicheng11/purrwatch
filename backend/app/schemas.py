@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -126,6 +126,15 @@ class RecordingOut(ORMModel):
     status: str
     available: bool = False
     play_url: Optional[str] = None
+
+
+class RecordingCreate(BaseModel):
+    camera_id: str
+    file_path: str
+    start_ts_ms: int = Field(ge=0)
+    end_ts_ms: int = Field(ge=0)
+    size_mb: Optional[float] = Field(default=None, ge=0)
+    status: Literal["ready", "recording"] = "ready"
 
 
 class DeviceOut(BaseModel):
