@@ -117,10 +117,10 @@ onMounted(load)
             <div class="list-item-title">
               <span class="tag" :class="tagClass(event)">{{ categoryLabel(event.category) }}</span>
               {{ eventTypeLabel(event.event_type) }}
-              <span v-if="event.identity === 'uncertain'" class="tag warn">身份不确定</span>
+              <span v-if="event.identity === 'uncertain'" class="tag warn">未知猫身份</span>
             </div>
             <div class="list-item-desc">
-              {{ formatTime(event.start_ts_ms) }} · 摄像头 {{ event.camera_id }} · 猫 {{ event.cat_id || 'unknown' }} ·
+              {{ formatTime(event.start_ts_ms) }} · 摄像头 {{ event.camera_id }} · 识别对象：未知猫（不区分个体） ·
               置信度 {{ Math.round((event.confidence || 0) * 100) }}%
             </div>
           </div>

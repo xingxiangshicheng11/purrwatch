@@ -196,6 +196,27 @@ def test_shared_water_zone_creates_single_tipped_event(shared_zone_env):
         assert alert.level == "critical"
 
 
+def test_generic_ai_event_ignores_cat_identity(shared_zone_env):
+    camera_id, _, _ = shared_zone_env
+    with SessionLocal() as db:
+        event = ingest.ingest_ai_event(
+            db,
+            {
+                "event_id": f"evt-v1-{uuid.uuid4().hex[:8]}",
+                "camera_id": camera_id,
+                "event_type": "suspected_eating",
+                "category": "eating",
+                "cat_id": "cat_a",
+                "identity": "confirmed",
+                "confidence": 0.9,
+                "ts_ms": 1_700_300_000_000,
+            },
+        )
+        assert event is not None
+        assert event.cat_id is None
+        assert event.identity == "uncertain"
+
+
 def test_duplicate_telemetry_is_idempotent_and_old_timestamp_does_not_regress_node():
     node_id = f"test-dup-node-{uuid.uuid4().hex[:8]}"
     owner_id = demo_user_id()

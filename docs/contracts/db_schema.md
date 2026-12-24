@@ -25,7 +25,7 @@
 | breed | TEXT | 品种，可空 |
 | age | INTEGER | 年龄，可空 |
 | weight_kg | FLOAT | 体重，可空 |
-| reference_images | JSON/TEXT | 参考图片路径列表 |
+| reference_images | JSON/TEXT | 参考图片路径列表；预留给后续个体识别扩展，第一版不参与识别 |
 | created_ts_ms | INTEGER | 创建时间 |
 
 ## cameras
@@ -113,8 +113,8 @@
 | camera_id | TEXT | 摄像头 ID |
 | event_type | TEXT | 事件类型 |
 | category | TEXT | `eating` / `drinking` / `anomaly` |
-| cat_id | TEXT | 猫 ID 或 `unknown` |
-| identity | TEXT | `confirmed` / `uncertain` |
+| cat_id | TEXT | 猫 ID，可空；第一版统一为 NULL，字段保留给后续个体识别/历史数据兼容 |
+| identity | TEXT | `confirmed` / `uncertain`；第一版统一为 `uncertain` |
 | confidence | FLOAT | 置信度 |
 | start_ts_ms | INTEGER | 开始时间 |
 | end_ts_ms | INTEGER | 结束时间 |
@@ -130,8 +130,8 @@
 | id | INTEGER PK | 自增 ID |
 | camera_id | TEXT | 摄像头 ID |
 | zone | TEXT | 活动区域：`food` / `water` / `forbidden` |
-| cat_id | TEXT | 猫 ID，可空；身份不确定时为 NULL |
-| identity | TEXT | `confirmed` / `uncertain` |
+| cat_id | TEXT | 猫 ID，可空；第一版统一为 NULL，字段保留给后续个体识别/历史数据兼容 |
+| identity | TEXT | `confirmed` / `uncertain`；第一版统一为 `uncertain` |
 | track_id | TEXT | AI 跟踪 ID，可空 |
 | enter_ts_ms | INTEGER | 进入区域时间 |
 | leave_ts_ms | INTEGER | 离开区域时间，可空（进行中或异常中断时为空） |

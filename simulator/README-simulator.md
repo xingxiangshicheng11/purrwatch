@@ -223,7 +223,7 @@ pet/device/ac_living/state {"device_id": "ac_living", "ts_ms": 1798081778680, "o
 
 ## 11. 虚拟 AI 事件发生器（没有摄像头时造事件）
 
-`ai_event_sim.py` 按 `docs/contracts/mqtt_topics.md` 的 AI 两节发报文：`pet/ai/{camera}/zone` 与 `pet/ai/{camera}/event`。
+`ai_event_sim.py` 按 `docs/contracts/mqtt_topics.md` 的 AI 两节发报文：`pet/ai/{camera}/zone` 与 `pet/ai/{camera}/event`。第一版只识别“猫”，默认发送 `cat_id=null`、`identity=uncertain`（`--cat-id` 仅作兼容保留参数，后台也会忽略个体身份）。
 
 | 场景 | 发的报文 | 后台预期结果 |
 |---|---|---|
@@ -244,8 +244,8 @@ python simulator\ai_event_sim.py --scenario feed --dry-run     # 只看报文
 实测 `feed`（`--step-delay 0.4`）后在 `GET /api/events?camera_id=e2e-cam-feed` 拿到：
 
 ```json
-{"event_type": "suspected_eating", "category": "eating", "cat_id": "cat_a",
- "weight_change_g": -18.0, "clip_path": "storage/clips/evt-a666c65708.mp4",
+{"event_type": "suspected_eating", "category": "eating", "cat_id": null,
+ "identity": "uncertain", "weight_change_g": -18.0, "clip_path": "storage/clips/evt-a666c65708.mp4",
  "meta": {"zone": "food", "track_id": 1, "duration_s": 1.2}}
 ```
 

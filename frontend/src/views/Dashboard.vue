@@ -80,8 +80,7 @@ onMounted(load)
                 {{ eventTypeLabel(event.event_type) }}
               </div>
               <div class="list-item-desc">
-                {{ formatTime(event.start_ts_ms) }} · 摄像头 {{ event.camera_id }} · 身份
-                {{ event.cat_id || 'unknown' }}
+                {{ formatTime(event.start_ts_ms) }} · 摄像头 {{ event.camera_id }} · 未知猫（不区分个体）
               </div>
             </div>
             <span class="muted">{{ Math.round((event.confidence || 0) * 100) }}%</span>

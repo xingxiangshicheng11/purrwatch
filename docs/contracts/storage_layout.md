@@ -7,7 +7,7 @@ storage/
 ├─ recordings/{camera_id}/{YYYY-MM-DD}/   普通监控录像分段
 ├─ clips/{event_id}.mp4                    进食/饮水/异常事件片段
 ├─ snapshots/{camera_id}/{event_id}.jpg    事件抓拍图片
-└─ reference_images/{cat_id}/             猫个体识别参考图片
+└─ reference_images/{cat_id}/             猫参考图片（后续个体识别扩展预留，第一版不参与识别）
 ```
 
 ## 录像分段

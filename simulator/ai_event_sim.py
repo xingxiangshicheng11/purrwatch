@@ -44,8 +44,8 @@ def build_zone_payload(
     zone: str,
     state: str,
     track_id: int = 1,
-    cat_id: str | None = "cat_a",
-    identity: str = "confirmed",
+    cat_id: str | None = None,
+    identity: str = "uncertain",
     confidence: float = 0.85,
     ts_ms: int | None = None,
 ) -> dict:
@@ -84,8 +84,8 @@ def build_event_payload(
     camera_id: str,
     event_type: str,
     category: str,
-    cat_id: str | None = "cat_a",
-    identity: str = "confirmed",
+    cat_id: str | None = None,
+    identity: str = "uncertain",
     confidence: float = 0.82,
     duration_s: float = 60.0,
     weight_change_g: float | None = None,
@@ -112,7 +112,7 @@ def build_event_payload(
 def scenario_steps(
     scenario: str,
     camera_id: str,
-    cat_id: str,
+    cat_id: str | None,
     node_id: str,
     event_type: str,
     base_ts: int | None = None,
@@ -190,15 +190,13 @@ def scenario_steps(
 
     raise ValueError(f"unknown scenario: {scenario}")
 
-    raise ValueError(f"unknown scenario: {scenario}")
-
 
 def run_scenario(
     scenario: str,
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
     camera_id: str = DEFAULT_CAMERA_ID,
-    cat_id: str = "cat_a",
+    cat_id: str | None = None,
     node_id: str = DEFAULT_NODE_ID,
     event_type: str = "anomaly_cat_conflict",
     topic_prefix: str = DEFAULT_TOPIC_PREFIX,
@@ -238,7 +236,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default=os.environ.get("PURRWATCH_MQTT_HOST", DEFAULT_HOST))
     parser.add_argument("--port", type=int, default=int(os.environ.get("PURRWATCH_MQTT_PORT", DEFAULT_PORT)))
     parser.add_argument("--camera-id", default=DEFAULT_CAMERA_ID)
-    parser.add_argument("--cat-id", default="cat_a")
+    parser.add_argument(
+        "--cat-id",
+        default=None,
+        help="兼容保留参数；第一版只识别猫，不区分个体身份，默认不填",
+    )
     parser.add_argument("--node-id", default=DEFAULT_NODE_ID, help="重量变化用的传感器节点")
     parser.add_argument(
         "--event-type",

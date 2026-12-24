@@ -7,7 +7,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 项目 | 基于嵌入式 AI 的多宠物居家智能监测与远程管理系统（PurrWatch） |
+| 项目 | 基于嵌入式 AI 的居家猫监测与远程管理系统（第一版只识别“猫”，不做多猫个体身份识别）（PurrWatch） |
 | 版本 / 提交 | （例如 `main@a1b2c3d`，填真实的 commit） |
 | 测试阶段 | （单元 / 集成 / 端到端 / 验收，可多选） |
 | 测试人 | （姓名） |
@@ -56,9 +56,9 @@
 | TC-02 | 虚拟设备上线与离线 | `devices.online` 同步；离线生成“智能设备离线”告警 | | | |
 | TC-03 | 手动指令闭环 | `pending → success`，状态刷新，ack 回写 | | | |
 | TC-04 | 指令执行失败 | 指令置 `failed` + “智能设备控制失败”告警 | | | |
-| TC-05 | AI 进食融合 | `suspected_eating`，`weight_change_g≈-18`，有 `clip_path` | | | |
+| TC-05 | AI 进食融合 | `suspected_eating`，`weight_change_g≈-18`，有 `clip_path`；第一版 `cat_id=null`、`identity=uncertain` | | | |
 | TC-06 | 进入禁区 | `zone_intrusion` 事件 + “进入禁区”告警 | | | |
-| TC-07 | 多猫同框 | 两条 `identity=uncertain` 活动记录，`cat_id=null` | | | |
+| TC-07 | 多猫同框 | 两条 `identity=uncertain` 活动记录，`cat_id=null`；若重量变化达标只生成一条带 `meta.shared=true` 的整体事件 | | | |
 | TC-08 | 异常事件 | 入库 + “疑似猫冲突”告警 | | | |
 | TC-09 | Broker 断连重连 | Broker 重启后节点自动恢复上报 | | | |
 | TC-10 | （其他） | | | | |

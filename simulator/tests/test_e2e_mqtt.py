@@ -254,7 +254,8 @@ def test_ai_feeding_event_fused_from_zone_and_weight(api: httpx.Client):
     event = events[0]
     assert event["category"] == "eating"
     assert event["event_type"] == "suspected_eating"
-    assert event["cat_id"] == "cat_a"
+    assert event["cat_id"] is None
+    assert event["identity"] == "uncertain"
     assert event["weight_change_g"] <= -3.0
     assert event["clip_path"], "进食事件应带片段路径，前端跳转回放要靠它"
 

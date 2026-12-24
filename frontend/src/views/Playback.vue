@@ -130,9 +130,8 @@ onMounted(async () => {
                     {{ eventTypeLabel(event.event_type) }}
                   </div>
                   <div class="list-item-desc">
-                    {{ formatTime(event.start_ts_ms) }} - {{ formatTime(event.end_ts_ms) }} ·
-                    {{ event.cat_id || 'unknown' }}
-                    <span v-if="event.identity === 'uncertain'" class="tag warn">身份不确定</span>
+                    {{ formatTime(event.start_ts_ms) }} - {{ formatTime(event.end_ts_ms) }} · 未知猫（不区分个体）
+                    <span v-if="event.identity === 'uncertain'" class="tag warn">未知猫身份</span>
                   </div>
                 </div>
                 <span class="muted">{{ event.clip_path ? '有片段' : '无片段' }}</span>
@@ -152,7 +151,7 @@ onMounted(async () => {
                 时间：{{ formatTime(selectedEvent.start_ts_ms) }} - {{ formatTime(selectedEvent.end_ts_ms) }}
               </p>
               <p class="muted">
-                摄像头：{{ selectedEvent.camera_id }} · 猫：{{ selectedEvent.cat_id || 'unknown' }} · 置信度：{{
+                摄像头：{{ selectedEvent.camera_id }} · 识别对象：未知猫（不区分个体） · 置信度：{{
                   Math.round((selectedEvent.confidence || 0) * 100)
                 }}%
               </p>

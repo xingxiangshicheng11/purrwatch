@@ -13,7 +13,6 @@ from app.models import (
     Alert,
     AutoRule,
     Camera,
-    Cat,
     ControlCommand,
     Device,
     DeviceAuthorization,
@@ -23,7 +22,6 @@ from app.models import (
 )
 from app.services import ingest, monitor
 from app.services.activity_manager import close_open_activity_records
-from app.services.cat_refs import resolve_cat_name
 from app.services.rule_engine import execute_auto_rules
 from app.services.tracking import clear_latest_tracking
 from tests.helpers import authenticate_demo, demo_user_id
@@ -397,13 +395,7 @@ def test_auto_rule_cooldown_and_pending_gate():
             db.commit()
 
 
-def test_cat_alias_resolution_and_tracking_name(client):
-    cats = [Cat(id=10, name="甲"), Cat(id=20, name="乙")]
-    assert resolve_cat_name(None, "10", cats=cats) == "甲"
-    assert resolve_cat_name(None, "cat_b", cats=cats) == "乙"
-    assert resolve_cat_name(None, "甲", cats=cats) == "甲"
-    assert resolve_cat_name(None, "unknown", cats=cats) is None
-
+def test_legacy_cat_filter_and_tracking_identity_ignored(client):
     camera_id = f"test-alias-cam-{uuid.uuid4().hex[:8]}"
     event_id = f"evt-alias-{uuid.uuid4().hex[:8]}"
     owner_id = demo_user_id()
@@ -468,7 +460,8 @@ def test_cat_alias_resolution_and_tracking_name(client):
                 },
             )
         assert tracking is not None
-        assert tracking["detections"][0]["cat_id"] == "1"
-        assert tracking["detections"][0]["cat_name"] == "猫A"
+        assert tracking["detections"][0]["cat_id"] is None
+        assert tracking["detections"][0]["cat_name"] is None
+        assert tracking["detections"][0]["identity"] == "uncertain"
     finally:
         _cleanup_camera(camera_id)

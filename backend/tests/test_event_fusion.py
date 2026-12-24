@@ -124,7 +124,8 @@ def test_water_zone_bowl_tipped_fusion_and_activity_record(zone_env):
         assert ingest.ingest_ai_zone(db, _zone_payload(camera_id, t1, "water", "enter")) is None
         activity = db.query(ActivityRecord).filter(ActivityRecord.camera_id == camera_id).one()
         assert activity.zone == "water"
-        assert activity.cat_id == "cat_a"
+        assert activity.cat_id is None
+        assert activity.identity == "uncertain"
         assert activity.enter_ts_ms == t1
         assert activity.leave_ts_ms is None
 
@@ -133,7 +134,8 @@ def test_water_zone_bowl_tipped_fusion_and_activity_record(zone_env):
         assert event.event_type == "anomaly_bowl_tipped"
         assert event.category == "anomaly"
         assert event.weight_change_g == -150.0
-        assert event.cat_id == "cat_a"
+        assert event.cat_id is None
+        assert event.identity == "uncertain"
         assert event.start_ts_ms == t1
         assert event.end_ts_ms == t2
 
@@ -188,8 +190,8 @@ def test_inactivity_reminder_dedupe_and_recovery(activity_camera):
                 owner_id=owner_id,
                 camera_id=camera_id,
                 zone="food",
-                cat_id="cat_a",
-                identity="confirmed",
+                cat_id=None,
+                identity="uncertain",
                 track_id="12",
                 enter_ts_ms=base,
                 leave_ts_ms=base + 1000,
@@ -213,8 +215,8 @@ def test_inactivity_reminder_dedupe_and_recovery(activity_camera):
                 owner_id=owner_id,
                 camera_id=camera_id,
                 zone="food",
-                cat_id="cat_a",
-                identity="confirmed",
+                cat_id=None,
+                identity="uncertain",
                 track_id="12",
                 enter_ts_ms=new_activity_ts,
                 leave_ts_ms=new_activity_ts + 1000,
@@ -242,8 +244,8 @@ def test_activity_drop_reminder_and_dedupe(activity_camera):
                     owner_id=owner_id,
                     camera_id=camera_id,
                     zone="food",
-                    cat_id="cat_a",
-                    identity="confirmed",
+                    cat_id=None,
+                    identity="uncertain",
                     track_id="12",
                     enter_ts_ms=ts,
                     leave_ts_ms=ts + 1000,
@@ -274,8 +276,8 @@ def test_activity_drop_does_not_alert_without_baseline_or_when_normal(activity_c
                     owner_id=owner_id,
                     camera_id=camera_id,
                     zone="food",
-                    cat_id="cat_a",
-                    identity="confirmed",
+                    cat_id=None,
+                    identity="uncertain",
                     track_id="12",
                     enter_ts_ms=ts,
                     leave_ts_ms=ts + 1000,
@@ -288,8 +290,8 @@ def test_activity_drop_does_not_alert_without_baseline_or_when_normal(activity_c
                 owner_id=owner_id,
                 camera_id=camera_id,
                 zone="food",
-                cat_id="cat_a",
-                identity="confirmed",
+                cat_id=None,
+                identity="uncertain",
                 track_id="12",
                 enter_ts_ms=base - 1000,
                 leave_ts_ms=base,
