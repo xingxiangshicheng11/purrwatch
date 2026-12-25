@@ -5,273 +5,425 @@ import { useRouter } from 'vue-router'
 import { api, auth } from '../api/client'
 
 const router = useRouter()
-const username = ref('demo')
-const password = ref('demo123456')
+const account = ref('')
+const password = ref('')
+const remember = ref(true)
 const loading = ref(false)
 const error = ref('')
 
-async function submit() {
-  if (!username.value.trim() || !password.value) {
-    error.value = '请输入用户名和密码'
+function doLogin(username, pwd) {
+  error.value = ''
+  loading.value = true
+  return api
+    .login(username, pwd)
+    .then((payload) => {
+      auth.save(payload, remember.value)
+      router.replace({ name: 'console' })
+    })
+    .catch((err) => {
+      if (err.name === 'NetworkError') {
+        error.value = '连不上后台（127.0.0.1:8000），确认服务已启动'
+      } else if (err.name === 'AuthError') {
+        error.value = '用户名或密码不正确'
+      } else {
+        error.value = err.message || '登录失败，请稍后重试'
+      }
+    })
+    .finally(() => {
+      loading.value = false
+    })
+}
+
+function submit() {
+  const u = account.value.trim()
+  if (!u) {
+    error.value = '请输入账号'
     return
   }
-  loading.value = true
-  error.value = ''
-  try {
-    const payload = await api.login(username.value.trim(), password.value)
-    auth.save(payload)
-    router.replace({ name: 'console' })
-  } catch (err) {
-    if (err.name === 'NetworkError') {
-      error.value = '连不上后台（127.0.0.1:8000），确认服务已启动'
-    } else if (err.name === 'AuthError') {
-      error.value = '用户名或密码不正确'
-    } else {
-      error.value = err.message || '登录失败，请稍后重试'
-    }
-  } finally {
-    loading.value = false
+  if (!password.value) {
+    error.value = '请输入密码'
+    return
   }
+  doLogin(u, password.value)
+}
+
+function loginDemo() {
+  account.value = 'demo'
+  password.value = 'demo123456'
+  remember.value = true
+  doLogin('demo', 'demo123456')
 }
 </script>
 
 <template>
-  <div class="login-page">
-    <div class="login-panel">
-      <aside class="login-aside">
-        <div class="aside-brand">PurrWatch</div>
-        <p class="aside-name">多宠物居家智能监测与远程管理</p>
+  <div class="login-screen">
+    <div class="login-layout">
+      <div class="login-aside">
+        <div class="login-scene" aria-hidden="true">
+          <svg class="login-window" viewBox="0 0 260 320" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="lwSky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#DCECFB" />
+                <stop offset="1" stop-color="#F5FAFE" />
+              </linearGradient>
+              <linearGradient id="lwBeam" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#FFFFFF" stop-opacity=".9" />
+                <stop offset="1" stop-color="#FFFFFF" stop-opacity="0" />
+              </linearGradient>
+              <clipPath id="lwClip"><path d="M26 282V132a104 104 0 0 1 208 0v150Z" /></clipPath>
+            </defs>
+            <g clip-path="url(#lwClip)">
+              <path d="M26 282V132a104 104 0 0 1 208 0v150Z" fill="url(#lwSky)" />
+              <circle class="lw-sun" cx="176" cy="96" r="24" fill="#FFFFFF" fill-opacity=".92" />
+              <path class="lw-beam" d="M96 28h88L126 282H42Z" fill="url(#lwBeam)" />
+              <path d="M26 246h42v-22h30v22h34v-32h38v32h64v36H26Z" fill="#E4EEF8" />
+              <path
+                d="M62 74c8-7 18-7 26 0 7-5 15-5 22 0"
+                stroke="#FFFFFF"
+                stroke-width="3"
+                stroke-linecap="round"
+                opacity=".75"
+              />
+              <path d="M130 28v254M26 178h208" stroke="#CFDCEB" stroke-width="1.2" />
+            </g>
+            <path d="M26 282V132a104 104 0 0 1 208 0v150Z" stroke="#B5CBE0" stroke-width="1.6" />
+            <rect x="14" y="282" width="232" height="9" rx="4.5" fill="#DCE8F3" />
+            <path d="M14 292h232" stroke="#C6D8E9" stroke-width="1" />
+            <path d="M56 282l3-19h24l3 19Z" fill="#CFE0EF" />
+            <path
+              d="M71 263c-2-14-11-20-16-25 12 0 19 7 19 19M71 263c3-13 11-18 17-21-2 12-8 18-17 21"
+              fill="#A8D3C6"
+            />
+            <path
+              class="lw-tail"
+              d="M204 278c15-3 22-16 13-27"
+              stroke="#7D9CB8"
+              stroke-width="3"
+              stroke-linecap="round"
+            />
+            <path d="M170 282c0-23 10-38 25-38s25 15 25 38Z" fill="#FFFFFF" stroke="#7D9CB8" stroke-width="1.5" />
+            <circle cx="195" cy="238" r="16" fill="#FFFFFF" stroke="#7D9CB8" stroke-width="1.5" />
+            <path
+              d="M182 227l-2-13 11 7m17 6 2-13-11 7"
+              fill="#FFFFFF"
+              stroke="#7D9CB8"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+            />
+            <path d="M189 238h.01M201 238h.01" stroke="#5A7086" stroke-width="2" stroke-linecap="round" />
+            <path d="M193 244c1.2 1.2 2.8 1.2 4 0" stroke="#5A7086" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+          <div class="login-day">
+            <div class="login-day-row">
+              <i class="login-day-dot"></i><span class="num">07:30</span><span>出粮</span>
+            </div>
+            <div class="login-day-row">
+              <i class="login-day-dot"></i><span class="num">11:40</span><span>睡眠</span>
+            </div>
+            <div class="login-day-row">
+              <i class="login-day-dot"></i><span class="num">18:30</span><span>晚餐</span>
+            </div>
+          </div>
+        </div>
+      </div>
 
-        <svg class="aside-cat" viewBox="0 0 200 150" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <ellipse cx="100" cy="132" rx="62" ry="9" fill="rgba(10,45,80,.22)" />
-          <path
-            d="M56 128c-14 0-22-8-22-19 0-13 10-22 26-22h78c16 0 26 9 26 22 0 11-8 19-22 19Z"
-            fill="rgba(255,255,255,.94)"
-          />
-          <path d="M100 87c-17 0-30 11-30 26h60c0-15-13-26-30-26Z" fill="#fff" />
-          <path d="M74 92c-6-9-14-14-22-15 2 9 5 15 10 19Z" fill="rgba(255,255,255,.85)" />
-          <path d="M126 92c6-9 14-14 22-15-2 9-5 15-10 19Z" fill="rgba(255,255,255,.85)" />
-          <path d="M62 74 56 52c-.4-4 4-6 7-3l13 12Z" fill="#fff" />
-          <path d="M138 74l6-22c.4-4-4-6-7-3l-13 12Z" fill="#fff" />
-          <path d="m63 66-2-11 8 6Z" fill="#F6C0B6" />
-          <path d="m137 66 2-11-8 6Z" fill="#F6C0B6" />
-          <ellipse cx="100" cy="80" rx="38" ry="33" fill="#fff" />
-          <path d="M74 56c2-9 10-14 18-15-3 8-9 12-18 15Z" fill="#F0A35E" opacity=".9" />
-          <path d="M126 56c-2-9-10-14-18-15 3 8 9 12 18 15Z" fill="#F0A35E" opacity=".9" />
-          <ellipse cx="86" cy="78" rx="4.6" ry="5.8" fill="#3D4F60" />
-          <ellipse cx="114" cy="78" rx="4.6" ry="5.8" fill="#3D4F60" />
-          <circle cx="87.6" cy="76" r="1.6" fill="#fff" />
-          <circle cx="115.6" cy="76" r="1.6" fill="#fff" />
-          <path d="M96 89h8l-4 4Z" fill="#E89296" />
-          <path
-            d="M100 93v2m0 0c-2 3-5 3-7 1m7-1c2 3 5 3 7 1"
-            stroke="#8FA3B8"
-            stroke-width="1.5"
-            fill="none"
-            stroke-linecap="round"
-          />
-          <g stroke="#C9DCEE" stroke-width="1.4" stroke-linecap="round">
-            <path d="M70 86 50 82M70 92 50 94M130 86l20-4M130 92l20 2" />
-          </g>
-        </svg>
-
-        <ul class="aside-list">
-          <li>传感器数据每 10 秒同步一次</li>
-          <li>只识别猫，不做个体身份识别</li>
-          <li>事件保存 7 天，异常片段单独留</li>
-        </ul>
-      </aside>
-
-      <form class="login-main" @submit.prevent="submit">
-        <h1 class="login-title">登录管理端</h1>
-        <p class="login-desc">手机连 2.4GHz 热点后用浏览器访问同一个页面即可。</p>
-
-        <label class="login-field">
-          <span>用户名</span>
-          <input v-model="username" autocomplete="username" spellcheck="false" />
-        </label>
-        <label class="login-field">
-          <span>密码</span>
-          <input v-model="password" type="password" autocomplete="current-password" />
-        </label>
-
-        <p v-if="error" class="login-msg err">{{ error }}</p>
-
-        <button class="login-submit" type="submit" :disabled="loading">
-          {{ loading ? '登录中…' : '登录' }}
-        </button>
-
-        <p class="login-foot">
-          演示账号 <code>demo</code> / <code>demo123456</code>。登录会向 <code>127.0.0.1:8000</code> 换取
-          token，之后所有请求都带这个 token。
-        </p>
-      </form>
+      <div class="login-panel">
+        <div class="login-card">
+          <h2>登录</h2>
+          <p class="login-sub">登录后进入居家监测管理端</p>
+          <form novalidate @submit.prevent="submit">
+            <div class="login-field">
+              <label for="loginAccount">手机号 / 邮箱</label>
+              <input
+                id="loginAccount"
+                v-model="account"
+                type="text"
+                placeholder="138 0000 0000"
+                autocomplete="username"
+                spellcheck="false"
+              />
+            </div>
+            <div class="login-field">
+              <label for="loginPassword">密码</label>
+              <input
+                id="loginPassword"
+                v-model="password"
+                type="password"
+                placeholder="至少 6 位"
+                autocomplete="current-password"
+              />
+            </div>
+            <label class="login-remember"><input v-model="remember" type="checkbox" /> 记住我</label>
+            <p v-if="error" class="login-error">{{ error }}</p>
+            <button class="login-submit" type="submit" :disabled="loading">
+              {{ loading ? '登录中…' : '登录' }}
+            </button>
+          </form>
+          <button class="login-demo" type="button" @click="loginDemo">用演示账号直接进入 →</button>
+          <p class="login-hint">当前演示环境账号为 <code>demo</code>，密码 <code>demo123456</code></p>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.login-page {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px 24px;
-  background: var(--surface-soft);
+.login-screen {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  display: grid;
+  place-items: center;
+  padding: 28px;
 }
 
-.login-panel {
+.login-layout {
+  width: 100%;
+  max-width: 1020px;
+  min-height: 540px;
   display: grid;
-  grid-template-columns: 340px 400px;
+  grid-template-columns: 1fr 1fr;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 22px;
+  border-radius: 16px;
   overflow: hidden;
-  box-shadow: 0 24px 60px rgba(24, 58, 92, 0.09);
+  box-shadow: 0 12px 40px rgba(27, 43, 61, 0.06);
 }
 
 .login-aside {
   position: relative;
-  padding: 34px 30px 28px;
-  background: linear-gradient(158deg, #1f5c92 0%, #2b82c9 62%, #3e97d6 100%);
-  color: #fff;
+  overflow: hidden;
+  background: #f4f9fd;
+  border-right: 1px solid var(--line);
+  padding: 36px 34px 30px;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
 }
 
-.login-aside::after {
+.login-aside::before {
   content: '';
   position: absolute;
   inset: 0;
-  background-image:
-    radial-gradient(circle at 82% 12%, rgba(255, 255, 255, 0.2) 0, transparent 42%),
-    linear-gradient(to right, rgba(255, 255, 255, 0.1) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.1) 1px, transparent 1px);
-  background-size:
-    auto,
-    34px 34px,
-    34px 34px;
+  background: radial-gradient(
+    circle at 58% 42%,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(228, 241, 252, 0.35) 48%,
+    transparent 76%
+  );
   pointer-events: none;
 }
 
-.login-aside > * {
+.login-scene {
   position: relative;
   z-index: 1;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  padding: 20px 0;
 }
 
-.aside-brand {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
+.login-window {
+  width: min(300px, 62%);
+  height: auto;
+  flex: 0 1 300px;
 }
 
-.aside-name {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.78);
+.lw-sun {
+  animation: sunDrift 9s ease-in-out infinite;
 }
 
-.aside-cat {
-  margin: 26px auto 18px;
-  width: 168px;
-  opacity: 0.96;
+.lw-beam {
+  animation: beamBreathe 9s ease-in-out infinite;
 }
 
-.aside-list {
-  list-style: none;
-  margin: auto 0 0;
-  padding: 0;
-  font-size: 12px;
-  line-height: 1.9;
-  color: rgba(255, 255, 255, 0.88);
+.lw-tail {
+  transform-origin: 204px 278px;
+  animation: tailSway 4s ease-in-out infinite;
 }
 
-.aside-list li {
+@keyframes sunDrift {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(-30px, 18px);
+  }
+}
+
+@keyframes beamBreathe {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes tailSway {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-7deg);
+  }
+}
+
+.login-day {
   position: relative;
-  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 46px;
+  padding-left: 24px;
 }
 
-.aside-list li::before {
+.login-day::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 9px;
-  width: 5px;
-  height: 5px;
+  left: 7px;
+  top: 12px;
+  bottom: 12px;
+  width: 1px;
+  background: var(--line-strong);
+}
+
+.login-day-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 14px;
+  color: var(--ink-3);
+  position: relative;
+}
+
+.login-day-row .num {
+  font-size: 17px;
+  color: var(--ink-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.login-day-row > span:last-child {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.22em;
+  font-size: 13px;
+}
+
+.login-day-dot {
+  position: absolute;
+  left: -21px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--line-strong);
+  border: 2px solid #f4f9fd;
 }
 
-.login-main {
-  padding: 38px 38px 30px;
+.login-day-row:nth-child(2) .login-day-dot {
+  animation: dotCycle 2.8s ease-in-out infinite;
 }
 
-.login-title {
-  margin: 0;
-  font-size: 19px;
+@keyframes dotCycle {
+  0%,
+  100% {
+    background: var(--line-strong);
+    box-shadow: none;
+  }
+  50% {
+    background: var(--orange);
+    box-shadow: 0 0 0 4px rgba(43, 130, 201, 0.16);
+  }
+}
+
+.login-panel {
+  display: grid;
+  place-items: center;
+  padding: 40px;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 320px;
+}
+
+.login-card h2 {
+  margin: 0 0 4px;
+  font-size: 24px;
   font-weight: 700;
-  color: var(--ink);
+  letter-spacing: 0.01em;
 }
 
-.login-desc {
-  margin: 6px 0 26px;
+.login-sub {
+  margin: 0 0 26px;
   font-size: 12px;
   color: var(--ink-3);
 }
 
 .login-field {
-  display: block;
-  margin-bottom: 15px;
+  margin-bottom: 16px;
 }
 
-.login-field span {
+.login-field label {
   display: block;
   font-size: 12px;
+  font-weight: 600;
   color: var(--ink-2);
   margin-bottom: 6px;
 }
 
 .login-field input {
   width: 100%;
-  height: 40px;
-  padding: 0 12px;
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: #fff;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--surface-soft);
+  outline: none;
   font-size: 13px;
   transition: 0.16s;
 }
 
 .login-field input:focus {
-  outline: none;
   border-color: var(--orange);
-  box-shadow: 0 0 0 3px var(--orange-soft);
+  background: #fff;
 }
 
-.login-msg {
-  margin: 0 0 12px;
-  padding: 7px 10px;
-  border-radius: 8px;
+.login-remember {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   font-size: 12px;
-  line-height: 1.6;
+  color: var(--ink-2);
+  margin-bottom: 18px;
+  cursor: pointer;
 }
 
-.login-msg.err {
-  background: var(--rose-soft);
-  color: #a63f4e;
+.login-remember input {
+  accent-color: var(--orange);
+}
+
+.login-error {
+  margin: -6px 0 14px;
+  font-size: 12px;
+  color: var(--rose);
 }
 
 .login-submit {
   width: 100%;
-  height: 42px;
-  border: 0;
-  border-radius: 10px;
+  padding: 11px;
+  border-radius: 8px;
   background: var(--orange);
   color: #fff;
   font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.5px;
-  cursor: pointer;
+  letter-spacing: 0.04em;
   transition: 0.16s;
 }
 
@@ -284,44 +436,51 @@ async function submit() {
   cursor: default;
 }
 
-.login-foot {
-  margin: 20px 0 0;
-  font-size: 11px;
-  line-height: 1.75;
-  color: var(--ink-3);
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
+.login-demo {
+  display: block;
+  margin: 18px auto 0;
+  font-size: 12px;
+  color: var(--orange-deep);
+  font-weight: 600;
 }
 
-.login-foot code {
+.login-demo:hover {
+  text-decoration: underline;
+}
+
+.login-hint {
+  margin: 14px 0 0;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.login-hint code {
   font-family: inherit;
   color: var(--ink-2);
-  background: var(--surface-soft);
-  border-radius: 4px;
-  padding: 1px 5px;
 }
 
-@media (max-width: 820px) {
-  .login-panel {
+@media (max-width: 860px) {
+  .login-screen {
+    padding: 18px;
+    align-items: start;
+    overflow: auto;
+  }
+
+  .login-layout {
     grid-template-columns: 1fr;
-    width: 100%;
-    max-width: 400px;
+    min-height: 0;
+    max-width: 420px;
+    margin: 24px auto;
   }
 
   .login-aside {
-    padding: 24px 24px 20px;
-  }
-
-  .aside-cat {
     display: none;
   }
 
-  .aside-list {
-    margin-top: 16px;
-  }
-
-  .login-main {
-    padding: 26px 24px 22px;
+  .login-panel {
+    padding: 30px 26px 26px;
   }
 }
 </style>

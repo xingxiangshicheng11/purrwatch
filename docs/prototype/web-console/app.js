@@ -1763,7 +1763,7 @@ renderPage();
   const u = document.getElementById('topUser');
   if (u) {
     let info = null;
-    try { info = JSON.parse(localStorage.getItem('pw_login') || 'null'); } catch (e) { info = null; }
+    try { info = JSON.parse(localStorage.getItem('pw_login') || sessionStorage.getItem('pw_login') || 'null'); } catch (e) { info = null; }
     const name = window.__pwUser || '';
     u.textContent = (info && info.mode === 'preview') ? name + ' · 预览' : name;
     u.title = (info && info.token) ? '已登录（token 已保存）' : '界面预览模式（未连接后台）';
@@ -1772,6 +1772,7 @@ renderPage();
   if (lo) {
     lo.addEventListener('click', () => {
       localStorage.removeItem('pw_login');
+      sessionStorage.removeItem('pw_login');
       location.replace('./login.html');
     });
   }

@@ -23,9 +23,13 @@ export class NetworkError extends Error {
   }
 }
 
+function readStored(key) {
+  return localStorage.getItem(key) || sessionStorage.getItem(key) || ''
+}
+
 function readUser() {
   try {
-    return JSON.parse(localStorage.getItem(USER_KEY) || 'null')
+    return JSON.parse(readStored(USER_KEY) || 'null')
   } catch {
     return null
   }
@@ -33,7 +37,7 @@ function readUser() {
 
 // 响应式会话，登录/退出后顶栏能立刻更新
 const session = reactive({
-  token: localStorage.getItem(TOKEN_KEY) || '',
+  token: readStored(TOKEN_KEY),
   user: readUser()
 })
 
@@ -47,17 +51,23 @@ export const auth = {
   get loggedIn() {
     return Boolean(session.token)
   },
-  save(payload) {
+  save(payload, persist = true) {
     session.token = payload.access_token || ''
     session.user = payload.user || null
-    localStorage.setItem(TOKEN_KEY, session.token)
-    localStorage.setItem(USER_KEY, JSON.stringify(session.user))
+    const store = persist ? localStorage : sessionStorage
+    const other = persist ? sessionStorage : localStorage
+    store.setItem(TOKEN_KEY, session.token)
+    store.setItem(USER_KEY, JSON.stringify(session.user))
+    other.removeItem(TOKEN_KEY)
+    other.removeItem(USER_KEY)
   },
   clear() {
     session.token = ''
     session.user = null
-    localStorage.removeItem(TOKEN_KEY)
-    localStorage.removeItem(USER_KEY)
+    for (const store of [localStorage, sessionStorage]) {
+      store.removeItem(TOKEN_KEY)
+      store.removeItem(USER_KEY)
+    }
   }
 }
 
