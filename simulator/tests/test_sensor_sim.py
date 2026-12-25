@@ -22,6 +22,38 @@ def test_build_payload_contract_fields():
     assert isinstance(payload["ts_ms"], int)
 
 
+def test_build_payload_smoke_fields_optional():
+    normal = sim.build_payload("bowls-01", 380.0, 1250.0, 24.5, 52.0, "normal")
+    assert "smoke_mv" not in normal
+    assert "smoke_alarm" not in normal
+
+    smoke = sim.build_payload(
+        "smoke-01",
+        0.0,
+        0.0,
+        24.5,
+        52.0,
+        "normal",
+        smoke_mv=1800.04,
+        smoke_alarm=True,
+    )
+    assert smoke["smoke_mv"] == 1800.0
+    assert smoke["smoke_alarm"] is True
+
+    smoke_only = sim.build_payload(
+        "smoke-01",
+        0.0,
+        0.0,
+        24.5,
+        52.0,
+        "normal",
+        smoke_mv=86.0,
+        smoke_alarm=False,
+        smoke_only=True,
+    )
+    assert set(smoke_only) == {"node_id", "ts_ms", "sampling_mode", "smoke_mv", "smoke_alarm"}
+
+
 def test_build_status_payload():
     online = sim.build_status_payload("bowls-01", True)
     offline = sim.build_status_payload("bowls-01", False)

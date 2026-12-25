@@ -78,6 +78,73 @@ def _broadcast_alert(alert: Alert) -> None:
     )
 
 
+def _handle_smoke_alarm(
+    db: Session,
+    reading: SensorReading,
+    owner_id: int,
+    settings: dict[str, Any],
+    ts_ms: int,
+) -> None:
+    threshold = float(settings.get("smoke_mv_threshold", 1500.0))
+    high_voltage = reading.smoke_mv is not None and reading.smoke_mv >= threshold
+    if not (reading.smoke_alarm is True or high_voltage):
+        return
+    source = f"传感器节点 {reading.node_id}"
+    if _alert_exists(db, "烟雾异常", ts_ms - 60_000, source=source):
+        return
+    camera = (
+        db.query(Camera)
+        .filter(Camera.owner_id == owner_id)
+        .order_by(Camera.created_ts_ms.asc(), Camera.id.asc())
+        .first()
+    )
+    now = _now_ms()
+    event = None
+    if camera is not None:
+        event = Event(
+            id=f"evt-smoke-{uuid.uuid4().hex[:10]}",
+            owner_id=owner_id,
+            camera_id=camera.id,
+            event_type="anomaly_smoke",
+            category="anomaly",
+            cat_id=None,
+            identity="uncertain",
+            confidence=1.0,
+            start_ts_ms=ts_ms,
+            end_ts_ms=ts_ms,
+            weight_change_g=None,
+            clip_path=None,
+            meta={
+                "source": "smoke_sensor",
+                "node_id": reading.node_id,
+                "smoke_mv": reading.smoke_mv,
+                "smoke_alarm": reading.smoke_alarm,
+                "threshold_mv": threshold,
+            },
+            created_ts_ms=now,
+        )
+        db.add(event)
+    detail = (
+        f"烟雾读数 {reading.smoke_mv}mV（阈值 {threshold}mV）" if reading.smoke_mv is not None else "设备上报烟雾报警"
+    )
+    alert = Alert(
+        owner_id=owner_id,
+        event_id=event.id if event is not None else None,
+        level="critical",
+        title="烟雾异常",
+        message=f"{source}：检测到烟雾异常，{detail}",
+        created_ts_ms=ts_ms,
+        read=False,
+    )
+    db.add(alert)
+    db.commit()
+    if event is not None:
+        db.refresh(event)
+        _broadcast_event(event)
+    db.refresh(alert)
+    _broadcast_alert(alert)
+
+
 def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorReading]:
     now = _now_ms()
     node_id = str(payload.get("node_id") or "bowls-01")
@@ -101,6 +168,18 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorRea
         pir_motion = raw_pir
     elif isinstance(raw_pir, (int, float)) and raw_pir in (0, 1):
         pir_motion = bool(raw_pir)
+    raw_smoke_alarm = payload.get("smoke_alarm")
+    smoke_alarm = None
+    if isinstance(raw_smoke_alarm, bool):
+        smoke_alarm = raw_smoke_alarm
+    elif isinstance(raw_smoke_alarm, (int, float)) and raw_smoke_alarm in (0, 1):
+        smoke_alarm = bool(raw_smoke_alarm)
+    raw_smoke_mv = payload.get("smoke_mv")
+    smoke_mv = None
+    if isinstance(raw_smoke_mv, (int, float)) and not isinstance(raw_smoke_mv, bool):
+        parsed_smoke_mv = float(raw_smoke_mv)
+        if math.isfinite(parsed_smoke_mv):
+            smoke_mv = round(parsed_smoke_mv, 1)
     reading = SensorReading(
         owner_id=owner_id,
         node_id=node_id,
@@ -111,6 +190,8 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorRea
         humidity=payload.get("humidity"),
         illuminance=payload.get("illuminance"),
         pir_motion=pir_motion,
+        smoke_mv=smoke_mv,
+        smoke_alarm=smoke_alarm,
         sampling_mode=str(payload.get("sampling_mode") or "normal"),
     )
     db.add(reading)
@@ -181,6 +262,8 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorRea
         for alert in alerts:
             db.refresh(alert)
             _broadcast_alert(alert)
+
+    _handle_smoke_alarm(db, reading, owner_id, settings, ts_ms)
 
     activity_count = (
         db.query(ActivityRecord)

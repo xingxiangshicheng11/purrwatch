@@ -87,12 +87,25 @@ npm run dev
 # 传感器节点：食盆/水盆重量、温湿度
 python simulator\sensor_sim.py --node-id bowls-01 --count 0
 
+# 烟感节点：先登录并创建 smoke-01 节点后，模拟 MQ-2 电压或报警
+python simulator\sensor_sim.py --node-id smoke-01 --smoke-mv 1800 --smoke-only --count 0
+
 # 智能设备：空调/风扇/加湿器/出粮器，接收指令并回 ack
 python simulator\virtual_devices.py
 
 # AI 事件：进食、饮水、禁区、多猫、异常
 python simulator\ai_event_sim.py --scenario feed
 ```
+
+烟感节点创建示例（先登录获取 `access_token`，接口需带 `Authorization: Bearer <token>`）：
+
+```powershell
+Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/sensor-nodes `
+  -Headers @{ Authorization = "Bearer <token>" } -ContentType "application/json" `
+  -Body '{"node_id":"smoke-01","name":"客厅烟感","location":"客厅"}'
+```
+
+`smoke_mv` 超过用户设置 `smoke_mv_threshold`（默认 1500 mV）或 `smoke_alarm=true` 时，后台生成 critical“烟雾异常”告警，并在当前用户第一路摄像头回放时间轴生成 `anomaly_smoke` 自动标记。
 
 ### 1.4 验证部署成功
 

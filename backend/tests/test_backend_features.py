@@ -84,6 +84,7 @@ def test_settings_and_roi(client):
         "offline_threshold_s",
         "recording_retention_days",
         "recording_bitrate_limit_mbps",
+        "smoke_mv_threshold",
     ):
         assert key in values
 

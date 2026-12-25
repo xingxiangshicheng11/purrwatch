@@ -102,6 +102,21 @@ export const events = [
     clip_path: 'storage/clips/evt-demo-0005.mp4',
     meta: { zone: 'water' },
     created_ts_ms: now
+  },
+  {
+    id: 'evt-demo-0006',
+    camera_id: 'cam_bowls',
+    event_type: 'anomaly_smoke',
+    category: 'anomaly',
+    cat_id: null,
+    identity: 'uncertain',
+    confidence: 1.0,
+    start_ts_ms: now - 12 * 60 * 1000,
+    end_ts_ms: now - 12 * 60 * 1000,
+    weight_change_g: null,
+    clip_path: null,
+    meta: { source: 'smoke_sensor', node_id: 'smoke-01', smoke_mv: 1800.0, threshold_mv: 1500.0 },
+    created_ts_ms: now
   }
 ]
 
@@ -113,6 +128,8 @@ export const latestTelemetry = {
   water_g: 1250.0,
   temp_c: 24.6,
   humidity: 52.0,
+  smoke_mv: 86.0,
+  smoke_alarm: false,
   sampling_mode: 'normal'
 }
 

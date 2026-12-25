@@ -50,7 +50,12 @@ EXTRA_COLUMNS: dict[str, dict[str, str]] = {
     },
     "cameras": {"last_seen_ts_ms": "INTEGER"},
     "sensor_nodes": {"name": "TEXT", "location": "TEXT"},
-    "sensor_readings": {"illuminance": "REAL", "pir_motion": "INTEGER"},
+    "sensor_readings": {
+        "illuminance": "REAL",
+        "pir_motion": "INTEGER",
+        "smoke_mv": "REAL",
+        "smoke_alarm": "INTEGER",
+    },
 }
 
 

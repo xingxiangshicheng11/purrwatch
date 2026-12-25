@@ -155,7 +155,9 @@
 | GET | `/api/telemetry/latest` | 当前用户最新一条传感器数据 |
 | GET | `/api/telemetry/series?hours=24` | 当前用户历史曲线数据 |
 
-遥测字段：`node_id`、`ts_ms`、`food_g`、`water_g`、`temp_c`、`humidity`、`illuminance`（光照，可空）、`pir_motion`（人体活动，可空）、`sampling_mode`。
+遥测字段：`node_id`、`ts_ms`、`food_g`、`water_g`、`temp_c`、`humidity`、`illuminance`（光照，可空）、`pir_motion`（人体活动，可空）、`smoke_mv`（烟感 MQ-2 ADC 电压 mV，可空）、`smoke_alarm`（烟感设备侧报警布尔值，可空）、`sampling_mode`。
+
+烟感异常约定：烟感节点上报 `smoke_alarm=true` 或 `smoke_mv >= smoke_mv_threshold`（默认 `1500` mV，可按用户设置修改）时，后台生成 `critical` 告警“烟雾异常”，并生成 `event_type=anomaly_smoke`、`category=anomaly` 的事件，关联当前用户第一路摄像头（无摄像头时仅生成告警），`cat_id=null`、`identity=uncertain`、`clip_path=null`，`meta` 包含 `source=smoke_sensor`、`node_id`、`smoke_mv`、`smoke_alarm`、`threshold_mv`；事件可在回放时间轴自动显示“烟雾异常”标记。同一烟感节点 60 秒内重复烟雾读数去重，不重复生成告警和事件。
 
 ## 录像与回放
 
@@ -253,8 +255,8 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/settings` | 获取当前用户的提醒阈值、设备离线阈值、指令 ack 超时阈值、录像保留天数（默认 7 天）、码率上限等设置 |
-| PUT / PATCH | `/api/settings` | 修改设置（温湿度范围、食水低重量提醒值、设备离线阈值、指令 ack 超时阈值、录像保留天数与码率上限等） |
+| GET | `/api/settings` | 获取当前用户的提醒阈值、设备离线阈值、指令 ack 超时阈值、录像保留天数（默认 7 天）、码率上限、烟感电压阈值 `smoke_mv_threshold`（默认 1500 mV）等设置 |
+| PUT / PATCH | `/api/settings` | 修改设置（温湿度范围、食水低重量提醒值、设备离线阈值、指令 ack 超时阈值、录像保留天数、码率上限、烟感电压阈值等） |
 | GET | `/api/settings/roi?camera_id=` | 获取指定摄像头的食盆/水盆/禁区 ROI 配置 |
 | PUT | `/api/settings/roi` | 保存 ROI 配置；持久化成功后向 `pet/ai/{camera_id}/config/roi` 发布最新 ROI，MQTT 发布失败不影响保存；AI 也可轮询 `GET /api/settings/roi` 刷新 |
 
@@ -311,4 +313,4 @@ ROI 配置示例：
 - 前端开发服务器通过 Vite 代理访问 `/api` 与 `/ws`
 - 首版摄像头为 1 路；`hls_url` 由 MediaMTX 提供；第 2～3 路与 5 口交换机作为后续扩展
 - 告警仅在 Web 页面打开时通过 WebSocket 展示，不做手机 App、小程序或锁屏推送；环境阈值告警去重按“告警标题 + 传感器节点”区分，水盆倾倒告警去重按摄像头区分，避免多节点/多摄像头互相吞告警
-- 首版不做主机断电主动提醒（仅设备离线/网络断开检测）；漏水/烟雾传感器首版不采购、不实现，保留扩展接口
+- 首版不做主机断电主动提醒（仅设备离线/网络断开检测）；烟雾传感器已纳入第一版（烟感遥测 `smoke_mv`/`smoke_alarm` → critical 告警“烟雾异常” + `anomaly_smoke` 回放标记）；漏水传感器首版不实现，保留扩展接口
