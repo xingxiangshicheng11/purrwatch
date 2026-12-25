@@ -48,3 +48,4 @@ ai-service/assets/**/*.jpg
 ai-service/assets/**/*.jpeg
 ai-service/assets/**/*.png
 ai-service/outputs/
+ai-service/configs/*.bak.*

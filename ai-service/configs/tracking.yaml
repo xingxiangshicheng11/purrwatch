@@ -1,0 +1,34 @@
+# ============================================================
+# PurrWatch 独立视频检测跟踪配置（YOLO26n + ByteTrack）
+# 相对路径以 ai-service/ 目录为基准；也可直接使用绝对路径。
+# 本配置仅用于检测、跟踪与可视化，不启用 ROI / 进食饮水 / 个体识别 / MQTT。
+# ============================================================
+
+# 当前 COCO 训练得到的 YOLO26n 猫检测权重（不要复制权重）
+model_path: "E:/English file/pet visual model/runs/cat_detection/yolo26n_coco/weights/best.pt"
+
+# GPU: 0 / cuda / cuda:N；CPU: cpu
+device: 0
+
+# 当前模型 nc=1，names={0: 'cat'}，类别 ID 必须为 0
+classes: [0]
+
+conf: 0.35
+iou: 0.7
+imgsz: 640
+
+# 先使用现有单猫测试视频（位于备份素材目录，未移动原文件）
+source_video: "E:/English file/pet visual model/_ai_work_backup/ai-service/assets/videos/Black and white cat.mp4"
+output_video: "outputs/tracking/black_and_white_cat_tracked.mp4"
+
+# 必须显式指定 ByteTrack；Ultralytics 8.4 默认 tracker 不是 ByteTrack
+tracker: "bytetrack.yaml"
+
+# 实时窗口（P 暂停/继续，Q 退出）；保存视频由 save 控制
+show: true
+save: true
+
+# 可视化选项
+line_width: 2
+show_fps: true
+show_frame_index: true

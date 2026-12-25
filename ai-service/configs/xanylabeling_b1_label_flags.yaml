@@ -1,0 +1,28 @@
+# PurrWatch Stage B1.1：X-AnyLabeling v4.3.5 的 shape 级 Label Flags 配置
+# 用法：X-AnyLabeling → Upload → Label Flags → 选择本文件
+# 格式依据 v4.3.5 官方示例 label_flags.yaml 与 label_dialog.py：
+#   {标签正则: [flag 名称, ...]}，每个 flag 在 Label 对话框显示为复选框，
+#   保存到原生 JSON 的 shapes[].flags（布尔值）。
+# 键使用 "cat"（官方按 re.match 匹配标签；也会被 Upload → Label Flags 当作标签名创建/匹配）。
+# visibility 组保持单选（4 选 1）。
+# occluded_by 组支持多个真实外部遮挡来源（可多选多只猫和/或 other 的组合）；
+#   none 与 unknown 只能单独勾选，不能与任何其他来源同时勾选；禁止指向自身。
+# 注意：Image Flags（帧级遮挡等级 occlusion_*）仍由 xanylabeling_b1_image_flags.txt 提供且保持单选。
+cat:
+  # visibility 组（4 选 1，单选）
+  - visibility_visible
+  - visibility_partial
+  - visibility_heavy
+  - visibility_unknown
+  # occluded_by 组（可多选真实外部来源；none/unknown 只能单独使用）
+  - occluded_by_none
+  - occluded_by_cat_01
+  - occluded_by_cat_02
+  - occluded_by_cat_03
+  - occluded_by_cat_04
+  - occluded_by_cat_05
+  - occluded_by_cat_06
+  - occluded_by_cat_07
+  - occluded_by_cat_08
+  - occluded_by_other
+  - occluded_by_unknown

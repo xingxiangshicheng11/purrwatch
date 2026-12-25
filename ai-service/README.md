@@ -112,11 +112,15 @@ ai-service/
 │  ├─ publisher.py    # MQTT / JSONL 输出
 │  ├─ visualize.py    # 标注视频
 │  ├─ pipeline.py     # 主流水线编排
+│  ├─ video_reader.py # 独立跟踪：本地视频（MP4/AVI）逐帧读取
+│  ├─ tracker.py      # 独立跟踪：Ultralytics ByteTrack 封装
+│  ├─ visualizer.py   # 独立跟踪：检测框 / Track ID / 帧号 / FPS / 输出视频
+│  ├─ tracking_main.py # 独立跟踪：命令行入口（不影响 app/main.py）
 │  └─ demo.py         # 原契约样例脚本（保留）
-├─ configs/           # cam_bowls.yaml / cam_living.yaml / README.md
+├─ configs/           # cam_bowls.yaml / cam_living.yaml / tracking.yaml / README.md
 ├─ assets/            # 素材目录结构与 clips_index.csv（大文件不入库）
 ├─ weights/           # 模型权重（不入库）
-├─ tests/             # pytest 单元测试（56 条）
+├─ tests/             # pytest 单元测试（111 条）
 ├─ outputs/           # 运行输出（不入库）
 ├─ requirements-heavy.txt
 └─ requirements-dev.txt
@@ -129,7 +133,45 @@ ai-service/
 python -m pytest tests -q
 ```
 
-覆盖：配置解析与非法配置、多边形/锚点、区域状态机（确认、宽限、遮挡、丢失、共享、结束 flush）、异常规则（4 条规则、冷却、轨迹重获）、消息体契约字段与 event_id、身份识别降级、以及用假检测器驱动的端到端流水线（区域事件 + 进食候选 + EOS 收尾）。
+覆盖：配置解析与非法配置、多边形/锚点、区域状态机（确认、宽限、遮挡、丢失、共享、结束 flush）、异常规则（4 条规则、冷却、轨迹重获）、消息体契约字段与 event_id、身份识别降级、以及用假检测器驱动的端到端流水线（区域事件 + 进食候选 + EOS 收尾）。独立视频跟踪部分另有 `test_video_reader.py`、`test_detector.py`、`test_tracker.py`、`test_visualizer.py`、`test_tracking_main.py`。
+
+## 独立视频检测跟踪（YOLO26n + ByteTrack）
+
+独立跟踪入口只做本地视频逐帧检测、ByteTrack 跟踪、可视化与视频保存，不涉及 ROI、进食饮水识别、个体识别或 MQTT，也不会修改原有 `app/main.py` 主服务。当前使用 COCO 训练的 YOLO26n 单类别猫检测权重（`nc=1`、`names={0: 'cat'}`、`classes=[0]`），不复制权重，配置文件直接引用工作区已有 `best.pt`。
+
+ByteTrack 的关联匹配依赖 `lap==0.5.14`（已固定写入 `requirements-heavy.txt`，并已安装到 `purrwatch` 环境；无需升级 torch / CUDA / Ultralytics / OpenCV）。
+
+配置文件：`configs/tracking.yaml`。字段包括 `model_path`、`device`、`classes`、`conf`、`iou`、`imgsz`、`source_video`、`output_video`、`tracker`、`show`、`save`、`line_width`、`show_fps`、`show_frame_index`；相对路径以 `ai-service/` 为基准。默认输入为单猫测试视频 `E:\English file\pet visual model\_ai_work_backup\ai-service\assets\videos\Black and white cat.mp4`（原文件未移动），输出到 `outputs/tracking/black_and_white_cat_tracked.mp4`。
+
+在 `ai-service/` 目录执行：
+
+```powershell
+# 1) 实时窗口 + 保存视频（默认配置；窗口内按 P 暂停/继续，按 Q 退出，视频结束自动退出）
+E:\miniconda3\envs\purrwatch\python.exe -m app.tracking_main --config configs\tracking.yaml
+
+# 2) 无窗口自动运行并保存视频（适合批量/CI 验证）
+E:\miniconda3\envs\purrwatch\python.exe -m app.tracking_main --config configs\tracking.yaml --no-show
+
+# 3) 多猫视频验证（覆盖输入与输出路径）
+E:\miniconda3\envs\purrwatch\python.exe -m app.tracking_main --config configs\tracking.yaml --no-show --source "E:\English file\pet visual model\_ai_work_backup\ai-service\assets\videos\Multiple cats.mp4" --output outputs\tracking\multiple_cats_tracked.mp4
+
+# 4) CPU 推理或调试前 N 帧
+E:\miniconda3\envs\purrwatch\python.exe -m app.tracking_main --config configs\tracking.yaml --no-show --device cpu --max-frames 30
+```
+
+常用参数：
+
+| 参数 | 说明 |
+|---|---|
+| `--config PATH` | `tracking.yaml` 路径，默认 `configs/tracking.yaml` |
+| `--source PATH` | 覆盖配置中的 `source_video`（相对路径以 `ai-service/` 为基准） |
+| `--output PATH` | 覆盖配置中的 `output_video`（相对路径以 `ai-service/` 为基准） |
+| `--device` | 覆盖配置中的 `device`：`0` / `cuda` / `cuda:N` / `cpu` |
+| `--no-show` | 关闭实时窗口（仅按配置保存视频） |
+| `--no-save` | 不保存输出视频（仍可实时显示） |
+| `--max-frames N` | 最多处理 N 帧（调试用） |
+
+运行结果：标准输出打印一次运行统计 JSON（处理帧数、写出帧数、检测总数、按帧统计的 Track ID、平均 FPS、是否用户 Q 退出等）；错误输出到 `stderr`，配置/视频/权重错误返回码为 `2`。窗口标注包含检测框、`cat` 类别、置信度、`Track ID`、当前帧号与 FPS，`line_width` 可配置。注意 `Track ID` 只保证单次运行内的短期跟踪，不是永久身份；遮挡、漏检后可能发生 ID 切换或新建，这是可接受的跟踪现象。
 
 ## 处理逻辑要点
 
