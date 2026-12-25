@@ -55,5 +55,9 @@ def update_settings(
 
 def ensure_default_settings(db: Session, now_ms: int, user_id: int | None = None) -> None:
     key = _settings_key(user_id)
+    # Session 关闭了 autoflush，pending 的 AppSetting 用 db.get 查不到；
+    # 先 flush 再查，避免同一 key 被插入两次触发 UNIQUE 约束
+    db.flush()
     if db.get(AppSetting, key) is None:
         db.add(AppSetting(key=key, value=dict(DEFAULT_SETTINGS), updated_ts_ms=now_ms))
+        db.flush()
