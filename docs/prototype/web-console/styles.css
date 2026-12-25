@@ -938,7 +938,7 @@ svg { display: block; }
 /* ===== 告警头列对齐（异常/时间竖排对齐） ===== */
 .alert-head {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 58px 88px 104px auto;
+  grid-template-columns: 20px minmax(0, 1fr) 88px auto 62px auto;
   align-items: start;
   gap: 10px;
 }
@@ -947,9 +947,8 @@ svg { display: block; }
 .alert-head .chip-ghost { visibility: hidden; }
 .alert-head .alert-time { text-align: right; white-space: nowrap; }
 @media (max-width: 1180px) {
-  .alert-head { grid-template-columns: 20px minmax(0, 1fr) 58px 96px auto; }
+  .alert-head { grid-template-columns: 20px minmax(0, 1fr) auto 62px auto; }
   .alert-head .chip-ghost { display: none; }
-  .alert-head .alert-time { grid-column: 4; }
 }
 
 /* ===== 历史与活动记录 ===== */

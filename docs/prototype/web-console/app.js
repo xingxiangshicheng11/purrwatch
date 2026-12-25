@@ -1004,9 +1004,9 @@ renderers.alerts = () => {
           <div class="alert-head">
             <span class="alert-ico">${e.type === '进食' ? '🍚' : e.type === '饮水' ? '💧' : '⚠️'}</span>
             <h3>${esc(e.title || e.type)}</h3>
-            <span class="chip ${MARK_TYPES[e.type]}">${e.type}</span>
             ${e.identity === '不确定' ? '<span class="chip chip-amber">身份不确定</span>' : '<span class="chip-ghost"></span>'}
             <span class="alert-time num">${e.time}${e.read ? '' : ' · 未读'}</span>
+            <span class="chip ${MARK_TYPES[e.type]}">${e.type}</span>
             <div class="alert-actions">
               <button class="btn btn-soft btn-sm" data-action="event-detail" data-id="${e.id}">详情</button>
               <button class="btn btn-soft btn-sm" data-action="open-event" data-id="${e.id}">回放 ${I.arrow}</button>
