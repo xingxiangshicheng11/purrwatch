@@ -23,17 +23,35 @@ def _log(node_id: str, message: str) -> None:
 
 
 def build_payload(
-    node_id: str, food_g: float, water_g: float, temp_c: float, humidity: float, sampling_mode: str
+    node_id: str,
+    food_g: float,
+    water_g: float,
+    temp_c: float,
+    humidity: float,
+    sampling_mode: str,
+    smoke_mv: float | None = None,
+    smoke_alarm: bool | None = None,
+    smoke_only: bool = False,
 ) -> dict:
-    return {
+    payload = {
         "node_id": node_id,
         "ts_ms": _now_ms(),
-        "food_g": round(food_g, 1),
-        "water_g": round(water_g, 1),
-        "temp_c": round(temp_c, 1),
-        "humidity": round(humidity, 1),
         "sampling_mode": sampling_mode,
     }
+    if not smoke_only:
+        payload.update(
+            {
+                "food_g": round(food_g, 1),
+                "water_g": round(water_g, 1),
+                "temp_c": round(temp_c, 1),
+                "humidity": round(humidity, 1),
+            }
+        )
+    if smoke_mv is not None:
+        payload["smoke_mv"] = round(float(smoke_mv), 1)
+    if smoke_alarm is not None:
+        payload["smoke_alarm"] = bool(smoke_alarm)
+    return payload
 
 
 def build_status_payload(node_id: str, online: bool) -> dict:
@@ -154,13 +172,30 @@ class TelemetryState:
         self.humidity = min(100.0, self.humidity + 0.2 * dt)
 
 
-def run_dry(node_id: str, count: int, interval: float) -> None:
+def run_dry(
+    node_id: str,
+    count: int,
+    interval: float,
+    smoke_mv: float | None = None,
+    smoke_alarm: bool | None = None,
+    smoke_only: bool = False,
+) -> None:
     food = 380.0
     water = 1250.0
     temp = 24.5
     humidity = 52.0
     for i in range(count):
-        payload = build_payload(node_id, food, water, temp, humidity, "normal")
+        payload = build_payload(
+            node_id,
+            food,
+            water,
+            temp,
+            humidity,
+            "normal",
+            smoke_mv=smoke_mv,
+            smoke_alarm=smoke_alarm,
+            smoke_only=smoke_only,
+        )
         print(json.dumps(payload, ensure_ascii=False))
         food = max(0.0, food - 1.5)
         water = max(0.0, water - 2.0)
@@ -184,6 +219,9 @@ def run_mqtt(
     run_seconds: float = 0.0,
     simulate_crash_after: int = 0,
     max_focus_duration_s: float = MAX_FOCUS_DURATION_S,
+    smoke_mv: float | None = None,
+    smoke_alarm: bool | None = None,
+    smoke_only: bool = False,
 ) -> None:
     """Run one simulated sensor node against an MQTT broker.
 
@@ -322,6 +360,9 @@ def run_mqtt(
                         state.temp_c,
                         state.humidity,
                         snapshot.mode,
+                        smoke_mv=smoke_mv,
+                        smoke_alarm=smoke_alarm,
+                        smoke_only=smoke_only,
                     )
                     client.publish(
                         topics["telemetry"],
@@ -411,14 +452,38 @@ def main() -> None:
         default=0,
         help="number of telemetry messages; 0 means unlimited (or 1 in --dry-run)",
     )
+    parser.add_argument(
+        "--smoke-mv",
+        type=_non_negative_float,
+        default=None,
+        help="optional MQ-2 ADC voltage reading in mV for a smoke sensor node",
+    )
+    parser.add_argument(
+        "--smoke-alarm",
+        action="store_true",
+        help="optional device-side smoke alarm flag for a smoke sensor node",
+    )
+    parser.add_argument(
+        "--smoke-only",
+        action="store_true",
+        help="only publish node_id/ts_ms/sampling_mode and optional smoke fields",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
     if not 1 <= args.keepalive <= 65535:
         parser.error("--keepalive must be between 1 and 65535")
 
+    smoke_alarm = True if args.smoke_alarm else None
     if args.dry_run:
-        run_dry(args.node_id, args.count if args.count > 0 else 1, args.interval)
+        run_dry(
+            args.node_id,
+            args.count if args.count > 0 else 1,
+            args.interval,
+            smoke_mv=args.smoke_mv,
+            smoke_alarm=smoke_alarm,
+            smoke_only=args.smoke_only,
+        )
         return
 
     try:
@@ -435,6 +500,9 @@ def main() -> None:
             run_seconds=args.run_seconds,
             simulate_crash_after=args.simulate_crash_after,
             max_focus_duration_s=args.max_focus_duration,
+            smoke_mv=args.smoke_mv,
+            smoke_alarm=smoke_alarm,
+            smoke_only=args.smoke_only,
         )
     except Exception as exc:
         print(json.dumps({"error": str(exc), "hint": "start Mosquitto or use --dry-run"}, ensure_ascii=False))

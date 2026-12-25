@@ -104,6 +104,20 @@ python simulator\sensor_sim.py --node-id bowls-01 --count 2 --dry-run
 {"node_id": "bowls-01", "ts_ms": 1798080031958, "food_g": 378.5, "water_g": 1248.0, "temp_c": 24.6, "humidity": 52.2, "sampling_mode": "normal"}
 ```
 
+烟感节点只发烟感字段时加 `--smoke-only`（`smoke_mv` 超过用户设置 `smoke_mv_threshold` 默认 1500 mV，或 `smoke_alarm=true` 时后台生成 critical“烟雾异常”告警和回放 `anomaly_smoke` 标记）：
+
+```powershell
+python simulator\sensor_sim.py --node-id smoke-01 --smoke-mv 1800 --smoke-only --count 2 --dry-run
+python simulator\sensor_sim.py --node-id smoke-01 --smoke-mv 1800 --smoke-only --count 0
+python simulator\sensor_sim.py --node-id smoke-01 --smoke-alarm --smoke-only --count 0
+```
+
+实测烟感 `--dry-run` 输出：
+
+```json
+{"node_id": "smoke-01", "ts_ms": 1798160153077, "sampling_mode": "normal", "smoke_mv": 1800.0}
+```
+
 ## 6. 模拟后台下发“重点采样”
 
 终端 4，手动发一条 `focus` 指令（让节点 5 秒内提高上报频率）：
@@ -129,6 +143,9 @@ D:\Mosquitto\mosquitto_pub.exe -h 127.0.0.1 -t "pet/sensor/bowls-01/cmd/sampling
 | `--run-seconds` | `0` | 跑指定秒数后正常退出，`0` 不限 |
 | `--simulate-crash-after` | `0` | 发 N 条后强退，测 LWT 遗嘱离线 |
 | `--max-focus-duration` | `300` | `duration_s` 上限（秒） |
+| `--smoke-mv` | 不发送 | 烟感 MQ-2 ADC 电压（mV），超阈值触发烟雾异常 |
+| `--smoke-alarm` | 关闭 | 上报设备侧烟雾报警 `smoke_alarm=true` |
+| `--smoke-only` | 关闭 | 仅发送 `node_id`/`ts_ms`/`sampling_mode` 与烟感字段，适合烟感节点 |
 | `--dry-run` | 关闭 | 不连 Broker，只打印 JSON |
 
 ## 8. 常见报错对照

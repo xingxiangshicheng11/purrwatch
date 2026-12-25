@@ -294,7 +294,9 @@ const EVENTS = [
   { id: 'e7', title: '疑似长时间未检测到猫', time: '15:35', sec: 56100, type: '异常', cat: null, identity: '不适用', conf: 0.62, tag: '画面无猫',
     weight: '—', desc: '15:00–15:35 画面中未检测到猫，仅记录，不作为任何健康结论', read: false, clip: 'e7.mp4', dur: '0:51' },
   { id: 'e8', title: '摄像头离线 14 分钟', time: '12:41', sec: 45660, type: '异常', cat: null, identity: '不适用', conf: 0.9, tag: '录像缺口',
-    weight: '—', desc: '12:38–12:52 MediaMTX 重启，该时段无录像', read: true, clip: null, dur: null }
+    weight: '—', desc: '12:38–12:52 MediaMTX 重启，该时段无录像', read: true, clip: null, dur: null },
+  { id: 'e9', title: '烟雾异常', time: '15:20', sec: 55200, type: '异常', cat: null, identity: '不适用', conf: 1.0, tag: '烟雾报警',
+    weight: '—', desc: '烟感节点 smoke-01 上报烟雾读数 1800 mV（阈值 1500 mV），自动生成 critical 告警并标记回放', read: false, clip: null, dur: null }
 ];
 
 const MARK_TYPES = { '全部': 'chip-gray', '进食': 'chip-orange', '饮水': 'chip-blue', '异常': 'chip-rose' };
@@ -1027,7 +1029,7 @@ renderers.alerts = () => {
 
       <div>
         ${fold('prefs', '提醒项', '只留下你真正在意的', `${prefs.map(([k, title, desc]) => `<div class="switch-row"><div><strong>${title}</strong><span>${desc}</span></div><button class="switch ${state.prefs[k] ? 'on' : ''}" data-action="pref" data-key="${k}" aria-label="${title}"></button></div>`).join('')}
-        <p class="fold-foot">断网/离线会自动重连并补记事件；漏水、烟雾传感器首版不采购、不实现，仅保留扩展接口。</p>`)}
+        <p class="fold-foot">断网/离线会自动重连并补记事件；烟感已纳入第一版（烟雾异常触发 critical 告警并自动标记回放时间轴）；漏水传感器首版不实现，仅保留扩展接口。</p>`)}
       </div>
     </div>
   </div>`;

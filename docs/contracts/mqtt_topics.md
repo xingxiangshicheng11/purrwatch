@@ -8,7 +8,7 @@
 
 | 主题 | 方向 | 说明 |
 |---|---|---|
-| `pet/sensor/{node}/telemetry` | ESP32 → 后台 | 重量、温湿度与采样模式遥测 |
+| `pet/sensor/{node}/telemetry` | ESP32/节点 → 后台 | 重量、温湿度、烟感电压/报警与采样模式遥测 |
 | `pet/sensor/{node}/status` | ESP32 → 后台 | 在线/离线心跳，LWT 检测异常离线 |
 | `pet/sensor/{node}/cmd/sampling` | 后台 → ESP32 | 采样模式指令 |
 | `pet/ai/{camera}/zone` | AI → 后台 | 猫进入/离开区域事件 |
@@ -39,6 +39,20 @@
 - 平时约 1Hz 上传；重点采样 5～10Hz
 - `food_g`、`water_g`：未接入对应称重传感器的节点（如仅带温湿度的 `env-01`）上报 `null`，后台按可空字段处理
 - `illuminance`（光照强度）、`pir_motion`（人体/热源活动）为可选字段，可空；由 IA1/IS1 等扩展板提供时后台可用于自动规则指标
+- `smoke_mv`（烟感 MQ-2 ADC 电压 mV）、`smoke_alarm`（设备侧报警布尔值）为可选字段，可空；烟感节点可使用独立 `node_id`（如 `smoke-01`），只上报 `node_id`/`ts_ms`/`sampling_mode` 与烟感字段
+- 烟感示例：
+
+```json
+{
+  "node_id": "smoke-01",
+  "ts_ms": 1797840000000,
+  "smoke_mv": 1800.0,
+  "smoke_alarm": true,
+  "sampling_mode": "normal"
+}
+```
+
+- 烟感触发条件：`smoke_alarm=true` 或 `smoke_mv >= smoke_mv_threshold`（默认 1500 mV）；后台生成 critical“烟雾异常”告警和 `anomaly_smoke` 事件（关联用户第一路摄像头，供回放时间轴自动标记），同节点 60 秒内去重
 - 超出当前称重能力范围的可选测量字段（如光照、红外等）需先同步契约后再扩展，后台应忽略未知字段
 
 ## sensor status

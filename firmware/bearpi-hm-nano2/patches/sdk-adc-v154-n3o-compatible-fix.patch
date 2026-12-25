@@ -1,0 +1,350 @@
+diff --git a/device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/src/hal_iot_adc.c b/device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/src/hal_iot_adc.c
+index a749a67..ca74640 100755
+--- a/device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/src/hal_iot_adc.c
++++ b/device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/src/hal_iot_adc.c
+@@ -13,55 +13,92 @@
+  * limitations under the License.
+  */
+ 
++#include <stddef.h>
++#include "cmsis_os2.h"
+ #include "adc.h"
+ #include "adc_porting.h"
+ #include "iot_adc.h"
+ #include "iot_errno.h"
+ 
++#if !defined(CONFIG_ADC_SUPPORT_AUTO_SCAN)
++errcode_t uapi_adc_auto_scan_ch_enable(uint8_t channel, adc_scan_config_t config,
++                                       adc_callback_t callback);
++errcode_t uapi_adc_auto_scan_ch_disable(uint8_t channel);
++#endif
++
++#define ADC_READ_TIMEOUT_LOOPS 20U
++#define ADC_CALLBACK_MAX_SAMPLES 2U
++
+ uint32_t g_ch_out_data_flag = 0;
+ uint32_t g_ch_out_data[128];
+ uint32_t g_ch_out;
++static unsigned int g_adc_read_status = IOT_FAILURE;
+ 
+-void test_adc_callback(uint8_t ch, uint32_t *buffer, uint32_t length, bool *next)
+-{ 
+-    (void)next;
+-    g_ch_out = 0;
+-    if (length == 1 )
+-    {
+-        g_ch_out = 0;
+-    }else{
+-        for (uint32_t i = 1; i < length; i++) {
+-            // printf("channel: %d, voltage: %dmv\r\n", ch, buffer[i]);
+-            g_ch_out += buffer[i];
+-        }
+-        g_ch_out = g_ch_out / (length - 1);
+-    }
+-    g_ch_out_data_flag = 1;
+-}
++void test_adc_callback(uint8_t ch, uint32_t *buffer, uint32_t length, bool *next)
++{
++    uint64_t sum = 0U;
++    (void)ch;
++    (void)next;
++    g_ch_out = 0U;
++    if (buffer == NULL || length == 0U || length > ADC_CALLBACK_MAX_SAMPLES) {
++        g_adc_read_status = IOT_FAILURE;
++    } else {
++        for (uint32_t i = 0U; i < length; i++) {
++            sum += buffer[i];
++        }
++        g_ch_out = (uint32_t)(sum / (uint64_t)length);
++        g_adc_read_status = IOT_SUCCESS;
++    }
++    g_ch_out_data_flag = 1U;
++}
+ 
+ unsigned int IoTAdcRead(unsigned int channel, unsigned int *data, IotAdcEquModelSel equModel,
+                         IotAdcCurBais curBais, unsigned short rstCnt)
+ {
++    unsigned int ret;
++    uint32_t timeout;
++    adc_scan_config_t config = {.type = 0, .freq = 1};
++
+     (void)equModel;
+     (void)curBais;
+     (void)rstCnt;
++    if (data == NULL || channel >= ADC_CHANNEL_MAX_NUM) {
++        return IOT_FAILURE;
++    }
++    g_ch_out_data_flag = 0U;
++    g_adc_read_status = IOT_FAILURE;
+ 
+-    if (channel > ADC_CHANNEL_MAX_NUM) {
++    ret = (unsigned int)uapi_adc_init(ADC_CLOCK_500KHZ);
++    if (ret != (unsigned int)ERRCODE_SUCC) {
+         return IOT_FAILURE;
+     }
+-    adc_scan_config_t config = {.type = 0, .freq = 1};
+-    uapi_adc_init(ADC_CLOCK_500KHZ);
+     uapi_adc_power_en(AFE_SCAN_MODE_MAX_NUM, true);
+ 
+-    uapi_adc_auto_scan_ch_enable(channel, config, test_adc_callback);
++    ret = (unsigned int)uapi_adc_auto_scan_ch_enable(channel, config, test_adc_callback);
++    if (ret != (unsigned int)ERRCODE_SUCC) {
++        (void)uapi_adc_auto_scan_ch_disable(channel);
++        g_ch_out_data_flag = 0U;
++        return IOT_FAILURE;
++    }
+     osDelay(1);
+-    uapi_adc_auto_scan_ch_disable(channel);
++    ret = (unsigned int)uapi_adc_auto_scan_ch_disable(channel);
++    if (ret != (unsigned int)ERRCODE_SUCC) {
++        g_ch_out_data_flag = 0U;
++        return IOT_FAILURE;
++    }
+ 
+-    while (!g_ch_out_data_flag)
+-    {
+-       osDelay(1);
++    timeout = ADC_READ_TIMEOUT_LOOPS;
++    while (!g_ch_out_data_flag && timeout > 0U) {
++        osDelay(1);
++        timeout--;
++    }
++    if (!g_ch_out_data_flag) {
++        return IOT_FAILURE;
++    }
++    g_ch_out_data_flag = 0U;
++    if (g_adc_read_status != IOT_SUCCESS) {
++        return IOT_FAILURE;
+     }
+-    g_ch_out_data_flag = 0;
+     *data = g_ch_out;
+     return IOT_SUCCESS;
+-}
+\ No newline at end of file
++}
+diff --git a/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154.c b/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154.c
+index 4dba0e9..b5c184e 100755
+--- a/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154.c
++++ b/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154.c
+@@ -30,7 +30,7 @@
+ 
+ #define DELAY_500US 500
+ #define DELAY_300US 300
+-#define FIFO_DATA_LENS 128
++#define FIFO_DATA_LENS 2
+ #define MANUAL_CALI_LOW_LIMIT1 0
+ #define MANUAL_CALI_UPPER_LIMIT1 2
+ #define MANUAL_CALI_LOW_LIMIT2 3
+@@ -50,6 +50,8 @@ static hal_adc_callback_t g_adc_receive_data_callback = NULL;
+ uint32_t g_fifo_data[FIFO_DATA_LENS];
+ uint32_t g_ch_output_data[CH_NUM][FIFO_DATA_LENS];
+ uint32_t g_ch_data_cnt[CH_NUM];
++/* Number of valid FIFO words captured by the latest interrupt. */
++static volatile uint32_t g_fifo_data_cnt = 0U;
+ 
+ static bool g_adc_auto_scan_status = false;
+ 
+@@ -248,50 +250,86 @@ errcode_t hal_adc_v154_channel_set(adc_channel_t ch, bool on)
+     return ERRCODE_SUCC;
+ }
+ 
+-static void hal_adc_fifo_data_print(void)
++static bool hal_adc_calc_voltage(uint32_t code, uint32_t data_b,
++                                 uint32_t data_k, uint32_t *voltage)
+ {
+-    adc_fifo_data_str_t ret;
+-    uint32_t code, ch, index, voltage;
+-    uint32_t param2 = 0x1 << 14;
+-    uint32_t param3 = 0x1 << 15;
++    const uint32_t param2 = 0x1U << 14;
++    const uint32_t param3 = 0x1U << 15;
++    int64_t scaled;
++    int64_t offset;
++    int64_t result;
+ 
+-    uint32_t data_s = 1, data_b = 1, data_k = 1;
++    if (voltage == NULL) {
++        return false;
++    }
++    if (code > 0x3FFFU || data_b >= param3) {
++        return false;
++    }
++    if (data_k == 0U) {
++        result = (int64_t)code * VOLTAGE_UPPER_LIMIT / (int64_t)param2;
++    } else {
++        scaled = (int64_t)code * VOLTAGE_UPPER_LIMIT / (int64_t)data_k;
++        if (data_b >= param2) {
++            offset = (int64_t)(param3 - data_b) * VOLTAGE_UPPER_LIMIT / (int64_t)param3;
++            result = scaled + offset;
++        } else {
++            offset = (int64_t)data_b * VOLTAGE_UPPER_LIMIT / (int64_t)param3;
++            result = scaled - offset;
++        }
++    }
++    if (result < 0 || result > (int64_t)VOLTAGE_UPPER_LIMIT) {
++        return false;
++    }
++    *voltage = (uint32_t)result;
++    return true;
++}
+ 
++static errcode_t hal_adc_fifo_data_print(void)
++{
++    adc_fifo_data_str_t ret;
++    uint32_t code, ch, index, voltage;
++    uint32_t data_s = 0U, data_b = 0U, data_k = 0U;
++    uint32_t fifo_count;
+     bool next = false;
+ 
+     errcode_t res = adc_port_get_cali_param((uint8_t *)&data_s, (uint8_t *)&data_b, (uint8_t *)&data_k);
+     if (res != ERRCODE_SUCC) {
+         print_str("efuse read failed!\r\n");
++        return res;
++    }
++    /* data_s is kept for the porting API; B carries the signed offset. */
++    (void)data_s;
++
++    fifo_count = g_fifo_data_cnt;
++    if (fifo_count == 0U || fifo_count > FIFO_DATA_LENS) {
++        return ERRCODE_ADC_INVALID_PARAMETER;
+     }
+ 
+     memset_s(g_ch_data_cnt, sizeof(uint32_t) * CH_NUM, 0, sizeof(uint32_t) * CH_NUM);
+-    
+-    for (uint32_t i = 0; i < FIFO_DATA_LENS; i++) {
++
++    for (uint32_t i = 0; i < fifo_count; i++) {
+         ret.d32 = g_fifo_data[i];
+         code = ret.b.data;
+         ch = ret.b.channel;
+-        g_ch_data_cnt[ch]++;
+-        index = g_ch_data_cnt[ch];
+-        if (ret.b.data == 0) {
+-            break;
++        if (ch >= CH_NUM || g_ch_data_cnt[ch] >= FIFO_DATA_LENS) {
++            return ERRCODE_ADC_INVALID_PARAMETER;
+         }
+-
+-        if (data_k == 0) {
+-            voltage = code * VOLTAGE_UPPER_LIMIT / param2;
+-        } else {
+-            if (data_s == 0) {
+-                voltage = code * VOLTAGE_UPPER_LIMIT / data_k - data_b * VOLTAGE_UPPER_LIMIT / param3;
+-            } else {
+-                voltage = code * VOLTAGE_UPPER_LIMIT / data_k + data_b * VOLTAGE_UPPER_LIMIT / param3;
+-            }
++        index = g_ch_data_cnt[ch];
++        g_ch_data_cnt[ch]++;
++        if (!hal_adc_calc_voltage(code, data_b, data_k, &voltage)) {
++            return ERRCODE_ADC_INVALID_PARAMETER;
+         }
+         g_ch_output_data[ch][index] = voltage;
+     }
+     for (uint32_t idx = 0; idx < CH_NUM; idx++) {
+-        if (g_ch_data_cnt[idx] > 0 && g_adc_receive_data_callback != NULL) {
++        if (g_ch_data_cnt[idx] > 0) {
++            if (g_adc_receive_data_callback == NULL) {
++                return ERRCODE_ADC_INVALID_PARAMETER;
++            }
+             g_adc_receive_data_callback(idx, g_ch_output_data[idx], g_ch_data_cnt[idx], &next);
+         }
+     }
++    return ERRCODE_SUCC;
+ }
+ 
+ static void hal_adc_v154_auto_scan_enable(bool en)
+@@ -307,10 +345,16 @@ static void hal_adc_v154_auto_scan_enable(bool en)
+ 
+ static errcode_t hal_adc_v154_auto_scan_ch_enable(adc_channel_t ch, bool en)
+ {
++    if (ch >= ADC_CHANNEL_MAX_NUM) {
++        return ERRCODE_ADC_INVALID_CH_TYPE;
++    }
+     hal_adc_auto_scan_mode_set(ch, en);
+     if (!en) {
+-        hal_adc_fifo_data_print();
++        errcode_t ret = hal_adc_fifo_data_print();
+         hal_adc_v154_auto_scan_enable(false);
++        if (ret != ERRCODE_SUCC) {
++            return ret;
++        }
+     }
+     return ERRCODE_SUCC;
+ }
+@@ -319,11 +363,23 @@ static errcode_t hal_adc_v154_auto_scan_ch_config(adc_channel_t ch, hal_adc_scan
+                                                   hal_adc_callback_t callback)
+ {
+     unused(config);
++    if (ch >= ADC_CHANNEL_MAX_NUM) {
++        return ERRCODE_ADC_INVALID_CH_TYPE;
++    }
++    if (callback == NULL) {
++        return ERRCODE_ADC_INVALID_PARAMETER;
++    }
++    g_fifo_data_cnt = 0U;
+     g_adc_receive_data_callback = callback;
+-    hal_adc_v154_channel_set(ch, true);
+-    hal_adc_v154_auto_scan_ch_enable(ch, true);
++    errcode_t ret = hal_adc_v154_channel_set(ch, true);
++    if (ret != ERRCODE_SUCC) {
++        return ret;
++    }
++    ret = hal_adc_v154_auto_scan_ch_enable(ch, true);
++    if (ret != ERRCODE_SUCC) {
++        return ret;
++    }
+     hal_adc_v154_auto_scan_enable(true);
+-
+     return ERRCODE_SUCC;
+ }
+ 
+@@ -347,6 +403,7 @@ void hal_adc_irq_handler(void)
+             cnt++;
+         }
+     }
++    g_fifo_data_cnt = index;
+ }
+ 
+ static int32_t hal_adc_v154_manual_sample(adc_channel_t channel)
+diff --git a/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154_regs_op.c b/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154_regs_op.c
+index ceba872..0b0fffb 100755
+--- a/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154_regs_op.c
++++ b/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154_regs_op.c
+@@ -60,14 +60,23 @@ static void hal_adc_reg_scan_ch_set(adc_channel_t channel, adc_ctrl_data_t *data
+     data->d32 = ch_set.d32;
+ }
+ 
++typedef enum hal_adc_sample_mode {
++    AVERAGE_OF_ONE_SAMPLE = 0,
++    AVERAGE_OF_TWO_SAMPLES,
++    AVERAGE_OF_FOUR_SAMPLES,
++    AVERAGE_OF_EIGHT_SAMPLES,
++    SAMPLE_MODE_MAX_NUM
++} hal_adc_sample_mode_t;
++
+ void hal_adc_auto_scan_mode_set(adc_channel_t ch, bool en)
+ {
+     adc_ctrl_data_t data;
++    hal_adc_sample_mode_t mode = AVERAGE_OF_EIGHT_SAMPLES;
+     data.d32 = g_adc_regs->lsadc_ctrl_0;
+     uint32_t status = (uint32_t)en;
+     hal_adc_reg_scan_ch_set(ch, &data, status);
+     if (en) {
+-        data.b.equ_model_sel = 0x2;
++        data.b.equ_model_sel = mode;
+         data.b.sample_cnt = 0x8;
+         data.b.satrt_cnt = 0x18;
+         data.b.cast_cnt = 0x0;
+diff --git a/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154_regs_op.h b/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154_regs_op.h
+index 2065254..0bfe0b0 100755
+--- a/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154_regs_op.h
++++ b/device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/adc/v154/hal_adc_v154_regs_op.h
+@@ -302,7 +302,7 @@ static inline void hal_adc_fifo_waterline_set(void)
+ {
+     adc_fifo_data_t data;
+     data.d32 = g_adc_regs->lsadc_ctrl_1;
+-    data.b.rxintsize = 0x7;
++    data.b.rxintsize = 0x6;
+     g_adc_regs->lsadc_ctrl_1 = data.d32;
+ }
+ 
