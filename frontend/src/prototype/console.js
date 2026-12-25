@@ -413,6 +413,7 @@ const state = {
   liveError: '',
   replayCam: 'all',
   replayAutoPlay: false,
+  replayShowAll: false,
   replaySegKey: '',
   health: null,
   backendAt: 0,
@@ -420,7 +421,7 @@ const state = {
   roi: JSON.parse(JSON.stringify(ROI)),
   prefs: { eat: true, water: true, identity: true, offline: true, dnd: false },
   me: null,
-  folds: { 'env-bowl': true, cmds: true, clips: true, prefs: true }
+  folds: { 'env-bowl': true, cmds: true, clips: true, prefs: true, 'replay-marks': true }
 };
 
 /* 默认折叠区：只留一行标题与摘要 */
@@ -1132,19 +1133,26 @@ renderers.replay = () => {
     </div>
 
     <section class="replay-stats">
-      <div class="section-head"><div><h2>当天统计</h2><div class="sub">按 ${mdLabel(date)} 的真实记录计数（第一版不按猫归因）</div></div><span class="chip chip-gray">只读 · 不做趋势预测</span></div>
-      <div class="hist-stats">
-        <div class="fact"><span>进食</span><strong class="num">${statToday.eat}</strong></div>
-        <div class="fact"><span>饮水</span><strong class="num">${statToday.water}</strong></div>
-        <div class="fact"><span>异常</span><strong class="num">${statToday.alert}</strong></div>
-        <div class="fact"><span>活动记录</span><strong class="num">${statToday.act}</strong></div>
+      <div class="section-head"><div><h2>当天统计与近 7 天趋势</h2><div class="sub">按 ${mdLabel(date)} 的真实记录计数（第一版不按猫归因） · 柱高＝当天条数，绿色进食、蓝色活动</div></div><span class="chip chip-gray">只读 · 不做趋势预测</span></div>
+      <div class="stats-trend-grid">
+        <div>
+          <div class="faint" style="font-size:11px;margin-bottom:8px">当天（${mdLabel(date)}）</div>
+          <div class="hist-stats">
+            <div class="fact"><span>进食</span><strong class="num">${statToday.eat}</strong></div>
+            <div class="fact"><span>饮水</span><strong class="num">${statToday.water}</strong></div>
+            <div class="fact"><span>异常</span><strong class="num">${statToday.alert}</strong></div>
+            <div class="fact"><span>活动记录</span><strong class="num">${statToday.act}</strong></div>
+          </div>
+        </div>
+        <div>
+          <div class="row-between" style="margin-bottom:8px"><h3 style="margin:0;font-size:14px">近 7 天趋势</h3>
+            <div class="row" style="gap:14px"><span class="legend-dot" style="background:#2AA37E"></span><span class="faint" style="font-size:11px">进食</span><span class="legend-dot" style="background:#2B82C9"></span><span class="faint" style="font-size:11px">活动</span></div></div>
+          <div class="hist-trend">${trend7.map(t => `<div class="hist-col">
+            <div class="hist-bars"><i class="b-eat" style="height:${Math.max(4, Math.round(t.eat / maxEat * 62))}px" title="进食 ${t.eat} 次"></i><i class="b-act" style="height:${Math.max(4, Math.round(t.act / maxAct * 62))}px" title="活动 ${t.act} 条"></i></div>
+            <span class="faint">${t.d.slice(5).replace('-', '/')}</span>
+          </div>`).join('')}</div>
+        </div>
       </div>
-      <div class="section-head" style="margin-top:22px;margin-bottom:8px"><div><h3>近 7 天趋势</h3><div class="sub">柱高＝当天条数，绿色进食、蓝色活动</div></div>
-        <div class="row" style="gap:14px"><span class="legend-dot" style="background:#2AA37E"></span><span class="faint" style="font-size:11px">进食</span><span class="legend-dot" style="background:#2B82C9"></span><span class="faint" style="font-size:11px">活动</span></div></div>
-      <div class="hist-trend">${trend7.map(t => `<div class="hist-col">
-        <div class="hist-bars"><i class="b-eat" style="height:${Math.max(4, Math.round(t.eat / maxEat * 62))}px" title="进食 ${t.eat} 次"></i><i class="b-act" style="height:${Math.max(4, Math.round(t.act / maxAct * 62))}px" title="活动 ${t.act} 条"></i></div>
-        <span class="faint">${t.d.slice(5).replace('-', '/')}</span>
-      </div>`).join('')}</div>
     </section>
 
     <section class="mark-section">
@@ -1152,9 +1160,15 @@ renderers.replay = () => {
         <div><h2>事件标记</h2><div class="sub">${mdLabel(date)} 共 ${evs.length} 条 · 点一条跳到那一刻</div></div>
         <div class="pill-tabs">${Object.keys(MARK_TYPES).map(t => `<button class="${state.replayType === t ? 'active' : ''}" data-action="replay-type" data-type="${t}">${t}</button>`).join('')}</div>
       </div>
-      ${fold('replay-marks', '事件列表', `${filtered.length} 条 · 点开收起，列表内可滚动`, `<div class="scroll-y" style="max-height:560px">
+      ${(() => {
+        const recent = filtered.slice().sort((a, b) => b.sec - a.sec);
+        const showCount = Math.min(5, recent.length);
+        const visible = state.replayShowAll ? recent : recent.slice(0, showCount);
+        const hidden = Math.max(0, recent.length - showCount);
+        return fold('replay-marks', '事件列表', `默认显示最近 ${showCount} 条 · 共 ${filtered.length} 条 · 点开收起`, `<div class="scroll-y" style="max-height:560px">
         <div class="mark-list">
-          ${filtered.map(e => {            const conf = Math.round(e.conf * 100);
+          ${visible.map(e => {
+            const conf = Math.round(e.conf * 100);
             const note = e.type === '异常' ? '' : e.identity === '不确定' ? `最高 ${conf}%，未达 72% 阈值` : `${conf}%`;
             const chipText = e.type === '异常' ? (e.tag || '异常') : '猫 · 身份不确定';
             const chipCls = e.cat ? 'chip-gray' : (e.type === '异常' ? MARK_TYPES[e.type] : 'chip-amber');
@@ -1173,7 +1187,9 @@ renderers.replay = () => {
             </div>`;
           }).join('') || '<div class="empty">这一天没有这类事件</div>'}
         </div>
-      </div>`)}
+      </div>
+      ${hidden ? `<div style="text-align:center;margin-top:10px"><button class="btn btn-ghost btn-sm" data-action="toggle-events">${state.replayShowAll ? `收起，只看最近 ${showCount} 条` : `展开其余 ${hidden} 条`}</button></div>` : ''}`);
+      })()}
     </section>
   </div>`;
 };
@@ -2303,7 +2319,8 @@ const actions = {
       apiErr(err);
     }
   },
-  'replay-type': el => { state.replayType = el.dataset.type; renderPage(); },
+  'replay-type': el => { state.replayType = el.dataset.type; state.replayShowAll = false; renderPage(); },
+  'toggle-events': () => { state.replayShowAll = !state.replayShowAll; renderPage(); },
   'replay-day': () => toast('回放只展示后端有录像分段的时段', '📅'),
   'day-step': el => {
     const next = shiftDate(state.replayDate, +el.dataset.step);
@@ -2313,15 +2330,16 @@ const actions = {
     state.replayDate = next;
     state.replaySec = 12 * 3600;
     state.selectedEvent = null;
+    state.replayShowAll = false;
     renderPage();
   },
-  'day-today': () => { state.replayDate = TODAY; state.replaySec = 12 * 3600; state.selectedEvent = null; renderPage(); },
+  'day-today': () => { state.replayDate = TODAY; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; renderPage(); },
   'day-set': el => {
     const d = el.dataset.date;
     const min = shiftDate(TODAY, -(state.retentionDays - 1));
     if (d > TODAY) { toast('今天之后还没有录像', '📅'); return; }
     if (d < min) { toast(`这天已超出保留范围（当前保留 ${state.retentionDays} 天），可在「阈值与 ROI」调大`, '📅'); return; }
-    state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null;
+    state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false;
     renderPage();
   },
   'replay-toggle': () => {
@@ -3011,7 +3029,7 @@ document.addEventListener('change', e => {
     const d = e.target.value;
     if (!d) return;
     if (d > TODAY) { toast('今天之后还没有录像', '📅'); e.target.value = TODAY; return; }
-    state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; renderPage(); return;
+    state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; renderPage(); return;
   }
   if (e.target.id === 'alertDate') { state.alertDate = e.target.value || TODAY; renderPage(); return; }
   const el = e.target.closest('.roi-input');

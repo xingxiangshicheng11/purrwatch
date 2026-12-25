@@ -1097,8 +1097,31 @@ svg { display: block; }
 
 /* ===== 侧栏自适应：中等宽度自动收窄、可拖拽宽度、移动端抽屉 ===== */
 .sidebar {
-  position: relative;
   min-width: 0;
+}
+
+/* 当天统计与近 7 天趋势合并为同一区块 */
+.stats-trend-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.stats-trend-grid .hist-stats {
+  margin-top: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.stats-trend-grid .hist-trend {
+  margin-top: 0;
+}
+
+@media (max-width: 900px) {
+  .stats-trend-grid {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
 }
 
 .sidebar-resizer {
@@ -1220,16 +1243,18 @@ svg { display: block; }
   }
 
   .app-shell.side-collapsed .sidebar {
-    position: relative;
+    position: sticky;
+    top: 0;
     left: auto;
-    top: auto;
     bottom: auto;
+    height: 100vh;
+    align-self: flex-start;
     width: 74px;
     flex: 0 0 74px;
     transform: none;
     transition: none;
     box-shadow: none;
-    z-index: auto;
+    z-index: 30;
     overflow: visible;
     padding: 30px 14px 22px;
   }
