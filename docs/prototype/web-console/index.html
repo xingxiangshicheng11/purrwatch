@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PurrWatch · 多宠物居家智能监测管理端</title>
-  <link rel="stylesheet" href="./styles.css?v=20261225d" />
+  <link rel="stylesheet" href="./styles.css?v=20261225g" />
 </head>
 <body>
   <div class="app-shell">
@@ -56,6 +56,8 @@
           <button class="avatar-btn" id="avatarBtn" title="猫档案">
             <img src="" alt="煤球" id="topAvatar" />
           </button>
+          <span class="top-user" id="topUser"></span>
+          <button class="logout-btn" id="logoutBtn" type="button">退出登录</button>
         </div>
       </header>
 
@@ -70,6 +72,15 @@
   <!-- 轻提示 -->
   <div class="toast-stack" id="toastStack"></div>
 
-  <script src="./app.js?v=20261225d"></script>
+  <script>
+    // 登录门禁：未登录先到登录页
+    (function () {
+      let info = null;
+      try { info = JSON.parse(localStorage.getItem('pw_login') || 'null'); } catch (e) { info = null; }
+      if (!info || !info.user) { location.replace('./login.html'); return; }
+      window.__pwUser = info.user;
+    })();
+  </script>
+  <script src="./app.js?v=20261225g"></script>
 </body>
 </html>

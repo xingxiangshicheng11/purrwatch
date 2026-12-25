@@ -1752,3 +1752,21 @@ setInterval(() => {
 const initial = location.hash.replace('#', '');
 if (NAV.some(n => n.id === initial)) state.page = initial;
 renderPage();
+
+
+
+
+
+
+/* ---------- 登录态：顶栏账号与退出登录 ---------- */
+(() => {
+  const u = document.getElementById('topUser');
+  if (u) u.textContent = window.__pwUser || '';
+  const lo = document.getElementById('logoutBtn');
+  if (lo) {
+    lo.addEventListener('click', () => {
+      localStorage.removeItem('pw_login');
+      location.replace('./login.html');
+    });
+  }
+})();

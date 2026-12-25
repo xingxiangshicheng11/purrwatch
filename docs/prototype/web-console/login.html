@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PurrWatch · 登录</title>
+  <link rel="stylesheet" href="./styles.css?v=20261225g" />
+  <style>
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg);
+      padding: 24px;
+    }
+    .login-card {
+      width: 352px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      padding: 28px 26px 22px;
+      box-shadow: 0 12px 32px rgba(24, 58, 92, .06);
+    }
+    .login-card .brand-name {
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: .2px;
+    }
+    .login-card .brand-desc {
+      margin: 3px 0 22px;
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+    .login-field { display: block; margin-bottom: 13px; }
+    .login-field span { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 5px; }
+    .login-field input {
+      width: 100%;
+      height: 36px;
+      padding: 0 11px;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-md);
+      background: #fff;
+      font-size: 13px;
+    }
+    .login-field input:focus {
+      outline: none;
+      border-color: var(--orange);
+      box-shadow: 0 0 0 3px var(--orange-soft);
+    }
+    .login-error { margin: 0 0 10px; font-size: 12px; color: var(--rose); }
+    .login-submit {
+      width: 100%;
+      height: 38px;
+      border: 0;
+      border-radius: var(--radius-md);
+      background: var(--orange);
+      color: #fff;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .login-submit:hover { background: var(--orange-deep); }
+    .login-hint { margin: 16px 0 0; font-size: 11px; color: var(--ink-3); line-height: 1.7; }
+  </style>
+</head>
+<body>
+  <div class="login-wrap">
+    <form class="login-card" id="loginForm" autocomplete="on">
+      <div class="brand-name">PurrWatch</div>
+      <p class="brand-desc">居家智能监测 · 管理端</p>
+
+      <label class="login-field">
+        <span>用户名</span>
+        <input id="loginUser" name="username" value="demo" autocomplete="username" />
+      </label>
+      <label class="login-field">
+        <span>密码</span>
+        <input id="loginPass" name="password" type="password" value="demo123456" autocomplete="current-password" />
+      </label>
+
+      <p class="login-error" id="loginError" hidden></p>
+
+      <button class="login-submit" type="submit">登录</button>
+      <p class="login-hint">演示账号 demo / demo123456。本页为界面原型，登录状态只存在本机浏览器。</p>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      const form = document.getElementById('loginForm');
+      const err = document.getElementById('loginError');
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const user = document.getElementById('loginUser').value.trim();
+        const pass = document.getElementById('loginPass').value;
+        if (!user || !pass) {
+          err.textContent = '请输入用户名和密码';
+          err.hidden = false;
+          return;
+        }
+        localStorage.setItem('pw_login', JSON.stringify({ user: user, at: Date.now() }));
+        location.replace('./index.html#home');
+      });
+    })();
+  </script>
+</body>
+</html>

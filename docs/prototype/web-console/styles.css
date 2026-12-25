@@ -938,16 +938,17 @@ svg { display: block; }
 /* ===== 告警头列对齐（异常/时间竖排对齐） ===== */
 .alert-head {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 88px auto 62px auto;
+  grid-template-columns: 20px minmax(0, 1fr) 72px auto 46px auto;
   align-items: start;
-  gap: 10px;
+  gap: 6px;
 }
 .alert-head h3 { grid-column: 2; margin: 0; font-size: 13.5px; }
-.alert-head .chip { justify-self: start; }
+.alert-head .chip { justify-self: end; }
 .alert-head .chip-ghost { visibility: hidden; }
 .alert-head .alert-time { text-align: right; white-space: nowrap; }
+.alert-head .alert-actions { justify-content: flex-end; padding-left: 2px; }
 @media (max-width: 1180px) {
-  .alert-head { grid-template-columns: 20px minmax(0, 1fr) auto 62px auto; }
+  .alert-head { grid-template-columns: 20px minmax(0, 1fr) auto 46px auto; }
   .alert-head .chip-ghost { display: none; }
 }
 
@@ -1038,3 +1039,20 @@ svg { display: block; }
   letter-spacing: .02em;
 }
 .hist-day span { font-size: 10.5px; }
+
+
+
+/* ---------- 顶栏账号 / 退出登录 ---------- */
+.top-user { font-size: 12px; color: var(--ink-3); }
+.logout-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: .16s;
+}
+.logout-btn:hover { border-color: var(--orange); color: var(--orange-deep); }
