@@ -442,9 +442,7 @@ def cmd_record(args: argparse.Namespace) -> int:
             (storage / row["file_path"]).unlink(missing_ok=True)
         done = [row for row in done if row["duration_s"] >= 1.0]
 
-    sidecar_lines = [
-        f"{Path(row['file_path']).name},{row['start_ts_ms']},{row['end_ts_ms']}" for row in done
-    ]
+    sidecar_lines = [f"{Path(row['file_path']).name},{row['start_ts_ms']},{row['end_ts_ms']}" for row in done]
     if sidecar_lines:
         with (today / "segments.csv").open("a", encoding="utf-8") as handle:
             handle.write(f"#run,{base_ms},{args.segment}\n")
@@ -624,6 +622,152 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     return 0
 
 
+def probe_media_info(ffprobe: str, path: Path) -> dict:
+    """一次 ffprobe 拿到时长、码率、字节数，取不到的字段留 None。"""
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration,bit_rate,size",
+        "-of",
+        "json",
+        str(path),
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        data = json.loads(result.stdout or "{}").get("format", {})
+    except (subprocess.SubprocessError, ValueError):
+        return {"duration_s": None, "bit_rate": None, "size_bytes": None}
+    info: dict = {}
+    for key, cast in (("duration_s", float), ("bit_rate", int), ("size_bytes", int)):
+        source = "duration" if key == "duration_s" else ("bit_rate" if key == "bit_rate" else "size")
+        try:
+            info[key] = cast(data[source])
+        except (KeyError, TypeError, ValueError):
+            info[key] = None
+    return info
+
+
+def find_gaps(segments: list[dict], gap_ms: int = 1500) -> list[dict]:
+    """找出相邻两段之间的时间缺口（只比较已知 end_ts_ms 的段）。"""
+    gaps: list[dict] = []
+    ordered = sorted(segments, key=lambda item: item["start_ts_ms"])
+    for previous, following in zip(ordered, ordered[1:]):
+        end = previous.get("end_ts_ms")
+        if end is None:
+            continue
+        delta = following["start_ts_ms"] - end
+        if delta > gap_ms:
+            gaps.append(
+                {
+                    "prev": previous["path"].name,
+                    "next": following["path"].name,
+                    "gap_ms": delta,
+                }
+            )
+    return gaps
+
+
+def storage_usage(storage: Path) -> dict:
+    """统计录像与片段占用的文件数与 MB，目录不存在就当 0。"""
+    usage = {"recordings_files": 0, "recordings_mb": 0.0, "clips_files": 0, "clips_mb": 0.0}
+    for key, sub in (("recordings", "recordings"), ("clips", "clips")):
+        root = storage / sub
+        if not root.exists():
+            continue
+        for path in root.rglob("*.mp4"):
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            usage[f"{key}_files"] += 1
+            usage[f"{key}_mb"] += size / 1024 / 1024
+    usage["recordings_mb"] = round(usage["recordings_mb"], 2)
+    usage["clips_mb"] = round(usage["clips_mb"], 2)
+    return usage
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """检查录像质量：码率上限、占用空间、同一次录制内是否断流。"""
+    ffmpeg = find_tool("ffmpeg", _tool_override(args))
+    ffprobe = _ffprobe_for(ffmpeg, _tool_override(args))
+    storage = Path(args.storage)
+    segments = collect_segments(storage, args.camera_id)
+    if not segments:
+        raise SystemExit(f"{args.camera_id} 下没有任何录像段，先跑 record")
+
+    problems: list[str] = []
+    rows: list[dict] = []
+    for segment in segments:
+        info = probe_media_info(ffprobe, segment["path"])
+        if segment.get("end_ts_ms") is None and info.get("duration_s"):
+            segment["end_ts_ms"] = segment["start_ts_ms"] + int(info["duration_s"] * 1000)
+        bitrate_mbps = round(info["bit_rate"] / 1e6, 3) if info.get("bit_rate") else None
+        row = {
+            "file": segment["path"].name,
+            "start_ts_ms": segment["start_ts_ms"],
+            "duration_s": round(info["duration_s"], 2) if info.get("duration_s") else None,
+            "size_mb": round(info["size_bytes"] / 1024 / 1024, 2) if info.get("size_bytes") else None,
+            "bitrate_mbps": bitrate_mbps,
+        }
+        rows.append(row)
+        if row["duration_s"] is not None and row["duration_s"] < 1.0:
+            problems.append(f"{row['file']} 只有 {row['duration_s']}s，疑似空壳尾段，应从录像索引里清掉")
+        if bitrate_mbps is not None and bitrate_mbps > args.max_bitrate_mbps:
+            problems.append(f"{row['file']} 码率 {bitrate_mbps}Mbps 超过上限 {args.max_bitrate_mbps}Mbps")
+
+    runs = group_runs(segments)
+    gaps: list[dict] = []
+    for run in runs:
+        found = find_gaps(run, int(args.gap_s * 1000))
+        gaps.extend(found)
+        for gap in found:
+            problems.append(f"{gap['prev']} → {gap['next']} 缺口 {gap['gap_ms'] / 1000:.2f}s（超过 {args.gap_s}s）")
+
+    usage = storage_usage(storage)
+    print(f"[i] 摄像头 {args.camera_id}：{len(segments)} 段，分属 {len(runs)} 次录制")
+    print(
+        f"[i] 时间范围：{rows[0]['start_ts_ms']} → {rows[-1]['start_ts_ms'] + int((rows[-1]['duration_s'] or 0) * 1000)}"
+    )
+    print(
+        f"[i] 占用：录像 {usage['recordings_files']} 个文件 {usage['recordings_mb']}MB，"
+        f"片段 {usage['clips_files']} 个 {usage['clips_mb']}MB"
+    )
+    for row in rows:
+        print(
+            f"  {row['file']}  {row['duration_s']}s  {row['size_mb']}MB  "
+            f"{(str(row['bitrate_mbps']) + 'Mbps') if row['bitrate_mbps'] else '码率未知'}"
+        )
+    if gaps:
+        print(f"[!] 断流 {len(gaps)} 处：")
+        for gap in gaps:
+            print(f"  {gap['prev']} → {gap['next']}  {gap['gap_ms'] / 1000:.2f}s")
+
+    total_mbps = sum(row["bitrate_mbps"] or 0 for row in rows)
+    avg = round(total_mbps / len(rows), 3) if rows else 0
+    print(f"[i] 平均码率 {avg}Mbps（上限 {args.max_bitrate_mbps}Mbps）")
+    print("判定：" + ("通过" if not problems else f"不通过（{len(problems)} 项）"))
+    for problem in problems:
+        print("  - " + problem)
+
+    if args.json:
+        payload = {
+            "camera_id": args.camera_id,
+            "segments": rows,
+            "runs": len(runs),
+            "gaps": gaps,
+            "storage": usage,
+            "avg_bitrate_mbps": avg,
+            "max_bitrate_mbps": args.max_bitrate_mbps,
+            "pass": not problems,
+            "problems": problems,
+        }
+        Path(args.json).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"结果已写入 {args.json}")
+    return 0 if not problems else 1
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     storage = Path(args.storage)
     try:
@@ -690,6 +834,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_clean.add_argument("--days", type=int, default=7)
     p_clean.add_argument("--apply", action="store_true", help="真删；不加只演练")
     p_clean.set_defaults(func=cmd_cleanup)
+
+    p_check = sub.add_parser("check", help="检查录像码率、占用与断流")
+    p_check.add_argument("--camera-id", default=DEFAULT_CAMERA)
+    p_check.add_argument("--max-bitrate-mbps", type=float, default=3.0, help="单路码率上限，契约约 2.5~3Mbps，默认 3.0")
+    p_check.add_argument("--gap-s", type=float, default=1.5, help="相邻段允许的最大缺口秒数，默认 1.5")
+    p_check.add_argument("--json", default="", help="把结果写入指定 json 文件")
+    p_check.set_defaults(func=cmd_check)
 
     p_list = sub.add_parser("list", help="列出录像与片段")
     p_list.set_defaults(func=cmd_list)
