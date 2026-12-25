@@ -14,10 +14,12 @@ onMounted(() => {
   const user = document.getElementById('pwUser')
   if (user) user.textContent = auth.user?.username || ''
 
-  document.getElementById('pwLogout')?.addEventListener('click', () => {
+  const logout = () => {
     auth.clear()
     router.replace({ name: 'login' })
-  })
+  }
+  window.__pwLogoutHook = logout
+  document.getElementById('pwLogout')?.addEventListener('click', logout)
 })
 </script>
 

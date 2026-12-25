@@ -4,6 +4,7 @@ import * as mock from '../mock/data'
 
 const TOKEN_KEY = 'pw_token'
 const USER_KEY = 'pw_user'
+const LOGIN_AT_KEY = 'pw_login_at'
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
 
@@ -58,8 +59,14 @@ export const auth = {
     const other = persist ? sessionStorage : localStorage
     store.setItem(TOKEN_KEY, session.token)
     store.setItem(USER_KEY, JSON.stringify(session.user))
+    store.setItem(LOGIN_AT_KEY, String(Date.now()))
     other.removeItem(TOKEN_KEY)
     other.removeItem(USER_KEY)
+    other.removeItem(LOGIN_AT_KEY)
+  },
+  /** 最近一次登录时间（毫秒） */
+  get loginAt() {
+    return Number(readStored(LOGIN_AT_KEY)) || 0
   },
   clear() {
     session.token = ''
@@ -67,6 +74,7 @@ export const auth = {
     for (const store of [localStorage, sessionStorage]) {
       store.removeItem(TOKEN_KEY)
       store.removeItem(USER_KEY)
+      store.removeItem(LOGIN_AT_KEY)
     }
   }
 }
