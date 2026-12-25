@@ -127,6 +127,8 @@ class SensorReading(Base):
     humidity = Column(Float, nullable=True)
     illuminance = Column(Float, nullable=True)
     pir_motion = Column(Boolean, nullable=True)
+    smoke_mv = Column(Float, nullable=True)
+    smoke_alarm = Column(Boolean, nullable=True)
     sampling_mode = Column(String(16), default="normal")
 
 

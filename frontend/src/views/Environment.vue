@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import { formatTime } from '../utils/format'
 
 const latest = ref(null)
+const smokeLatest = ref(null)
 const series = ref([])
 const tempChartRef = ref(null)
 const weightChartRef = ref(null)
@@ -56,8 +57,16 @@ function handleResize() {
 
 async function load() {
   const [latestData, seriesData] = await Promise.all([api.getLatestTelemetry(), api.getTelemetrySeries()])
-  latest.value = latestData
-  series.value = seriesData
+  const rows = seriesData || []
+  const reversed = [...rows].reverse()
+  latest.value =
+    reversed.find(
+      (item) => item.temp_c != null || item.humidity != null || item.food_g != null || item.water_g != null
+    ) || latestData
+  smokeLatest.value =
+    reversed.find((item) => item.smoke_mv != null || item.smoke_alarm != null) ||
+    (latestData?.smoke_mv != null || latestData?.smoke_alarm != null ? latestData : null)
+  series.value = rows
   await nextTick()
   renderCharts()
 }
@@ -95,9 +104,17 @@ onBeforeUnmount(() => {
         <div class="card-title">水盆重量</div>
         <div class="metric">{{ latest?.water_g ?? '-' }}<span class="metric-unit">g</span></div>
       </div>
+      <div class="card">
+        <div class="card-title">烟感读数</div>
+        <div class="metric">{{ smokeLatest?.smoke_mv ?? '-' }}<span class="metric-unit">mV</span></div>
+        <div class="muted">
+          {{ smokeLatest?.smoke_alarm ? '烟雾报警' : smokeLatest ? '未报警' : '未接入' }}
+        </div>
+      </div>
     </div>
     <p class="muted" style="margin: 8px 0 12px">
-      最新遥测时间：{{ formatTime(latest?.ts_ms) }} · 数据来源：模拟遥测（后续接入 ESP32-S3 与 SHT31）
+      最新遥测时间：{{ formatTime(latest?.ts_ms) }} · 烟感最近上报：{{ formatTime(smokeLatest?.ts_ms) }} ·
+      数据来源：模拟/节点遥测
     </p>
 
     <div class="grid-2">

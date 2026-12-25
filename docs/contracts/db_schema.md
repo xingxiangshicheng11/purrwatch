@@ -103,6 +103,8 @@
 | humidity | FLOAT | 湿度 |
 | illuminance | FLOAT | 光照强度，可空（IA1/BH1750 等） |
 | pir_motion | BOOLEAN | PIR 人体/热源活动，可空（IS1 等） |
+| smoke_mv | FLOAT | 烟感 MQ-2 ADC 电压 mV，可空（SF1 等） |
+| smoke_alarm | BOOLEAN | 烟感设备侧报警状态，可空 |
 | sampling_mode | TEXT | `normal` / `focus` |
 
 ## events
@@ -167,10 +169,10 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | key | TEXT PK | 设置分组键：多用户下为 `user:{user_id}`；旧版 `system` 记录迁移给 `demo` 用户 |
-| value | JSON | 设置项 JSON：温湿度上下限、食水低重量提醒值、离线阈值、录像保留天数、码率上限等（每个用户独立） |
+| value | JSON | 设置项 JSON：温湿度上下限、食水低重量提醒值、离线阈值、录像保留天数、码率上限、烟感电压阈值等（每个用户独立） |
 | updated_ts_ms | INTEGER | 更新时间 |
 
-默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`command_ack_timeout_s=30`、`recording_retention_days=7`、`recording_bitrate_limit_mbps=3.0`。
+默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`command_ack_timeout_s=30`、`recording_retention_days=7`、`recording_bitrate_limit_mbps=3.0`、`smoke_mv_threshold=1500.0`。
 
 ## roi_configs
 
@@ -193,7 +195,7 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| node_id | TEXT PK | 传感器节点 ID，如 `bowls-01` |
+| node_id | TEXT PK | 传感器节点 ID，如称重节点 `bowls-01`、烟感节点 `smoke-01` |
 | name | TEXT | 节点名称，可空 |
 | location | TEXT | 节点位置，可空 |
 | online | BOOLEAN | 是否在线 |

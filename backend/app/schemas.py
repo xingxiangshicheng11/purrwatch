@@ -147,6 +147,8 @@ class TelemetryOut(ORMModel):
     humidity: Optional[float] = None
     illuminance: Optional[float] = None
     pir_motion: Optional[bool] = None
+    smoke_mv: Optional[float] = None
+    smoke_alarm: Optional[bool] = None
     sampling_mode: str
 
 
@@ -333,6 +335,7 @@ class SettingsOut(BaseModel):
     command_ack_timeout_s: int
     recording_retention_days: int
     recording_bitrate_limit_mbps: float
+    smoke_mv_threshold: float
 
 
 class SettingsUpdate(BaseModel):
@@ -346,6 +349,7 @@ class SettingsUpdate(BaseModel):
     command_ack_timeout_s: Optional[int] = Field(default=None, ge=1)
     recording_retention_days: Optional[int] = Field(default=None, ge=1)
     recording_bitrate_limit_mbps: Optional[float] = Field(default=None, gt=0)
+    smoke_mv_threshold: Optional[float] = Field(default=None, gt=0)
 
 
 class ROIUpdate(BaseModel):

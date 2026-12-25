@@ -8,7 +8,7 @@
 - 场景范围：仅猫；第一版只实现“检测并跟踪画面里的猫”，支持多只猫同时出现在画面并分别框出，但**不做多猫个体身份识别**，不显示每只猫的真实名字，事件和活动统一按“未知猫/身份不确定”记录；不包含双向语音互动
 - 管理端形态：响应式 Web 页面
 - 网络方案：手机 2.4GHz 热点；首台摄像头与笔记本网线直连
-- 核心功能：多用户登录与数据隔离、猫检测与跟踪（前端显示“猫”或“猫 #跟踪ID”）、猫档案基础信息管理、活动监测、进食饮水联动、温湿度监测、异常提醒、监控查看、最近 7 天循环回放与进食/饮水/异常事件自动标记、智能设备授权控制
+- 核心功能：多用户登录与数据隔离、猫检测与跟踪（前端显示“猫”或“猫 #跟踪ID”）、猫档案基础信息管理、活动监测、进食饮水联动、分体称重与环境监测、烟感电压/报警接入（“烟雾异常”critical 告警 + `anomaly_smoke` 回放自动标记）、异常提醒、监控查看、最近 7 天循环回放与进食/饮水/异常事件自动标记、智能设备授权控制
 - 后续扩展：猫参考图上传/特征注册接口已预留但第一版返回 `deferred`；多猫个体身份识别、按猫归因和按猫趋势统计不在第一版验收范围内
 
 ## 目录结构
@@ -78,6 +78,7 @@ cd backend
 
 ```powershell
 .\.venv\Scripts\python.exe simulator\sensor_sim.py --dry-run --count 2
+.\.venv\Scripts\python.exe simulator\sensor_sim.py --dry-run --count 1 --node-id smoke-01 --smoke-mv 1800 --smoke-only
 .\.venv\Scripts\python.exe simulator\virtual_devices.py --dry-run
 .\.venv\Scripts\python.exe ai-service\app\demo.py --camera cam_bowls
 ```
@@ -108,7 +109,7 @@ docker exec -i purrwatch-mosquitto mosquitto_pub -h 127.0.0.1 -t "pet/sensor/bow
 
 ## 当前框架边界
 
-- 后端: 已提供多用户认证与数据隔离、演示数据、基础 CRUD/查询、事件/告警/设备授权与指令记录接口、WebSocket 推送；第一版事件/活动/跟踪统一不归属具体猫身份（`cat_id=null`、`identity=uncertain`）
+- 后端: 已提供多用户认证与数据隔离、演示数据、基础 CRUD/查询、事件/告警/设备授权与指令记录接口、WebSocket 推送；第一版事件/活动/跟踪统一不归属具体猫身份（`cat_id=null`、`identity=uncertain`）；烟感遥测支持 `smoke_mv`/`smoke_alarm` 并自动生成 critical 告警与 `anomaly_smoke` 事件
 - 前端: 已提供首页、实时监控、回放、事件告警、猫档案、环境曲线、设备控制与授权页面骨架；实时跟踪框第一版显示“猫”或“猫 #tracking_id”，不显示具体猫名
 - 模拟器: 遥测模拟器已支持在线/LWT、心跳、`focus`/`normal` 采样切换；虚拟设备可生成状态与控制回执 JSON；可通过 `simulator/verify_mqtt.py` 一键验证本地 MQTT 协议行为
 - AI 服务: 提供区域判断工具与事件 demo 输出；第一版接入 YOLO 猫检测 + 跟踪与区域/重量事件即可，个体识别（ReID/参考图比对）留作后续扩展

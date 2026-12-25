@@ -61,7 +61,7 @@
 | TC-07 | 多猫同框 | 两条 `identity=uncertain` 活动记录，`cat_id=null`；若重量变化达标只生成一条带 `meta.shared=true` 的整体事件 | | | |
 | TC-08 | 异常事件 | 入库 + “疑似猫冲突”告警 | | | |
 | TC-09 | Broker 断连重连 | Broker 重启后节点自动恢复上报 | | | |
-| TC-10 | （其他） | | | | |
+| TC-10 | 烟感异常 | `smoke_mv` 超阈值或 `smoke_alarm=true` → critical“烟雾异常”告警 + `anomaly_smoke` 事件可出现在回放时间轴；60 秒内同节点去重 | | | | |
 
 ## 6. 缺陷记录
 
