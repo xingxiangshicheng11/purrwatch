@@ -1,39 +1,136 @@
+import { reactive } from 'vue'
+
 import * as mock from '../mock/data'
+
+const TOKEN_KEY = 'pw_token'
+const USER_KEY = 'pw_user'
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
 
+/** 401：未登录或 token 过期，必须跳登录页，不能回退 Mock */
+export class AuthError extends Error {
+  constructor(message = '登录已失效，请重新登录') {
+    super(message)
+    this.name = 'AuthError'
+  }
+}
+
+/** 连不上后台（没启动 / 网络断），演示时可以回退 Mock */
+export class NetworkError extends Error {
+  constructor(message = '后台未启动或网络不可达') {
+    super(message)
+    this.name = 'NetworkError'
+  }
+}
+
+function readUser() {
+  try {
+    return JSON.parse(localStorage.getItem(USER_KEY) || 'null')
+  } catch {
+    return null
+  }
+}
+
+// 响应式会话，登录/退出后顶栏能立刻更新
+const session = reactive({
+  token: localStorage.getItem(TOKEN_KEY) || '',
+  user: readUser()
+})
+
+export const auth = {
+  get token() {
+    return session.token
+  },
+  get user() {
+    return session.user
+  },
+  get loggedIn() {
+    return Boolean(session.token)
+  },
+  save(payload) {
+    session.token = payload.access_token || ''
+    session.user = payload.user || null
+    localStorage.setItem(TOKEN_KEY, session.token)
+    localStorage.setItem(USER_KEY, JSON.stringify(session.user))
+  },
+  clear() {
+    session.token = ''
+    session.user = null
+    localStorage.removeItem(TOKEN_KEY)
+    localStorage.removeItem(USER_KEY)
+  }
+}
+
+let onUnauthorized = null
+/** 由 main.js 注入：收到 401 时跳登录页 */
+export function setUnauthorizedHandler(handler) {
+  onUnauthorized = handler
+}
+
 async function request(path, options = {}) {
-  const response = await fetch(path, options)
+  const { skipAuth = false, ...rest } = options
+  const headers = { ...(rest.headers || {}) }
+  if (!skipAuth && auth.token) headers.Authorization = `Bearer ${auth.token}`
+
+  let response
+  try {
+    response = await fetch(path, { ...rest, headers })
+  } catch {
+    throw new NetworkError()
+  }
+
+  if (response.status === 401) {
+    auth.clear()
+    if (onUnauthorized) onUnauthorized()
+    throw new AuthError()
+  }
+
   if (!response.ok) {
     let detail = `HTTP ${response.status}`
     try {
       const body = await response.json()
       detail = body.detail || detail
     } catch {
-      return Promise.reject(new Error(detail))
+      // 保留默认提示
     }
     throw new Error(detail)
   }
+
+  if (response.status === 204) return null
   return response.json()
 }
 
+/**
+ * 只有「连不上后台」才回退 Mock；401 与业务错误一律抛给页面，
+ * 否则真实接口出错会被 Mock 掩盖（演示看着正常、其实一条真数据都没有）。
+ */
 async function getWithFallback(path, mockKey) {
   try {
     return await request(path)
-  } catch {
-    return clone(mock[mockKey])
+  } catch (error) {
+    if (error instanceof NetworkError) return clone(mock[mockKey])
+    throw error
   }
 }
 
+const jsonPost = (path, body) => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body)
+})
+
 export const api = {
+  // ---- 认证 ----
+  login: (username, password) =>
+    request('/api/auth/login', { ...jsonPost('/api/auth/login', { username, password }), skipAuth: true }),
+  register: (username, password) =>
+    request('/api/auth/register', { ...jsonPost('/api/auth/register', { username, password }), skipAuth: true }),
+  me: () => request('/api/auth/me'),
+
+  // ---- 业务 ----
   getCameras: () => getWithFallback('/api/cameras', 'cameras'),
   getCats: () => getWithFallback('/api/cats', 'cats'),
-  createCat: (payload) =>
-    request('/api/cats', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    }),
+  createCat: (payload) => request('/api/cats', jsonPost('/api/cats', payload)),
   getEvents: (params = {}) => {
     const query = new URLSearchParams()
     Object.entries(params).forEach(([key, value]) => {
@@ -59,11 +156,7 @@ export const api = {
       body: JSON.stringify({ authorized })
     }),
   sendCommand: (deviceId, command, params = {}) =>
-    request(`/api/devices/${deviceId}/commands`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command, params })
-    }),
+    request(`/api/devices/${deviceId}/commands`, jsonPost(`/api/devices/${deviceId}/commands`, { command, params })),
   getCommands: (deviceId) => getWithFallback(`/api/devices/${deviceId}/commands`, 'commands'),
   getAlerts: () => getWithFallback('/api/alerts', 'alerts'),
   markAlertRead: (alertId) => request(`/api/alerts/${alertId}/read`, { method: 'POST' })
