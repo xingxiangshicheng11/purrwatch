@@ -176,15 +176,18 @@ cam_bowls:
 
 ## 3. 演示脚本
 
-`deploy\demo.ps1` 用一条命令把演示链路拉起来（后台 + 三类模拟数据 + 打印入口地址），
-结束按 Enter 自动收摊。
+`deploy\demo.ps1` 用一条命令把演示链路拉起来（后台 + 登录拿 token + 摄像头 HLS + 三类模拟数据 + 打印入口地址），
+跑完自动收摊。
 
 ```powershell
 # 默认演示 30 秒，跑完自动停
-powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 30
+pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 30
 
-# 演示完保持后台不退出（自己 Ctrl+C）
-powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
+# 演示完保持后台不退出
+pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
+
+# 不动摄像头那一路，只跑数据
+pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -SkipMedia
 ```
 
 参数：
@@ -195,8 +198,18 @@ powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
 | `-KeepBackend` | 关 | 结束时不停后台 |
 | `-SkipChecks` | 关 | 跳过 Mosquitto / 端口预检 |
 | `-BackendPort` | 8000 | 后台端口 |
+| `-SkipLogin` | 关 | 不登录、不取 token |
+| `-Username` / `-Password` | demo / demo123456 | 演示账号，可覆盖 |
+| `-SkipMedia` | 关 | 不启 MediaMTX、不推流 |
+| `-MediaMtxExe` | 自动找 | 显式指定 mediamtx.exe |
+| `-FfmpegExe` | 自动找 | 显式指定 ffmpeg.exe |
+| `-MediaSource` | storage\test\pattern.mp4 | 推流用的视频源 |
 
-脚本只做三件事：预检（服务在不在、端口占没占）、起进程、收尾清理。它不碰数据库，不删文件。
+脚本做四件事：预检（服务在不在、端口占没占）、登录取 token（写进 `PURRWATCH_TOKEN`，后面调接口和 `media_pipeline` 不用再手动带）、
+起 MediaMTX + 一路 ffmpeg 推流并自检 m3u8 能不能 200、起模拟数据源；结束时只停自己起的进程。它不碰数据库，不删文件。
+
+`mediamtx.exe` 和 `ffmpeg.exe` 都是自动查找（环境变量 `MEDIAMTX_EXE` / `FFMPEG_EXE`、仓库 `tools/`、`D:\cat\tools\`、winget 安装目录），
+找不到只告警、不中断演示。
 
 ## 4. Docker（可选）
 
