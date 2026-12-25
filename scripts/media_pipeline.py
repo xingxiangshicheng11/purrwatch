@@ -21,8 +21,8 @@
     python scripts/media_pipeline.py record --source storage/test/pattern.mp4 --camera-id cam_bowls --segment 30
     python scripts/media_pipeline.py list
     python scripts/media_pipeline.py clip --camera-id cam_bowls --event-id evt-demo --start-ts-ms 1798080000000 --duration 15
-    python scripts/media_pipeline.py cleanup --days 7            # 演练
-    python scripts/media_pipeline.py cleanup --days 7 --apply    # 真删
+    python scripts/media_pipeline.py cleanup                    # 演练，天数读后台设置
+    python scripts/media_pipeline.py cleanup --days 7 --apply    # 真删，手动指定 7 天
 
 注意（如实说明）：
 
@@ -47,6 +47,7 @@ DEFAULT_CAMERA = "cam_bowls"
 DEFAULT_SEGMENT_S = 60
 DEFAULT_DURATION_S = 15
 DEFAULT_API_BASE = "http://127.0.0.1:8000"
+DEFAULT_RETENTION_DAYS = 7
 MS_PER_DAY = 24 * 3600 * 1000
 
 
@@ -575,13 +576,37 @@ def cmd_clip(args: argparse.Namespace) -> int:
     return 0
 
 
+def resolve_retention_days(args: argparse.Namespace) -> tuple[int, str]:
+    """保留天数：命令行 --days 优先，其次读后台 /api/settings 的 recording_retention_days，最后兜底 7 天。"""
+    if args.days is not None:
+        return max(1, int(args.days)), "命令行"
+
+    token = args.token or os.getenv("PURRWATCH_TOKEN", "")
+    if not token:
+        return DEFAULT_RETENTION_DAYS, "兜底（没给 --days 也没 token）"
+
+    import httpx
+
+    url = f"{args.api_base.rstrip('/')}/api/settings"
+    try:
+        response = httpx.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=10.0)
+        if response.status_code == 200:
+            days = int(response.json().get("recording_retention_days") or DEFAULT_RETENTION_DAYS)
+            return days, "后台设置"
+        print(f"[!] 读设置失败（{response.status_code}），按 {DEFAULT_RETENTION_DAYS} 天兜底")
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        print(f"[!] 读设置失败（{exc}），按 {DEFAULT_RETENTION_DAYS} 天兜底")
+    return DEFAULT_RETENTION_DAYS, "兜底"
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
     storage = Path(args.storage)
     now_ms = int(time.time() * 1000)
-    expired = expired_recordings(storage, now_ms, args.days)
+    days, source = resolve_retention_days(args)
+    expired = expired_recordings(storage, now_ms, days)
     total_mb = round(sum(path.stat().st_size for path in expired) / 1024 / 1024, 2)
 
-    print(f"保留 {args.days} 天，找到 {len(expired)} 个超期录像，合计 {total_mb} MB")
+    print(f"保留 {days} 天（来源：{source}），找到 {len(expired)} 个超期录像，合计 {total_mb} MB")
     for path in expired:
         print(f"  - {path}")
     if not expired:
@@ -831,7 +856,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_clip.set_defaults(func=cmd_clip)
 
     p_clean = sub.add_parser("cleanup", help="清理超期录像")
-    p_clean.add_argument("--days", type=int, default=7)
+    p_clean.add_argument("--days", type=int, default=None, help="保留天数；不给就读后台 /api/settings，再兜底 7")
+    p_clean.add_argument("--token", default="", help="后台 token（默认读环境变量 PURRWATCH_TOKEN）")
+    p_clean.add_argument("--api-base", default=DEFAULT_API_BASE, help="后台地址，默认 http://127.0.0.1:8000")
     p_clean.add_argument("--apply", action="store_true", help="真删；不加只演练")
     p_clean.set_defaults(func=cmd_cleanup)
 
