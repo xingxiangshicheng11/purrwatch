@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import User
-from ..schemas import AuthLogin, AuthRegister, TokenOut, UserOut
+from ..schemas import AuthLogin, AuthRegister, PasswordChange, PasswordChangeOut, TokenOut, UserOut
 from ..services.auth import create_access_token, hash_password, verify_password
 from ..services.settings_manager import ensure_default_settings
 
@@ -59,6 +59,19 @@ def login(payload: AuthLogin, db: Session = Depends(get_db)):
             headers={"WWW-Authenticate": "Bearer"},
         )
     return _to_token_out(user)
+
+
+@router.post("/password", response_model=PasswordChangeOut)
+def change_password(
+    payload: PasswordChange,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="current password is incorrect")
+    current_user.password_hash = hash_password(payload.new_password)
+    db.commit()
+    return PasswordChangeOut()
 
 
 @router.get("/me", response_model=UserOut)

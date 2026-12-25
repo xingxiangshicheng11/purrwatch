@@ -20,7 +20,7 @@ from ..schemas import (
     DeviceOut,
     DeviceUpdate,
 )
-from ..services.device_manager import execute_command
+from ..services.device_manager import count_device_used_today, execute_command
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
 rules_router = APIRouter(prefix="/api/auto-rules", tags=["devices"])
@@ -207,13 +207,22 @@ def get_device_limits(
     db: Session = Depends(get_db),
 ):
     _get_owned_device(db, device_id, current_user.id)
+    now = int(time.time() * 1000)
+    used_today = count_device_used_today(db, device_id, now)
     row = db.get(DeviceLimit, device_id)
     if not row:
-        return DeviceLimitOut(device_id=device_id, daily_operation_limit=None, single_feed_limit=None, updated_ts_ms=0)
+        return DeviceLimitOut(
+            device_id=device_id,
+            daily_operation_limit=None,
+            single_feed_limit=None,
+            used_today=used_today,
+            updated_ts_ms=0,
+        )
     return DeviceLimitOut(
         device_id=row.device_id,
         daily_operation_limit=row.daily_operation_limit,
         single_feed_limit=row.single_feed_limit,
+        used_today=used_today,
         updated_ts_ms=row.updated_ts_ms,
     )
 
@@ -247,6 +256,7 @@ def update_device_limits(
         device_id=row.device_id,
         daily_operation_limit=row.daily_operation_limit,
         single_feed_limit=row.single_feed_limit,
+        used_today=count_device_used_today(db, device_id, now),
         updated_ts_ms=row.updated_ts_ms,
     )
 
