@@ -45,6 +45,17 @@ e53_sf1_status_t e53_sf1_beep_init(void)
 {
     unsigned int ret;
 
+    if (g_beep_ready) {
+        if (g_beep_state == E53_SF1_BEEP_ON) {
+            ret = IoTPwmStop(E53_SF1_PWM_PORT);
+            if (ret != IOT_SUCCESS) {
+                return E53_SF1_ERR_PWM_STOP;
+            }
+            g_beep_state = E53_SF1_BEEP_OFF;
+        }
+        return E53_SF1_OK;
+    }
+
     ret = IoTGpioInit(E53_SF1_BEEP_GPIO);
     if (ret != IOT_SUCCESS) {
         return E53_SF1_ERR_PWM_INIT;
@@ -95,6 +106,18 @@ e53_sf1_status_t e53_sf1_beep_set(e53_sf1_beep_state_t state)
         }
     }
     g_beep_state = state;
+    return E53_SF1_OK;
+}
+
+e53_sf1_status_t e53_sf1_beep_get_state(e53_sf1_beep_state_t *state)
+{
+    if (state == NULL) {
+        return E53_SF1_ERR_ARGUMENT;
+    }
+    if (!g_beep_ready) {
+        return E53_SF1_ERR_NOT_INIT;
+    }
+    *state = g_beep_state;
     return E53_SF1_OK;
 }
 

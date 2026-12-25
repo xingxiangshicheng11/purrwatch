@@ -1,15 +1,35 @@
+declare_args() {
+  # Board profile: IA1, IS1, SF1 (single-board tests) or ALL (legacy unified).
+  # Example (bash): hb build -f --gn-args 'n4_board="IA1"'
+  n4_board = "ALL"
+}
+
+assert(n4_board == "ALL" || n4_board == "IA1" ||
+           n4_board == "IS1" || n4_board == "SF1",
+       "Invalid n4_board value: expected ALL, IA1, IS1 or SF1")
+
 static_library("purrwatch_node") {
   # N1/N2/N3: local SHT30 + BH1750 + IS1 PIR + SF1 MQ-2/buzzer acquisition
-  # (no Wi-Fi/SNTP/MQTT). The existing MQTT node sources (purrwatch_main.c,
-  # pw_net.c, pw_mqtt.c) stay in this directory and will be re-enabled in N5.
+  # (no Wi-Fi/SNTP/MQTT). N4-B adds the unified sensor frame and pure software
+  # simulated weighing module; N4-C wires them into n1_env_main.c; N4-E-R2
+  # selects the board profile through the n4_board GN argument.
+  # The existing MQTT node sources (purrwatch_main.c, pw_net.c, pw_mqtt.c) stay
+  # in this directory and will be re-enabled in N5.
   sources = [
     "n1_env_main.c",
     "bh1750.c",
     "is1_pir.c",
     "e53_sf1.c",
+    "sensor_frame.c",
+    "weight_sim.c",
     "sensor_transport.c",
     "sensor_service.c",
     "sht3x_codec.c",
+  ]
+
+  defines = [
+    "N4_BOARD_SELECTED",
+    "N4_BOARD_${n4_board}",
   ]
 
   include_dirs = [
