@@ -1,19 +1,29 @@
-﻿# PurrWatch 演示脚本：一条命令拉起后台 + 三类模拟数据
+# PurrWatch 演示脚本：一条命令拉起后台 + 三类模拟数据 + 摄像头 HLS 画面
 # 用法：
-#   powershell -ExecutionPolicy Bypass -File deploy\demo.ps1
-#   powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 60 -KeepBackend
+#   pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1
+#   pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 60 -KeepBackend
+#   pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -SkipMedia        # 不启 MediaMTX
 # 说明：只启动进程和灌演示数据，不改数据库、不删文件；结束时会停掉自己起的进程。
 
 param(
     [int]$DemoSeconds = 30,
     [int]$BackendPort = 8000,
     [switch]$KeepBackend,
-    [switch]$SkipChecks
+    [switch]$SkipChecks,
+    [switch]$SkipLogin,
+    [switch]$SkipMedia,
+    [string]$Username = 'demo',
+    [string]$Password = 'demo123456',
+    [string]$MediaSource = '',
+    [string]$MediaMtxExe = '',
+    [string]$FfmpegExe = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Started = @()
+$Token = ''
+$MtxUp = $false
 
 function Write-Step([string]$Text) {
     Write-Host ""
@@ -32,6 +42,51 @@ function Test-Port([int]$Port) {
     } catch {
         return $false
     }
+}
+
+function Find-MediaMtx {
+    # 找 mediamtx.exe：命令行 > 环境变量 > 仓库 tools/ > 本机 D:\cat\tools\ > PATH
+    $candidates = @()
+    if ($MediaMtxExe) { $candidates += $MediaMtxExe }
+    if ($env:MEDIAMTX_EXE) { $candidates += $env:MEDIAMTX_EXE }
+    $candidates += (Join-Path $RepoRoot 'tools\mediamtx\mediamtx.exe')
+    $candidates += 'D:\cat\tools\mediamtx\mediamtx.exe'
+    foreach ($path in $candidates) {
+        if ($path -and (Test-Path -LiteralPath $path)) { return (Resolve-Path -LiteralPath $path).Path }
+    }
+    $cmd = Get-Command 'mediamtx.exe' -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+function Find-Ffmpeg {
+    # 找 ffmpeg.exe：命令行 > 环境变量 > PATH > winget 安装目录
+    $candidates = @()
+    if ($FfmpegExe) { $candidates += $FfmpegExe }
+    if ($env:FFMPEG_EXE) { $candidates += $env:FFMPEG_EXE }
+    foreach ($name in @('ffmpeg.exe', 'ffmpeg')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd) { $candidates += $cmd.Source }
+    }
+    $winget = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+    if (Test-Path -LiteralPath $winget) {
+        $candidates += @(Get-ChildItem -LiteralPath $winget -Directory -Filter 'Gyan.FFmpeg*' -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory -Filter 'ffmpeg-*' -ErrorAction SilentlyContinue } |
+            ForEach-Object { Join-Path $_.FullName 'bin\ffmpeg.exe' })
+    }
+    $candidates += 'C:\ffmpeg\bin\ffmpeg.exe'
+    foreach ($path in $candidates) {
+        if ($path -and (Test-Path -LiteralPath $path)) { return (Resolve-Path -LiteralPath $path).Path }
+    }
+    return $null
+}
+
+function Get-Token([string]$Base, [string]$User, [string]$Pass) {
+    $body = @{ username = $User; password = $Pass } | ConvertTo-Json -Compress
+    $resp = Invoke-RestMethod -Method Post -Uri "$Base/api/auth/login" `
+        -ContentType 'application/json; charset=utf-8' `
+        -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 10
+    return $resp.access_token
 }
 
 # ---------------------------------------------------------------- 预检
@@ -87,6 +142,75 @@ if (Test-Port $BackendPort) {
     Write-Ok "后台就绪：http://127.0.0.1:$BackendPort  （文档 /docs）"
 }
 
+# ---------------------------------------------------------------- 登录取 token
+if (-not $SkipLogin) {
+    Write-Step "登录演示账号（$Username）"
+    try {
+        $Token = Get-Token "http://127.0.0.1:$BackendPort" $Username $Password
+        $env:PURRWATCH_TOKEN = $Token
+        Write-Ok "已取到 token（$($Token.Length) 字符），已写入环境变量 PURRWATCH_TOKEN"
+        Write-Ok '后面调 /api/events、/api/devices、media_pipeline cleanup 都不用再手动带 token'
+    } catch {
+        Write-Warn2 "登录失败：$($_.Exception.Message)"
+        Write-Warn2 "演示账号默认 $Username / $Password，可用 -Username / -Password 覆盖"
+    }
+}
+
+# ---------------------------------------------------------------- 摄像头 HLS
+if (-not $SkipMedia) {
+    Write-Step '摄像头 HLS（MediaMTX）'
+
+    $MtxUp = $false
+    $MtxExe = Find-MediaMtx
+    if ($null -eq $MtxExe) {
+        Write-Warn2 '没找到 mediamtx.exe，跳过实时画面（下载见 deploy\README.md 第 2 节，或用 -MediaMtxExe 指定）'
+    } elseif (Test-Port 8554 -and (Test-Port 8888)) {
+        Write-Ok 'MediaMTX 已在跑（8554/8888），直接复用，不重复启动'
+        $MtxUp = $true
+    } else {
+        $MtxLog = Join-Path $RepoRoot 'storage\test\mtx.out.log'
+        $MtxErr = Join-Path $RepoRoot 'storage\test\mtx.err.log'
+        $MtxConfig = Join-Path $RepoRoot 'deploy\mediamtx\mediamtx.yml'
+        $MtxProcess = Start-Process -FilePath $MtxExe -ArgumentList $MtxConfig `
+            -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput $MtxLog -RedirectStandardError $MtxErr
+        $Started += $MtxProcess
+
+        $deadline = (Get-Date).AddSeconds(10)
+        while ((Get-Date) -lt $deadline -and -not (Test-Port 8888)) { Start-Sleep -Milliseconds 500 }
+        if (Test-Port 8888) {
+            Write-Ok "MediaMTX 就绪：RTSP :8554，HLS :8888（配置 deploy\mediamtx\mediamtx.yml）"
+            $MtxUp = $true
+        } else {
+            Write-Warn2 "MediaMTX 没起来，看 $MtxErr"
+        }
+    }
+
+    if ($MtxUp) {
+        $ffmpegPath = Find-Ffmpeg
+        $source = if ($MediaSource) { $MediaSource } else { Join-Path $RepoRoot 'storage\test\pattern.mp4' }
+        if ($null -eq $ffmpegPath) {
+            Write-Warn2 '没找到 ffmpeg（PATH 和 winget 目录都没有），跳过推流；装法：winget install Gyan.FFmpeg，或用 -FfmpegExe 指定'
+        } elseif (-not (Test-Path -LiteralPath $source)) {
+            Write-Warn2 "找不到推流源 $source，先跑 python scripts\media_pipeline.py testvideo 生成"
+        } else {
+            $PushProcess = Start-Process -FilePath $ffmpegPath `
+                -ArgumentList '-hide_banner', '-loglevel', 'warning', '-re', '-stream_loop', '-1', `
+                    '-i', $source, '-c', 'copy', '-f', 'rtsp', 'rtsp://127.0.0.1:8554/cam_bowls' `
+                -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden `
+                -RedirectStandardOutput (Join-Path $RepoRoot 'storage\test\push.out.log') `
+                -RedirectStandardError (Join-Path $RepoRoot 'storage\test\push.err.log')
+            $Started += $PushProcess
+            Start-Sleep -Seconds 4
+            if ($PushProcess.HasExited) {
+                Write-Warn2 '推流进程已退出，看 storage\test\push.err.log'
+            } else {
+                Write-Ok "已推一路测试流到 rtsp://127.0.0.1:8554/cam_bowls（源 $([IO.Path]::GetFileName($source))，循环播放）"
+            }
+        }
+    }
+}
+
 # ---------------------------------------------------------------- 模拟数据源
 Write-Step "启动模拟数据源（运行 $DemoSeconds 秒）"
 
@@ -128,8 +252,24 @@ Write-Host "  接口：http://127.0.0.1:$BackendPort/docs" -ForegroundColor Whit
 Write-Host "  遥测：http://127.0.0.1:$BackendPort/api/telemetry/latest?node_id=bowls-01" -ForegroundColor White
 Write-Host "  事件：http://127.0.0.1:$BackendPort/api/events?limit=10" -ForegroundColor White
 Write-Host "  告警：http://127.0.0.1:$BackendPort/api/alerts" -ForegroundColor White
+if ($MtxUp) {
+    $HlsUrl = 'http://127.0.0.1:8888/cam_bowls/index.m3u8'
+    Write-Host "  画面：$HlsUrl" -ForegroundColor White
+    try {
+        $probe = Invoke-WebRequest -Uri $HlsUrl -UseBasicParsing -TimeoutSec 5
+        $text = [Text.Encoding]::UTF8.GetString($probe.Content)
+        if ($text -match '#EXTM3U') {
+            Write-Ok "HLS 播放列表 200，可直接喂 VLC / hls.js（$($probe.RawContentLength) 字节）"
+        } else {
+            Write-Warn2 "HLS 返回 200 但不是播放列表，检查推流是否在跑"
+        }
+    } catch {
+        Write-Warn2 "取 $HlsUrl 失败：$($_.Exception.Message)"
+    }
+}
 Write-Host ""
-Write-Host "  建议演示顺序：环境页实时数据 → 事件页疑似进食 → 设备页下发指令 → 告警列表" -ForegroundColor DarkGray
+Write-Host "  除 /health、/api/auth/*、/docs 外，接口都要 Bearer token；本脚本已把 token 放进 PURRWATCH_TOKEN" -ForegroundColor DarkGray
+Write-Host "  建议演示顺序：实时画面 → 环境页实时数据 → 事件页疑似进食 → 设备页下发指令 → 告警列表" -ForegroundColor DarkGray
 
 # ---------------------------------------------------------------- 收尾
 Write-Step '收尾'

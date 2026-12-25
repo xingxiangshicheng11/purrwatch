@@ -139,3 +139,39 @@ def test_collect_segments_reads_sidecar(tmp_path):
     assert segments[0]["start_ts_ms"] == 1000
     assert segments[0]["end_ts_ms"] == 31000
     assert segments[0]["run"] == "2026-12-24#1"
+
+
+def test_find_gaps_reports_gap_between_segments(tmp_path):
+    first = tmp_path / "cam_20261224_100000.mp4"
+    second = tmp_path / "cam_20261224_100100.mp4"
+    segments = [
+        {"path": first, "start_ts_ms": 0, "end_ts_ms": 10_000},
+        {"path": second, "start_ts_ms": 12_000, "end_ts_ms": 22_000},
+    ]
+    gaps = mp.find_gaps(segments, gap_ms=1500)
+    assert len(gaps) == 1
+    assert gaps[0]["gap_ms"] == 2000
+    assert gaps[0]["prev"] == first.name
+
+
+def test_find_gaps_ignores_unknown_end(tmp_path):
+    segments = [
+        {"path": tmp_path / "a.mp4", "start_ts_ms": 0, "end_ts_ms": None},
+        {"path": tmp_path / "b.mp4", "start_ts_ms": 99_000, "end_ts_ms": 100_000},
+    ]
+    assert mp.find_gaps(segments, gap_ms=1500) == []
+
+
+def test_storage_usage_counts_only_video(tmp_path):
+    day = tmp_path / "recordings" / "cam" / "2026-12-24"
+    day.mkdir(parents=True)
+    (day / "a.mp4").write_bytes(b"x" * 1024 * 1024)
+    (day / "segments.csv").write_text("#run,0,30\n", encoding="utf-8")
+    clips = tmp_path / "clips"
+    clips.mkdir(parents=True)
+    (clips / "evt.mp4").write_bytes(b"x" * 512 * 1024)
+    usage = mp.storage_usage(tmp_path)
+    assert usage["recordings_files"] == 1
+    assert usage["recordings_mb"] == 1.0
+    assert usage["clips_files"] == 1
+    assert usage["clips_mb"] == 0.5
