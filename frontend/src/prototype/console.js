@@ -667,7 +667,7 @@ function momentBody(date, evs, sec) {
             <span class="chip ${MARK_TYPES[near.type]}">${near.type}</span>
             <span class="chip chip-gray">猫 · 身份不确定</span></div>
           <p class="muted" style="margin:6px 0 0;font-size:12.5px;line-height:1.6">${esc(near.desc)}</p>
-          <div class="ev-meta" style="margin-top:8px"><span>重量 ${near.weight}</span><span>置信度 ${Math.round(near.conf * 100)}%</span><span>${near.clip || '无片段'}</span></div>
+          <div class="ev-meta" style="margin-top:8px"><span>重量 ${near.weight}</span><span>置信度 ${Math.round(near.conf * 100)}%</span>${near.clip ? `<button class="link-btn" data-action="play-clip" data-id="${near.id}">▶ ${esc(near.clip)}</button>` : '<span>无片段</span>'}</div>
         </article>`
       : `<div class="moment-empty"><strong>${t} 没有记录到事件</strong><p>画面继续往下走，出现异常时这里会自动换掉。</p></div>`;
   return `<div class="section-head"><div><h3>此刻 ${t}</h3><div class="sub">跟着播放位置变，往下翻是这一天的全部事件</div></div>${headChip}</div>
@@ -1916,7 +1916,7 @@ const actions = {
         <div><span>疑似对象</span><strong>猫 · 身份不确定</strong></div>
         <div><span>重量变化</span><strong class="num">${e.weight}</strong></div>
         <div><span>置信度</span><strong class="num">${Math.round(e.conf * 100)}%${e.identity === '不确定' ? ' · 身份不确定' : ''}</strong></div>
-        <div><span>事件片段</span><strong>${esc(e.clip || '无')}</strong></div>
+        <div><span>事件片段</span><strong>${e.clip ? `<button class="link-btn" data-action="play-clip" data-id="${e.id}">${esc(e.clip)}</button>` : '无'}</strong></div>
       </div>
       <p class="detail-desc">${esc(e.desc)}</p>
       <div class="modal-actions">
@@ -1924,6 +1924,13 @@ const actions = {
         ${!e.read ? `<button class="btn btn-ghost" data-action="alert-read" data-id="${e.id}">标为已读</button>` : ''}
         <button class="btn btn-primary" data-action="open-event" data-id="${e.id}">查看回放</button>
       </div>`);
+  },
+  'play-clip': el => {
+    const id = el.dataset.id; if (!id) return;
+    const url = `${API_BASE}/api/events/${encodeURIComponent(id)}/clip/file?token=${encodeURIComponent(authToken())}`;
+    openModal(`<div class="modal-head"><div><h3>事件片段</h3><div class="sub num">${esc(id)}</div></div><button class="icon-btn" data-action="close-modal" aria-label="关闭">✕</button></div>
+      <video controls autoplay playsinline style="width:100%;border-radius:12px;background:#0b1220" src="${url}"></video>
+      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button></div>`);
   },
   'replay-type': el => { state.replayType = el.dataset.type; renderPage(); },
   'replay-day': () => toast('回放只展示后端有录像分段的时段', '📅'),
