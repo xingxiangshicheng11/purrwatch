@@ -1,4 +1,4 @@
-# Web 管理端操作说明（潘丽萍 / 前端交付）
+# Web 管理端操作说明（前端交付）
 
 > 工程版入口：`http://localhost:5174/login`（默认端口 5173 也可，`npm run dev -- --port 5174`）
 > 后端接口文档：`http://127.0.0.1:8000/docs`
@@ -46,13 +46,13 @@
 
 | 需要的东西 | 提供方 | 前端现状 |
 | --- | --- | --- |
-| 摄像头 RTSP → MediaMTX HLS（`hls_url` 可访问） | 卢欢欢 / 郭碧洳 | 实时监控页已接 hls.js，无流时显示占位/错误提示；本机需装 MediaMTX 并推流后才有画面 |
-| FFmpeg 分段录像文件 + `recordings` 索引（`available=true`） | 卢欢欢 / 赵程程 | 回放页按 `/api/recordings` 播放分段并支持跳转/倍速；没有 mp4 文件时段落显示「文件缺失」占位 |
-| 事件片段 `storage/clips/{event_id}.mp4` | 卢欢欢 / 韦佳慧 | 事件详情「播放事件片段」已接 `/api/events/{id}/clip`，有文件才可播 |
-| AI 检测/跟踪/区域事件经 MQTT 入库 | 韦佳慧 / 赵程程 | 实时监控检测框读取 `/api/cameras/{id}/tracking`，事件/回放标记读取 `/api/events` |
-| 传感器遥测、烟感实时数据 | 郭碧洳 / 卢欢欢模拟器 | 环境与盆重页读取 `/api/telemetry/*`，每 10 秒随 WS 刷新 |
-| 猫参考图与测试视频（`data/cat_gallery/`、`data/test_videos/`、索引表） | 潘丽萍（需实际拍摄/收集） | 目录与采集计划已建好，页面已可上传并显示；真实素材需人工拍摄放入 |
-| 后端参考图读取/删除接口 `GET/DELETE /api/cats/{cat_id}/reference-images/{filename}` | 赵程程（已合入 #34） | 后端已提供，前端已接入读取并显示缩略图；删除接口已就绪，当前页面未放置单独删除按钮 |
+| 摄像头 RTSP → MediaMTX HLS（`hls_url` 可访问） | 集成与设备接入 / 硬件与嵌入式模块 | 实时监控页已接 hls.js，无流时显示占位/错误提示；本机需装 MediaMTX 并推流后才有画面 |
+| FFmpeg 分段录像文件 + `recordings` 索引（`available=true`） | 集成与设备接入 / 后端平台模块 | 回放页按 `/api/recordings` 播放分段并支持跳转/倍速；没有 mp4 文件时段落显示「文件缺失」占位 |
+| 事件片段 `storage/clips/{event_id}.mp4` | 集成与设备接入 / AI 视觉服务模块 | 事件详情「播放事件片段」已接 `/api/events/{id}/clip`，有文件才可播 |
+| AI 检测/跟踪/区域事件经 MQTT 入库 | AI 视觉服务 / 后端平台模块 | 实时监控检测框读取 `/api/cameras/{id}/tracking`，事件/回放标记读取 `/api/events` |
+| 传感器遥测、烟感实时数据 | 硬件与嵌入式 / 集成模拟器模块 | 环境与盆重页读取 `/api/telemetry/*`，每 10 秒随 WS 刷新 |
+| 猫参考图与测试视频（`data/cat_gallery/`、`data/test_videos/`、索引表） | 前端模块（需实际拍摄/收集） | 目录与采集计划已建好，页面已可上传并显示；真实素材需人工拍摄放入 |
+| 后端参考图读取/删除接口 `GET/DELETE /api/cats/{cat_id}/reference-images/{filename}` | 后端平台模块（已合入 #34） | 后端已提供，前端已接入读取并显示缩略图；删除接口已就绪，当前页面未放置单独删除按钮 |
 
 ## 5. 页面截图
 

@@ -171,7 +171,7 @@ def main() -> int:
         for i, p in enumerate(problems, 1):
             print(f"  {i}. {p}")
     else:
-        print("  全部达标，可以通知韦佳慧异步验收")
+        print("  全部达标，可以通知 AI 视觉服务模块异步验收")
     for n in notes:
         print(f"  提示：{n}")
 
