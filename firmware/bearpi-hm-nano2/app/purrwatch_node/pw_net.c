@@ -34,7 +34,7 @@ typedef enum {
     PW_TIME_DONE
 } pw_time_state_t;
 
-static int g_wifi_ready = 0;
+static int g_wifi_registered = 0;
 static volatile int g_scan_done = 0;
 static volatile int g_scan_count = 0;
 static volatile int g_connect_result = 0; /* 0 pending, 1 ok, -1 failed */
@@ -61,10 +61,9 @@ static uint64_t g_time_last_epoch_ms = 0;
 static void OnWifiScanStateChanged(int state, int size)
 {
     (void)state;
-    if (size > 0) {
-        g_scan_count = size;
-        g_scan_done = 1;
-    }
+    g_scan_count = (size > 0) ? size : 0;
+    /* A completed scan with zero networks must also release the waiter. */
+    g_scan_done = 1;
 }
 
 static void OnWifiConnectionChanged(int state, WifiLinkedInfo *info)
@@ -103,40 +102,59 @@ uint32_t PwUptimeMs(void)
     return (uint32_t)(((uint64_t)tick * 1000ULL) / (uint64_t)freq);
 }
 
+static void PwDelayMs(uint32_t ms)
+{
+    uint32_t freq = osKernelGetTickFreq();
+    uint32_t ticks;
+
+    if (freq == 0U) {
+        freq = 100U;
+    }
+    ticks = (uint32_t)(((uint64_t)ms * (uint64_t)freq + 999ULL) / 1000ULL);
+    if (ticks == 0U) {
+        ticks = 1U;
+    }
+    (void)osDelay(ticks);
+}
+
 static int WifiInitOnce(void)
 {
     int i;
+    WifiErrorCode error;
 
-    if (g_wifi_ready) {
-        return 0;
+    if (!g_wifi_registered) {
+        g_wifi_event.OnWifiScanStateChanged = OnWifiScanStateChanged;
+        g_wifi_event.OnWifiConnectionChanged = OnWifiConnectionChanged;
+        g_wifi_event.OnHotspotStaJoin = OnHotspotStaJoin;
+        g_wifi_event.OnHotspotStaLeave = OnHotspotStaLeave;
+        g_wifi_event.OnHotspotStateChanged = OnHotspotStateChanged;
+
+        if (RegisterWifiEvent(&g_wifi_event) != WIFI_SUCCESS) {
+            printf("[PW] wifi: RegisterWifiEvent failed\n");
+            return -1;
+        }
+        g_wifi_registered = 1;
     }
 
-    g_wifi_event.OnWifiScanStateChanged = OnWifiScanStateChanged;
-    g_wifi_event.OnWifiConnectionChanged = OnWifiConnectionChanged;
-    g_wifi_event.OnHotspotStaJoin = OnHotspotStaJoin;
-    g_wifi_event.OnHotspotStaLeave = OnHotspotStaLeave;
-    g_wifi_event.OnHotspotStateChanged = OnHotspotStateChanged;
-
-    if (RegisterWifiEvent(&g_wifi_event) != WIFI_SUCCESS) {
-        printf("[PW] wifi: RegisterWifiEvent failed\n");
-        return -1;
-    }
     for (i = 0; i < 100 && wifi_is_wifi_inited() == 0; i++) {
-        osDelay(10U);
+        PwDelayMs(10U);
     }
     if (wifi_is_wifi_inited() == 0) {
         printf("[PW] wifi: init wait timed out\n");
         return -1;
     }
-    if (EnableWifi() != WIFI_SUCCESS) {
-        printf("[PW] wifi: EnableWifi failed\n");
-        return -1;
-    }
+
     if (IsWifiActive() == 0) {
-        printf("[PW] wifi: station not active\n");
-        return -1;
+        error = EnableWifi();
+        if (error != WIFI_SUCCESS && error != ERROR_WIFI_BUSY) {
+            printf("[PW] wifi: EnableWifi failed (%d)\n", (int)error);
+            return -1;
+        }
+        if (IsWifiActive() == 0) {
+            printf("[PW] wifi: station not active\n");
+            return -1;
+        }
     }
-    g_wifi_ready = 1;
     return 0;
 }
 
@@ -170,28 +188,55 @@ static int FindOrAddConfig(const char *ssid, const char *psk)
     return net_id;
 }
 
+static void WifiResetStation(void)
+{
+    if (g_wlan_netif != NULL) {
+        dhcp_stop(g_wlan_netif);
+        g_wlan_netif = NULL;
+    }
+    if (IsWifiActive() != 0) {
+        (void)Disconnect();
+        (void)DisableWifi();
+        PwDelayMs(200U);
+    }
+    g_scan_done = 0;
+    g_scan_count = 0;
+    g_connect_result = 0;
+    printf("[PW] wifi: station reset\n");
+}
+
 static int EnsureDhcp(void)
 {
     int i;
+    err_t dhcp_rc;
 
-    g_wlan_netif = netifapi_netif_find(PW_WIFI_PORT);
-    for (i = 0; g_wlan_netif == NULL && i < 30; i++) {
-        osDelay(PW_SCAN_STEP_MS);
+    if (g_wlan_netif == NULL) {
         g_wlan_netif = netifapi_netif_find(PW_WIFI_PORT);
+        for (i = 0; g_wlan_netif == NULL && i < 30; i++) {
+            PwDelayMs(PW_SCAN_STEP_MS);
+            g_wlan_netif = netifapi_netif_find(PW_WIFI_PORT);
+        }
     }
     if (g_wlan_netif == NULL) {
         printf("[PW] wifi: netif %s not found\n", PW_WIFI_PORT);
         return -1;
     }
 
-    (void)dhcp_start(g_wlan_netif);
+    if (dhcp_is_bound(g_wlan_netif) == ERR_OK) {
+        return 0;
+    }
+
+    dhcp_rc = dhcp_start(g_wlan_netif);
+    if (dhcp_rc != ERR_OK) {
+        printf("[PW] wifi: DHCP start rc=%d\n", (int)dhcp_rc);
+    }
     for (i = 0; i < (int)PW_DHCP_STEPS; i++) {
         if (dhcp_is_bound(g_wlan_netif) == ERR_OK) {
             printf("[PW] wifi: DHCP bound\n");
             netifapi_netif_common(g_wlan_netif, dhcp_clients_info_show, NULL);
             return 0;
         }
-        osDelay(PW_SCAN_STEP_MS);
+        PwDelayMs(PW_SCAN_STEP_MS);
     }
     printf("[PW] wifi: DHCP timed out\n");
     return -1;
@@ -216,7 +261,13 @@ int PwNetEnsureWifi(const char *ssid, const char *psk)
 
     memset(&linked, 0, sizeof(linked));
     if (GetLinkedInfo(&linked) == WIFI_SUCCESS && linked.connState == WIFI_CONNECTED) {
-        return 0;
+        /* Driver auto-reconnect may restore the link without DHCP; verify/start it. */
+        if (EnsureDhcp() == 0) {
+            return 0;
+        }
+        printf("[PW] wifi: linked without DHCP; resetting station\n");
+        WifiResetStation();
+        return -1;
     }
 
     printf("[PW] wifi: scanning for SSID \"%s\"\n", ssid);
@@ -232,14 +283,16 @@ int PwNetEnsureWifi(const char *ssid, const char *psk)
     if (error != WIFI_SUCCESS) {
         printf("[PW] wifi: Scan failed (%d)\n", (int)error);
         free(scan);
+        WifiResetStation();
         return -1;
     }
     for (i = 0; i < (int)PW_SCAN_STEPS && g_scan_done == 0; i++) {
-        osDelay(PW_SCAN_STEP_MS);
+        PwDelayMs(PW_SCAN_STEP_MS);
     }
     if (g_scan_done == 0) {
         printf("[PW] wifi: scan timed out\n");
         free(scan);
+        WifiResetStation();
         return -1;
     }
 
@@ -248,6 +301,7 @@ int PwNetEnsureWifi(const char *ssid, const char *psk)
     if (error != WIFI_SUCCESS) {
         printf("[PW] wifi: GetScanInfoList failed (%d)\n", (int)error);
         free(scan);
+        WifiResetStation();
         return -1;
     }
     for (i = 0; i < (int)scan_size; i++) {
@@ -272,17 +326,23 @@ int PwNetEnsureWifi(const char *ssid, const char *psk)
     error = ConnectTo(net_id);
     if (error != WIFI_SUCCESS) {
         printf("[PW] wifi: ConnectTo failed (%d)\n", (int)error);
+        WifiResetStation();
         return -1;
     }
     for (i = 0; i < (int)PW_CONNECT_STEPS && g_connect_result == 0; i++) {
-        osDelay(PW_SCAN_STEP_MS);
+        PwDelayMs(PW_SCAN_STEP_MS);
     }
     if (g_connect_result != 1) {
         printf("[PW] wifi: connect failed or timed out (check SSID/password/band)\n");
+        WifiResetStation();
         return -1;
     }
     printf("[PW] wifi: associated with \"%s\"\n", ssid);
-    return EnsureDhcp();
+    if (EnsureDhcp() != 0) {
+        WifiResetStation();
+        return -1;
+    }
+    return 0;
 }
 
 /* ------------------------------------------------------------------------- */

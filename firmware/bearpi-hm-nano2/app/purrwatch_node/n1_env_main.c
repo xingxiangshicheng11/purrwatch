@@ -9,9 +9,10 @@
  *   Weight - N4 software simulation only (weight_sim.c), source=SIMULATED
  * Bus: I2C1, SDA=GPIO16, SCL=GPIO15, initialised once by sensor_board_init().
  *
- * This local firmware is intentionally offline: it does not start Wi-Fi,
- * SNTP or MQTT. The existing MQTT node sources remain in this directory for
- * the later N5 integration stage and are not built by this BUILD.gn.
+ * By default this firmware is offline: it does not start Wi-Fi, SNTP or MQTT.
+ * When built for IA1/IS1/SF1 with N5_NET_ENABLE (N5-C/N5-D), the sensor task
+ * only pushes finished frames into the N5 ring buffer; a separate N5NetTask
+ * owns network I/O so sampling stays at 1 Hz independently of network state.
  *
  * Serial log (115200, one round per second):
  *   [ENV] temp=25.6C humidity=58.2% light=320.4lux sht30=OK bh1750=OK
@@ -32,6 +33,14 @@
 #include "n4_board_config.h"
 #include "sensor_frame.h"
 #include "weight_sim.h"
+
+#if defined(N5_NET_ENABLE)
+#if defined(N4_BOARD_ALL) || \
+    !(N4_BOARD_USE_IA1 || N4_BOARD_USE_IS1 || N4_BOARD_USE_SF1)
+#error "N5_NET_ENABLE requires the IA1, IS1 or SF1 board profile"
+#endif
+#include "n5_net.h"
+#endif
 
 #if N4_BOARD_USE_IA1
 #include "bh1750.h"
@@ -430,6 +439,17 @@ static void EnvSensorTask(void)
                DataSourceName(frame.beep_meta.source),
                frame.beep_meta.status);
 
+#if defined(N5_NET_ENABLE)
+        {
+            n5_net_status_t net_status = n5_net_submit_frame(&frame);
+            if (net_status == N5_NET_FULL) {
+                printf("[N4] WARN n5 ring full; frame dropped\n");
+            } else if (net_status != N5_NET_OK) {
+                printf("[N4] WARN n5 submit failed: %s\n", n5_net_status_name(net_status));
+            }
+        }
+#endif
+
         next_tick += period_ticks;
         now_tick = osKernelGetTickCount();
         remain = (int32_t)(next_tick - now_tick);
@@ -446,6 +466,12 @@ static void EnvSensorTask(void)
 static void EnvSensorEntry(void)
 {
     osThreadAttr_t attr;
+
+#if defined(N5_NET_ENABLE)
+    if (n5_net_start() != N5_NET_OK) {
+        printf("[N5] failed to start network task; sensor acquisition continues\n");
+    }
+#endif
 
     memset(&attr, 0, sizeof(attr));
     attr.name = "EnvSensorTask";
