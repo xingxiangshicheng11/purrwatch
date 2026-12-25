@@ -10,6 +10,8 @@
 - ``forbidden``：进入禁区后离开 → ``zone_intrusion`` 事件 + "进入禁区"告警
 - ``multi-cat``：两只不同 track 的猫同时进食物区且身份不确定 → 两条 ``identity=uncertain`` 的活动记录
 - ``anomaly``：直接上报异常事件（默认 ``anomaly_cat_conflict``）→ 告警
+- ``smoke``：烟感节点单独上报 ``smoke_mv`` 超阈值 → critical「烟雾异常」告警 + ``anomaly_smoke`` 事件
+- ``tracking``：按 2~5 FPS 推实时检测框 ``pet/ai/{camera}/tracking``，供实时监控页画框
 
 用法：
 
@@ -18,6 +20,8 @@
     python simulator/ai_event_sim.py --scenario feed
     python simulator/ai_event_sim.py --scenario multi-cat --camera-id e2e-cam
     python simulator/ai_event_sim.py --scenario anomaly --event-type zone_intrusion
+    python simulator/ai_event_sim.py --scenario smoke --node-id smoke-01
+    python simulator/ai_event_sim.py --scenario tracking --step-delay 0.3
     python simulator/ai_event_sim.py --scenario feed --dry-run
 """
 
@@ -109,6 +113,41 @@ def build_event_payload(
     }
 
 
+def build_smoke_payload(
+    node_id: str,
+    smoke_mv: float = 1800.0,
+    smoke_alarm: bool = True,
+    ts_ms: int | None = None,
+) -> dict:
+    """烟感节点报文：只带 node_id/ts_ms/烟感字段，其余字段按契约可缺省。"""
+    return {
+        "node_id": node_id,
+        "ts_ms": ts_ms if ts_ms is not None else _now_ms(),
+        "smoke_mv": smoke_mv,
+        "smoke_alarm": smoke_alarm,
+        "sampling_mode": "normal",
+    }
+
+
+def build_tracking_payload(
+    camera_id: str,
+    frame_width: int = 1280,
+    frame_height: int = 720,
+    ts_ms: int | None = None,
+) -> dict:
+    """实时跟踪报文：bbox 是归一化的 [x, y, w, h]，第一版 cat_id/identity 固定为空/不确定。"""
+    return {
+        "camera_id": camera_id,
+        "ts_ms": ts_ms if ts_ms is not None else _now_ms(),
+        "frame_width": frame_width,
+        "frame_height": frame_height,
+        "detections": [
+            {"track_id": 1, "bbox": [0.18, 0.28, 0.22, 0.30], "confidence": 0.88},
+            {"track_id": 2, "bbox": [0.62, 0.40, 0.20, 0.26], "confidence": 0.79},
+        ],
+    }
+
+
 def scenario_steps(
     scenario: str,
     camera_id: str,
@@ -188,6 +227,17 @@ def scenario_steps(
     if scenario == "anomaly":
         return [("event", build_event_payload(camera_id, event_type, "anomaly", cat_id=cat_id))]
 
+    if scenario == "smoke":
+        # 连发两帧：第二帧用来验证"同节点 60 秒去重"不会重复告警
+        return [
+            ("sensor", build_smoke_payload(node_id, ts_ms=ts(0))),
+            ("sensor", build_smoke_payload(node_id, ts_ms=ts(1))),
+        ]
+
+    if scenario == "tracking":
+        # 3 帧足够验证"只保留最新一帧"和 3 秒 stale 判定
+        return [("tracking", build_tracking_payload(camera_id, ts_ms=ts(index))) for index in range(3)]
+
     raise ValueError(f"unknown scenario: {scenario}")
 
 
@@ -218,6 +268,8 @@ def run_scenario(
                 topic = f"{topic_prefix}/sensor/{payload['node_id']}/telemetry"
             elif kind == "zone":
                 topic = f"{topic_prefix}/ai/{camera_id}/zone"
+            elif kind == "tracking":
+                topic = f"{topic_prefix}/ai/{camera_id}/tracking"
             else:
                 topic = f"{topic_prefix}/ai/{camera_id}/event"
             client.publish(topic, json.dumps(payload, ensure_ascii=False), qos=1)
@@ -232,7 +284,11 @@ def run_scenario(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PurrWatch 虚拟 AI 事件发生器")
-    parser.add_argument("--scenario", required=True, choices=["feed", "drink", "forbidden", "multi-cat", "anomaly"])
+    parser.add_argument(
+        "--scenario",
+        required=True,
+        choices=["feed", "drink", "forbidden", "multi-cat", "anomaly", "smoke", "tracking"],
+    )
     parser.add_argument("--host", default=os.environ.get("PURRWATCH_MQTT_HOST", DEFAULT_HOST))
     parser.add_argument("--port", type=int, default=int(os.environ.get("PURRWATCH_MQTT_PORT", DEFAULT_PORT)))
     parser.add_argument("--camera-id", default=DEFAULT_CAMERA_ID)

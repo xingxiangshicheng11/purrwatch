@@ -21,8 +21,8 @@
     python scripts/media_pipeline.py record --source storage/test/pattern.mp4 --camera-id cam_bowls --segment 30
     python scripts/media_pipeline.py list
     python scripts/media_pipeline.py clip --camera-id cam_bowls --event-id evt-demo --start-ts-ms 1798080000000 --duration 15
-    python scripts/media_pipeline.py cleanup --days 7            # 演练
-    python scripts/media_pipeline.py cleanup --days 7 --apply    # 真删
+    python scripts/media_pipeline.py cleanup                    # 演练，天数读后台设置
+    python scripts/media_pipeline.py cleanup --days 7 --apply    # 真删，手动指定 7 天
 
 注意（如实说明）：
 
@@ -46,6 +46,8 @@ DEFAULT_STORAGE = REPO_ROOT / "storage"
 DEFAULT_CAMERA = "cam_bowls"
 DEFAULT_SEGMENT_S = 60
 DEFAULT_DURATION_S = 15
+DEFAULT_API_BASE = "http://127.0.0.1:8000"
+DEFAULT_RETENTION_DAYS = 7
 MS_PER_DAY = 24 * 3600 * 1000
 
 
@@ -312,6 +314,43 @@ def cmd_testvideo(args: argparse.Namespace) -> int:
     return 0
 
 
+def register_segments(rows: list[dict], camera_id: str, api_base: str, token: str) -> int:
+    """把录好的分段写进后台 recordings 表（POST /api/recordings）。
+
+    后台没开、没 token、摄像头没登记时都只是告警：录像文件已经落盘，不能因为入库失败丢文件。
+    后端要求 file_path 必须以 storage/recordings/ 开头，本函数直接透传 cmd_record 生成的路径。
+    """
+    if not token:
+        print("[!] 没有 token（--token 或环境变量 PURRWATCH_TOKEN），跳过入库；录像文件已在盘上")
+        return 0
+
+    import httpx
+
+    url = f"{api_base.rstrip('/')}/api/recordings"
+    headers = {"Authorization": f"Bearer {token}"}
+    registered = 0
+    for row in rows:
+        body = {
+            "camera_id": camera_id,
+            "file_path": row["file_path"],
+            "start_ts_ms": row["start_ts_ms"],
+            "end_ts_ms": row["end_ts_ms"],
+            "size_mb": row["size_mb"],
+            "status": "ready",
+        }
+        try:
+            response = httpx.post(url, json=body, headers=headers, timeout=10.0)
+        except httpx.HTTPError as exc:
+            print(f"[!] {row['file_path']} 入库失败：{exc}")
+            continue
+        if response.status_code in (200, 201):
+            registered += 1
+        else:
+            print(f"[!] {row['file_path']} 入库返回 {response.status_code}：{response.text[:200]}")
+    print(f"[ok] recordings 入库 {registered}/{len(rows)} 段")
+    return registered
+
+
 def cmd_record(args: argparse.Namespace) -> int:
     """分段录制。
 
@@ -382,7 +421,6 @@ def cmd_record(args: argparse.Namespace) -> int:
         if target.exists():
             target = target.with_name(f"{target.stem}_{start_ms % 1000:03d}.mp4")
         source.rename(target)
-        sidecar_lines.append(f"{target.name},{start_ms},{end_ms}")
         done.append(
             {
                 "file_path": f"storage/recordings/{camera_id}/{today.name}/{target.name}",
@@ -396,6 +434,16 @@ def cmd_record(args: argparse.Namespace) -> int:
     list_csv.unlink(missing_ok=True)
     for leftover in today.glob(".tmp_seg_*.mp4"):
         leftover.unlink(missing_ok=True)
+
+    # ffmpeg 在 -t 到点时偶尔会多吐一个 0.1 秒的空壳尾段，这类片段不算录像、也不入库
+    tail = [row for row in done if row["duration_s"] < 1.0]
+    if tail:
+        for row in tail:
+            print(f"[i] 丢弃尾段 {row['duration_s']}s（{row['file_path']}），不计入录像索引")
+            (storage / row["file_path"]).unlink(missing_ok=True)
+        done = [row for row in done if row["duration_s"] >= 1.0]
+
+    sidecar_lines = [f"{Path(row['file_path']).name},{row['start_ts_ms']},{row['end_ts_ms']}" for row in done]
     if sidecar_lines:
         with (today / "segments.csv").open("a", encoding="utf-8") as handle:
             handle.write(f"#run,{base_ms},{args.segment}\n")
@@ -406,6 +454,8 @@ def cmd_record(args: argparse.Namespace) -> int:
         print(json.dumps(row, ensure_ascii=False))
     print("\nfile_path 是相对 storage 的路径，可直接作为 recordings 表的一行；")
     print("起止时间同时写入当天的 segments.csv，clip 子命令靠它按事件时间截片段。")
+    if args.register:
+        register_segments(done, camera_id, args.api_base, args.token)
     return 1 if interrupted else 0
 
 
@@ -526,13 +576,37 @@ def cmd_clip(args: argparse.Namespace) -> int:
     return 0
 
 
+def resolve_retention_days(args: argparse.Namespace) -> tuple[int, str]:
+    """保留天数：命令行 --days 优先，其次读后台 /api/settings 的 recording_retention_days，最后兜底 7 天。"""
+    if args.days is not None:
+        return max(1, int(args.days)), "命令行"
+
+    token = args.token or os.getenv("PURRWATCH_TOKEN", "")
+    if not token:
+        return DEFAULT_RETENTION_DAYS, "兜底（没给 --days 也没 token）"
+
+    import httpx
+
+    url = f"{args.api_base.rstrip('/')}/api/settings"
+    try:
+        response = httpx.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=10.0)
+        if response.status_code == 200:
+            days = int(response.json().get("recording_retention_days") or DEFAULT_RETENTION_DAYS)
+            return days, "后台设置"
+        print(f"[!] 读设置失败（{response.status_code}），按 {DEFAULT_RETENTION_DAYS} 天兜底")
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        print(f"[!] 读设置失败（{exc}），按 {DEFAULT_RETENTION_DAYS} 天兜底")
+    return DEFAULT_RETENTION_DAYS, "兜底"
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
     storage = Path(args.storage)
     now_ms = int(time.time() * 1000)
-    expired = expired_recordings(storage, now_ms, args.days)
+    days, source = resolve_retention_days(args)
+    expired = expired_recordings(storage, now_ms, days)
     total_mb = round(sum(path.stat().st_size for path in expired) / 1024 / 1024, 2)
 
-    print(f"保留 {args.days} 天，找到 {len(expired)} 个超期录像，合计 {total_mb} MB")
+    print(f"保留 {days} 天（来源：{source}），找到 {len(expired)} 个超期录像，合计 {total_mb} MB")
     for path in expired:
         print(f"  - {path}")
     if not expired:
@@ -571,6 +645,152 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
             continue
     print(f"[ok] 已删除 {removed}/{len(expired)} 个文件；clips/、snapshots/、reference_images/ 未动")
     return 0
+
+
+def probe_media_info(ffprobe: str, path: Path) -> dict:
+    """一次 ffprobe 拿到时长、码率、字节数，取不到的字段留 None。"""
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration,bit_rate,size",
+        "-of",
+        "json",
+        str(path),
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        data = json.loads(result.stdout or "{}").get("format", {})
+    except (subprocess.SubprocessError, ValueError):
+        return {"duration_s": None, "bit_rate": None, "size_bytes": None}
+    info: dict = {}
+    for key, cast in (("duration_s", float), ("bit_rate", int), ("size_bytes", int)):
+        source = "duration" if key == "duration_s" else ("bit_rate" if key == "bit_rate" else "size")
+        try:
+            info[key] = cast(data[source])
+        except (KeyError, TypeError, ValueError):
+            info[key] = None
+    return info
+
+
+def find_gaps(segments: list[dict], gap_ms: int = 1500) -> list[dict]:
+    """找出相邻两段之间的时间缺口（只比较已知 end_ts_ms 的段）。"""
+    gaps: list[dict] = []
+    ordered = sorted(segments, key=lambda item: item["start_ts_ms"])
+    for previous, following in zip(ordered, ordered[1:]):
+        end = previous.get("end_ts_ms")
+        if end is None:
+            continue
+        delta = following["start_ts_ms"] - end
+        if delta > gap_ms:
+            gaps.append(
+                {
+                    "prev": previous["path"].name,
+                    "next": following["path"].name,
+                    "gap_ms": delta,
+                }
+            )
+    return gaps
+
+
+def storage_usage(storage: Path) -> dict:
+    """统计录像与片段占用的文件数与 MB，目录不存在就当 0。"""
+    usage = {"recordings_files": 0, "recordings_mb": 0.0, "clips_files": 0, "clips_mb": 0.0}
+    for key, sub in (("recordings", "recordings"), ("clips", "clips")):
+        root = storage / sub
+        if not root.exists():
+            continue
+        for path in root.rglob("*.mp4"):
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            usage[f"{key}_files"] += 1
+            usage[f"{key}_mb"] += size / 1024 / 1024
+    usage["recordings_mb"] = round(usage["recordings_mb"], 2)
+    usage["clips_mb"] = round(usage["clips_mb"], 2)
+    return usage
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """检查录像质量：码率上限、占用空间、同一次录制内是否断流。"""
+    ffmpeg = find_tool("ffmpeg", _tool_override(args))
+    ffprobe = _ffprobe_for(ffmpeg, _tool_override(args))
+    storage = Path(args.storage)
+    segments = collect_segments(storage, args.camera_id)
+    if not segments:
+        raise SystemExit(f"{args.camera_id} 下没有任何录像段，先跑 record")
+
+    problems: list[str] = []
+    rows: list[dict] = []
+    for segment in segments:
+        info = probe_media_info(ffprobe, segment["path"])
+        if segment.get("end_ts_ms") is None and info.get("duration_s"):
+            segment["end_ts_ms"] = segment["start_ts_ms"] + int(info["duration_s"] * 1000)
+        bitrate_mbps = round(info["bit_rate"] / 1e6, 3) if info.get("bit_rate") else None
+        row = {
+            "file": segment["path"].name,
+            "start_ts_ms": segment["start_ts_ms"],
+            "duration_s": round(info["duration_s"], 2) if info.get("duration_s") else None,
+            "size_mb": round(info["size_bytes"] / 1024 / 1024, 2) if info.get("size_bytes") else None,
+            "bitrate_mbps": bitrate_mbps,
+        }
+        rows.append(row)
+        if row["duration_s"] is not None and row["duration_s"] < 1.0:
+            problems.append(f"{row['file']} 只有 {row['duration_s']}s，疑似空壳尾段，应从录像索引里清掉")
+        if bitrate_mbps is not None and bitrate_mbps > args.max_bitrate_mbps:
+            problems.append(f"{row['file']} 码率 {bitrate_mbps}Mbps 超过上限 {args.max_bitrate_mbps}Mbps")
+
+    runs = group_runs(segments)
+    gaps: list[dict] = []
+    for run in runs:
+        found = find_gaps(run, int(args.gap_s * 1000))
+        gaps.extend(found)
+        for gap in found:
+            problems.append(f"{gap['prev']} → {gap['next']} 缺口 {gap['gap_ms'] / 1000:.2f}s（超过 {args.gap_s}s）")
+
+    usage = storage_usage(storage)
+    print(f"[i] 摄像头 {args.camera_id}：{len(segments)} 段，分属 {len(runs)} 次录制")
+    print(
+        f"[i] 时间范围：{rows[0]['start_ts_ms']} → {rows[-1]['start_ts_ms'] + int((rows[-1]['duration_s'] or 0) * 1000)}"
+    )
+    print(
+        f"[i] 占用：录像 {usage['recordings_files']} 个文件 {usage['recordings_mb']}MB，"
+        f"片段 {usage['clips_files']} 个 {usage['clips_mb']}MB"
+    )
+    for row in rows:
+        print(
+            f"  {row['file']}  {row['duration_s']}s  {row['size_mb']}MB  "
+            f"{(str(row['bitrate_mbps']) + 'Mbps') if row['bitrate_mbps'] else '码率未知'}"
+        )
+    if gaps:
+        print(f"[!] 断流 {len(gaps)} 处：")
+        for gap in gaps:
+            print(f"  {gap['prev']} → {gap['next']}  {gap['gap_ms'] / 1000:.2f}s")
+
+    total_mbps = sum(row["bitrate_mbps"] or 0 for row in rows)
+    avg = round(total_mbps / len(rows), 3) if rows else 0
+    print(f"[i] 平均码率 {avg}Mbps（上限 {args.max_bitrate_mbps}Mbps）")
+    print("判定：" + ("通过" if not problems else f"不通过（{len(problems)} 项）"))
+    for problem in problems:
+        print("  - " + problem)
+
+    if args.json:
+        payload = {
+            "camera_id": args.camera_id,
+            "segments": rows,
+            "runs": len(runs),
+            "gaps": gaps,
+            "storage": usage,
+            "avg_bitrate_mbps": avg,
+            "max_bitrate_mbps": args.max_bitrate_mbps,
+            "pass": not problems,
+            "problems": problems,
+        }
+        Path(args.json).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"结果已写入 {args.json}")
+    return 0 if not problems else 1
 
 
 def cmd_list(args: argparse.Namespace) -> int:
@@ -618,6 +838,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_record.add_argument(
         "--realtime", action="store_true", help="按实时速度读源（文件源当摄像头用时加这个，墙钟时间才和录像时间对齐）"
     )
+    p_record.add_argument(
+        "--register",
+        action="store_true",
+        help="录完调 POST /api/recordings 入库（需要 --token 或环境变量 PURRWATCH_TOKEN）",
+    )
+    p_record.add_argument("--token", default=os.environ.get("PURRWATCH_TOKEN", ""), help="后台 Bearer token")
+    p_record.add_argument("--api-base", default=DEFAULT_API_BASE, help="后台地址，默认 http://127.0.0.1:8000")
     p_record.set_defaults(func=cmd_record)
 
     p_clip = sub.add_parser("clip", help="按事件时间截取片段")
@@ -629,9 +856,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_clip.set_defaults(func=cmd_clip)
 
     p_clean = sub.add_parser("cleanup", help="清理超期录像")
-    p_clean.add_argument("--days", type=int, default=7)
+    p_clean.add_argument("--days", type=int, default=None, help="保留天数；不给就读后台 /api/settings，再兜底 7")
+    p_clean.add_argument("--token", default="", help="后台 token（默认读环境变量 PURRWATCH_TOKEN）")
+    p_clean.add_argument("--api-base", default=DEFAULT_API_BASE, help="后台地址，默认 http://127.0.0.1:8000")
     p_clean.add_argument("--apply", action="store_true", help="真删；不加只演练")
     p_clean.set_defaults(func=cmd_cleanup)
+
+    p_check = sub.add_parser("check", help="检查录像码率、占用与断流")
+    p_check.add_argument("--camera-id", default=DEFAULT_CAMERA)
+    p_check.add_argument("--max-bitrate-mbps", type=float, default=3.0, help="单路码率上限，契约约 2.5~3Mbps，默认 3.0")
+    p_check.add_argument("--gap-s", type=float, default=1.5, help="相邻段允许的最大缺口秒数，默认 1.5")
+    p_check.add_argument("--json", default="", help="把结果写入指定 json 文件")
+    p_check.set_defaults(func=cmd_check)
 
     p_list = sub.add_parser("list", help="列出录像与片段")
     p_list.set_defaults(func=cmd_list)

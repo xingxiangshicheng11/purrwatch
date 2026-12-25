@@ -113,7 +113,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/sensor-nodes `
 |---|---|---|
 | 后台存活 | `Invoke-RestMethod http://127.0.0.1:8000/health` | `{"status":"ok"}` |
 | 后台连上 MQTT | 终端 1 无 `ConnectionRefusedError`；发数据后 `/api/telemetry/latest` 有值 | 遥测落库 |
-| 数据链路 | `python -m pytest simulator\tests\test_e2e_mqtt.py -q` | 8 passed |
+| 数据链路 | `python -m pytest simulator\tests\test_e2e_mqtt.py -q` | 12 passed |
 | 页面 | 浏览器打开 5173 | 首页有数据，事件/设备页可操作 |
 
 ### 1.5 停止
@@ -126,17 +126,117 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
 
-## 2. 演示脚本
+## 2. MediaMTX：摄像头 HLS 实时画面
 
-`deploy\demo.ps1` 用一条命令把演示链路拉起来（后台 + 三类模拟数据 + 打印入口地址），
-结束按 Enter 自动收摊。
+摄像头还没到货，先用测试视频把 RTSP → HLS 这条链路跑通。装法：从
+<https://github.com/bluenviron/mediamtx/releases> 下 `mediamtx_v1.23.0_windows_amd64.zip`，
+解压到任意目录（本机放在 `D:\cat\tools\mediamtx\`）。
+
+**启动（配置文件是位置参数，不要写成 `-config`）**
+
+```powershell
+D:\cat\tools\mediamtx\mediamtx.exe deploy\mediamtx\mediamtx.yml
+```
+
+日志里要有这两行才算起来：
+
+```
+INF [RTSP] started with listeners on :8554 (TCP/RTSP)
+INF [HLS] started with listener on :8888 (TCP/HTTP)
+```
+
+**推一路测试流冒充摄像头（另开终端）**
+
+```powershell
+ffmpeg -re -stream_loop -1 -i storage\test\pattern.mp4 -c copy -f rtsp rtsp://127.0.0.1:8554/cam_bowls
+```
+
+**验证**
+
+| 检查 | 命令 | 实测结果 |
+|---|---|---|
+| 主播放列表 | `http://127.0.0.1:8888/cam_bowls/index.m3u8` | 200，指向 `main_stream.m3u8?session=...` |
+| 变体播放列表 | 上一步返回的那个地址 | 200，7 个 10 秒分片 |
+| 分片本身 | 取最后一个 `*_main_segN.ts?session=...` | 939,060 字节，`ffprobe` 认出 mpegts / h264 / 640x360 / 10.0s / 751 kbps |
+
+网页播放地址就是 `http://127.0.0.1:8888/cam_bowls/index.m3u8`，VLC 或 `hls.js` 都能直接吃。
+
+摄像头到货后只改 `deploy\mediamtx\mediamtx.yml` 里 `cam_bowls` 的 `source`：
+
+```yaml
+cam_bowls:
+  source: rtsp://admin:密码@192.168.1.64:554/Streaming/Channels/101
+```
+
+**两个坑**
+
+1. `hlsAlwaysRemux` 必须是 `yes`。默认只有人打开网页才生成 HLS，后台去取 m3u8 会 404。
+2. PowerShell 的 `Invoke-WebRequest -UseBasicParsing` 在 PS7 下 `.Content` 是 `byte[]`，
+   直接 `-split "`n"` 会得到一堆数字，得先 `[Text.Encoding]::UTF8.GetString($r.Content)` 再解析。
+
+## 3. 网络与校时（让板子连进来）
+
+板子走 WiFi 连本机 Broker，卡人的不是代码，是三样环境：监听地址、防火墙、时间偏差。
+
+**先自检（不需要管理员）**
+
+```powershell
+python scripts\net_check.py                    # 退出码 0 全过 / 1 有不过 / 2 有项无法判定
+python scripts\net_check.py --json storage\test\net_check.json
+```
+
+它查四件事：127.0.0.1 能不能连、监听地址是不是 `0.0.0.0`、用本机局域网 IP 连 1883 通不通、系统时间与 NTP 偏差（阈值默认 2 秒）。
+
+本机 2026-12-25 改之前实测（原样摘录）：
+
+```
+端口 1883，监听地址 ['127.0.0.1', '[::1]']
+  [OK] broker 存活（127.0.0.1）：connected
+  [FAIL] Broker 对外开放（监听 0.0.0.0）
+  [FAIL] 局域网 IP 连 1883（10.61.230.99）：WinError 10061 目标计算机积极拒绝
+  [OK] 系统时间与 NTP 偏差（ntp.aliyun.com）：偏差 +1.763 秒
+```
+
+原因是 **Mosquitto 2.x 只要配置里没有 `listener` 行，就只监听 127.0.0.1**。仓库里 `deploy\mosquitto\mosquitto.conf`
+已经写成 `listener 1883 0.0.0.0`，但装成 Windows 服务后用的是 `D:\Mosquitto\mosquitto.conf`，两份要同步。
+
+**一键配置（要管理员）**
+
+```powershell
+# 右键 PowerShell → 以管理员身份运行
+pwsh -ExecutionPolicy Bypass -File deploy\net-setup.ps1
+```
+
+它只做四件事：备份 `D:\Mosquitto\mosquitto.conf` 并补 `listener 1883 0.0.0.0`（已有 listener 就不动）、重启 mosquitto 服务、
+加防火墙入站规则放通 TCP 1883、`w32tm /resync /force` 校时，最后跑一遍 `net_check.py` 复检。
+不想动某一步可以加 `-SkipFirewall` / `-SkipTimeSync`。
+
+**热点与地址**
+
+1. Windows 设置 → 网络和 Internet → 移动热点：打开，频段选 2.4GHz（ESP32-C3 只支持 2.4G）。
+2. 移动热点页面的"相关设置"里把 **Internet 连接共享** 关掉也行，但一定要确认 **没有开启"客户端隔离"**
+   （有的路由/热点会隔离设备，板子 ping 不到本机就是它）。
+3. 本机无线网卡建议设固定 IP，板子固件里的 broker 地址写死就不怕 DHCP 换地址：
+   设置 → 网络 → WLAN → 属性 → IP 分配改成"手动"，例如 `192.168.137.1 / 255.255.255.0`。
+4. `net_check.py` 打印的 `target_ip` 就是板子该填的地址，端口 1883。
+
+**安全提醒**：`allow_anonymous true` 只适合课程演示的内网。要是接在校园网这种大网里，别人扫到 1883 就能往你的库里灌数据，
+答辩前换成热点 + 固定 IP 更稳妥。
+
+## 4. 演示脚本
+
+`deploy\demo.ps1` 用一条命令把演示链路拉起来（后台 + 登录拿 token + 摄像头 HLS + 三类模拟数据 + 打印入口地址），
+跑完自动收摊。
 
 ```powershell
 # 默认演示 30 秒，跑完自动停
-powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 30
+pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 30
 
-# 演示完保持后台不退出（自己 Ctrl+C）
-powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
+# 演示完保持后台不退出
+pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
+
+# 不动摄像头那一路，只跑数据
+pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -SkipMedia
 ```
 
 参数：
@@ -147,10 +247,20 @@ powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
 | `-KeepBackend` | 关 | 结束时不停后台 |
 | `-SkipChecks` | 关 | 跳过 Mosquitto / 端口预检 |
 | `-BackendPort` | 8000 | 后台端口 |
+| `-SkipLogin` | 关 | 不登录、不取 token |
+| `-Username` / `-Password` | demo / demo123456 | 演示账号，可覆盖 |
+| `-SkipMedia` | 关 | 不启 MediaMTX、不推流 |
+| `-MediaMtxExe` | 自动找 | 显式指定 mediamtx.exe |
+| `-FfmpegExe` | 自动找 | 显式指定 ffmpeg.exe |
+| `-MediaSource` | storage\test\pattern.mp4 | 推流用的视频源 |
 
-脚本只做三件事：预检（服务在不在、端口占没占）、起进程、收尾清理。它不碰数据库，不删文件。
+脚本做四件事：预检（服务在不在、端口占没占）、登录取 token（写进 `PURRWATCH_TOKEN`，后面调接口和 `media_pipeline` 不用再手动带）、
+起 MediaMTX + 一路 ffmpeg 推流并自检 m3u8 能不能 200、起模拟数据源；结束时只停自己起的进程。它不碰数据库，不删文件。
 
-## 3. Docker（可选）
+`mediamtx.exe` 和 `ffmpeg.exe` 都是自动查找（环境变量 `MEDIAMTX_EXE` / `FFMPEG_EXE`、仓库 `tools/`、`D:\cat\tools\`、winget 安装目录），
+找不到只告警、不中断演示。
+
+## 5. Docker（可选）
 
 `deploy\docker-compose.yml` 定义了 mosquitto / mediamtx / backend / frontend 四个服务。
 
@@ -168,7 +278,7 @@ docker compose down
 2. 镜像拉不到时 compose 会报 `No such image`，那不是镜像不存在，是网络没下下来。
 3. backend 的 Dockerfile 构建需要能下基础镜像（python:3.x），同理受网络影响。
 
-## 4. 常见问题
+## 6. 常见问题
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
@@ -180,7 +290,7 @@ docker compose down
 | `docker compose` 报 `no configuration file` | 在仓库根执行 | `cd deploy` 或用 `-f deploy\docker-compose.yml` |
 | `Get-Service` 在 CMD 里报错 | 那是 PowerShell 命令 | 换 PowerShell 或用 `sc query mosquitto` |
 
-## 5. 答辩演示建议顺序（约 5 分钟）
+## 7. 答辩演示建议顺序（约 5 分钟）
 
 1. **环境**：`Get-Service mosquitto` Running，后台 `/health` ok，页面能打开 —— 20 秒
 2. **实时数据**：`sensor_sim` 跑起来，`/api/telemetry/latest` 有数，页面环境页在变 —— 1 分钟
@@ -192,7 +302,7 @@ docker compose down
 
 > 讲的时候说清楚：数据来自模拟器，不是真实硬件。录像与片段这条链路已经实测打通（事件入库 → 截片段落盘 → `/api/events/{id}/clip/file` 返回 200 video/mp4），但录像文件并没有写进 `recordings` 表，那部分要等后台录制服务接。
 
-## 6. 相关文档
+## 8. 相关文档
 
 | 文档 | 内容 |
 |---|---|
