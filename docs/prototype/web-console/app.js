@@ -1761,7 +1761,13 @@ renderPage();
 /* ---------- 登录态：顶栏账号与退出登录 ---------- */
 (() => {
   const u = document.getElementById('topUser');
-  if (u) u.textContent = window.__pwUser || '';
+  if (u) {
+    let info = null;
+    try { info = JSON.parse(localStorage.getItem('pw_login') || 'null'); } catch (e) { info = null; }
+    const name = window.__pwUser || '';
+    u.textContent = (info && info.mode === 'preview') ? name + ' · 预览' : name;
+    u.title = (info && info.token) ? '已登录（token 已保存）' : '界面预览模式（未连接后台）';
+  }
   const lo = document.getElementById('logoutBtn');
   if (lo) {
     lo.addEventListener('click', () => {
