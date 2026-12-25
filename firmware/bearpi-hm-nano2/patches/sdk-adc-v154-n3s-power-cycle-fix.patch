@@ -1,0 +1,98 @@
+diff --git a/device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/src/hal_iot_adc.c b/device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/src/hal_iot_adc.c
+index ca74640..82131c8 100755
+--- a/device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/src/hal_iot_adc.c
++++ b/device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/src/hal_iot_adc.c
+@@ -52,53 +52,74 @@ void test_adc_callback(uint8_t ch, uint32_t *buffer, uint32_t length, bool *next
+     g_ch_out_data_flag = 1U;
+ }
+ 
+-unsigned int IoTAdcRead(unsigned int channel, unsigned int *data, IotAdcEquModelSel equModel,
+-                        IotAdcCurBais curBais, unsigned short rstCnt)
+-{
++unsigned int IoTAdcRead(unsigned int channel, unsigned int *data, IotAdcEquModelSel equModel,
++                        IotAdcCurBais curBais, unsigned short rstCnt)
++{
+     unsigned int ret;
++    unsigned int read_status = IOT_FAILURE;
++    unsigned int cleanup_status = IOT_SUCCESS;
+     uint32_t timeout;
++    bool power_owned = false;
+     adc_scan_config_t config = {.type = 0, .freq = 1};
+ 
+-    (void)equModel;
+-    (void)curBais;
+-    (void)rstCnt;
++    (void)equModel;
++    (void)curBais;
++    (void)rstCnt;
+     if (data == NULL || channel >= ADC_CHANNEL_MAX_NUM) {
+         return IOT_FAILURE;
+     }
+     g_ch_out_data_flag = 0U;
+     g_adc_read_status = IOT_FAILURE;
+-
++
+     ret = (unsigned int)uapi_adc_init(ADC_CLOCK_500KHZ);
+     if (ret != (unsigned int)ERRCODE_SUCC) {
+-        return IOT_FAILURE;
+-    }
+-    uapi_adc_power_en(AFE_SCAN_MODE_MAX_NUM, true);
+-
++        return IOT_FAILURE;
++    }
++
++    power_owned = !uapi_adc_is_using();
++    uapi_adc_power_en(AFE_SCAN_MODE_MAX_NUM, true);
++    if (!uapi_adc_is_using()) {
++        /* Power enable failed; do not call power_en(false) for a closed ADC. */
++        return IOT_FAILURE;
++    }
++
+     ret = (unsigned int)uapi_adc_auto_scan_ch_enable(channel, config, test_adc_callback);
+     if (ret != (unsigned int)ERRCODE_SUCC) {
+         (void)uapi_adc_auto_scan_ch_disable(channel);
+         g_ch_out_data_flag = 0U;
+-        return IOT_FAILURE;
++        goto cleanup;
+     }
+-    osDelay(1);
++    osDelay(1);
+     ret = (unsigned int)uapi_adc_auto_scan_ch_disable(channel);
+     if (ret != (unsigned int)ERRCODE_SUCC) {
+         g_ch_out_data_flag = 0U;
+-        return IOT_FAILURE;
++        goto cleanup;
+     }
+-
++
+     timeout = ADC_READ_TIMEOUT_LOOPS;
+     while (!g_ch_out_data_flag && timeout > 0U) {
+         osDelay(1);
+         timeout--;
+     }
+     if (!g_ch_out_data_flag) {
+-        return IOT_FAILURE;
++        goto cleanup;
+     }
+     g_ch_out_data_flag = 0U;
+     if (g_adc_read_status != IOT_SUCCESS) {
++        goto cleanup;
++    }
++    read_status = IOT_SUCCESS;
++
++cleanup:
++    if (power_owned) {
++        uapi_adc_power_en(AFE_SCAN_MODE_MAX_NUM, false);
++        if (uapi_adc_is_using()) {
++            cleanup_status = IOT_FAILURE;
++        }
++    }
++    if (read_status != IOT_SUCCESS || cleanup_status != IOT_SUCCESS) {
+         return IOT_FAILURE;
+-    }
+-    *data = g_ch_out;
+-    return IOT_SUCCESS;
++    }
++    *data = g_ch_out;
++    return IOT_SUCCESS;
+ }

@@ -1,10 +1,12 @@
 # BearPi-HM Nano 2 传感器节点（PurrWatch）
 
-实际硬件固件：**BearPi-HM Nano 2（WS63E）+ E53_IA1 / E53_IS1 扩展板**。本目录是固件源码；SDK 中的实际构建目录为 `device/board/bearpi/bearpi_hm_nano_2/app/purrwatch_node/`。
+实际硬件固件：**BearPi-HM Nano 2（WS63E）+ E53_IA1 / E53_IS1 / E53_SF1 扩展板**。本目录是固件源码；SDK 中的实际构建目录为 `device/board/bearpi/bearpi_hm_nano_2/app/purrwatch_node/`。
 
-**当前本地构建已包含 N1 环境采集与 N2 PIR 检测**：读取 SHT30 温湿度、BH1750 光照和 E53-IS1 PIR 活动状态并通过串口输出，不连接 Wi-Fi/SNTP/MQTT。此前 PR #5 的 MQTT 节点源码（`purrwatch_main.c`、`pw_net.c`、`pw_mqtt.c`）保留在本目录中，供后续 N5 阶段重新启用。
+**当前本地构建已包含 N1 环境采集、N2 PIR 检测与 N3 SF1 驱动**：读取 SHT30 温湿度、BH1750 光照、E53-IS1 PIR 活动状态，并实现 E53-SF1 MQ-2 ADC 读取和蜂鸣器控制接口，通过串口输出；不连接 Wi-Fi/SNTP/MQTT。此前 PR #5 的 MQTT 节点源码（`purrwatch_main.c`、`pw_net.c`、`pw_mqtt.c`）保留在本目录中，供后续 N5 阶段重新启用。
 
 E53-IS1 PIR 用于感知监测区域内的运动活动，是 PurrWatch 智能家居自动化的活动感知输入；其采集结果未来可作为自动化规则的触发输入，并可结合 IA1 温度等环境数据判断是否满足空调等设备的控制条件。当前 N2 阶段仅完成 PIR 底层采集，不负责规则判断、MQTT 通信或空调控制。
+
+E53-SF1 的 MQ-2 当前仅按 ADC Channel 5 读取 `IoTAdcRead()` 返回的平均电压值（mV，非原始 ADC 码），不换算 ppm、不触发烟雾报警；蜂鸣器接口已实现且默认关闭，尚未进行实物响声测试。N3 ADC 读取链路已通过 N3-H / N3-O / N3-S1 / N3-T 系列 SDK 补丁修复，并在正式固件上完成普通室内环境连续 10 次实板采样（10/10 成功，86–87 mV，`beep=OFF`）；烟雾、PPM 标定、蜂鸣器响声及电气参数仍未验证。
 
 > `firmware/esp32-s3-sensor/` 是项目书早期硬件方案留下的 ESP32-S3 骨架，不是当前实际运行硬件。
 
@@ -13,33 +15,37 @@ E53-IS1 PIR 用于感知监测区域内的运动活动，是 PurrWatch 智能家
 | 项目 | 内容 |
 |---|---|
 | 主控 | BearPi-HM Nano 2，WS63E，OpenHarmony mini / LiteOS-M |
-| 扩展板 | E53_IA1（智慧农业）、E53_IS1（人体红外感应） |
+| 扩展板 | E53_IA1（智慧农业）、E53_IS1（人体红外感应）、E53_SF1（烟雾/可燃气体与蜂鸣器） |
 | 温湿度 | SHT30，7-bit I2C 地址 `0x44` |
 | 总线 | I2C1，400 kHz，SDA = GPIO16，SCL = GPIO15，pin function 2 |
 | 光照 | BH1750，7-bit I2C 地址 `0x23`（连续高分辨率模式，原始值 / 1.2 得 lux） |
 | PIR 活动检测 | E53-IS1 D_OUT 接 GPIO10，普通 GPIO 输入、内部上拉；高电平 `MOTION`，低电平 `IDLE` |
-| 扩展板其他器件 | E53_IA1 板载电机、E53-IS1 板载蜂鸣器（本项目均不使用） |
+| SF1 MQ-2 | 软件使用 ADC Channel 5（SDK 源码注释对应 GPIO12；旧资料 GPIO13/ADC6 为旧平台资料）；`IoTAdcRead()` 返回平均电压 mV（0–3600 mV，非原始 ADC 码）；物理 GPIO12 映射与电气兼容性待实板确认 |
+| SF1 蜂鸣器 | GPIO11 / PWM3，SDK 参数 50% 占空比、4000 Hz；驱动接口已实现，初始化后默认关闭，实物响声尚未验证 |
+| 扩展板其他器件 | E53_IA1 板载电机、E53_IS1 板载蜂鸣器（本项目不使用）；E53_SF1 蜂鸣器仅提供可控驱动接口 |
 | 串口日志 | CH340，`COM3`，115200 bps（烧录时 BurnTool 使用 921600） |
 | 网络 | 2.4 GHz 手机热点，手机、笔记本、开发板同一局域网 |
 
-E53_IA1 与 E53_IS1 共用 E53 接口，当前一次插接一块；板载 I2C 上拉和 3.3V 电平沿用官方例程，不需要额外电平转换。IA1 + IS1 同时接入的联合测试推迟到 N4 多传感器整合阶段。
+E53_IA1、E53_IS1、E53_SF1 共用 E53 接口，当前一次插接一块；板载 I2C 上拉和 3.3V 电平沿用官方例程，不需要额外电平转换。多扩展板同时接入的联合测试推迟到后续多传感器整合阶段。
 
 ## 源码结构
 
 | 文件 | 说明 |
 |---|---|
-| `app/purrwatch_node/n1_env_main.c` | **N1/N2 本地采集入口**：每秒一轮 SHT30 + BH1750 + IS1 PIR，串口输出 `[ENV] ...` 和 `[PIR] ...` |
+| `app/purrwatch_node/n1_env_main.c` | **N1/N2/N3 本地采集入口**：每秒一轮 SHT30 + BH1750 + IS1 PIR + SF1 ADC，串口输出 `[ENV]`、`[PIR]`、`[SF1]` |
 | `app/purrwatch_node/bh1750.c/.h` | BH1750 最小驱动：0x23 地址、上电 + 连续高分辨率模式、两字节读取与 raw/1.2 换算；不在主循环等待 180ms |
 | `app/purrwatch_node/is1_pir.c/.h` | E53-IS1 PIR 最小驱动：GPIO10 普通输入 + 内部上拉、1Hz 电平读取、`MOTION`/`IDLE`/`ERROR` 状态；不启用蜂鸣器/中断 |
+| `app/purrwatch_node/e53_sf1.c/.h` | E53-SF1 最小驱动：ADC Channel 5 读取（`adc_mv` 与错误状态）、GPIO11/PWM3 蜂鸣器控制；不做 ppm 换算和自动报警 |
 | `app/purrwatch_node/sensor_transport.c/.h` | I2C1（GPIO15/16）初始化与 SHT30 传输层；转换等待使用 RTOS `osDelay` |
 | `app/purrwatch_node/sensor_service.c/.h` | SHT30 一次测量事务与最近有效值状态（N1 直接复用） |
 | `app/purrwatch_node/sht3x_codec.c/.h` | SHT3x 原始帧解码、CRC 校验（N1 直接复用） |
-| `app/purrwatch_node/BUILD.gn` | N1/N2 构建配置：当前只编译本地采集 + SHT30/BH1750/IS1 PIR，不编译 MQTT/网络源码 |
+| `app/purrwatch_node/BUILD.gn` | N1/N2/N3 构建配置：编译本地采集 + SHT30/BH1750/IS1 PIR/SF1，不编译 MQTT/网络源码 |
 | `app/purrwatch_node/purrwatch_main.c` | 原 MQTT 节点任务（N5 预留，当前本地构建不参与编译） |
 | `app/purrwatch_node/pw_mqtt.c/.h` | 原本地 MQTT 3.1.1 客户端（N5 预留，当前本地构建不参与编译） |
 | `app/purrwatch_node/pw_net.c/.h` | 原 Wi-Fi/SNTP 支持（N5 预留，当前本地构建不参与编译） |
 | `app/purrwatch_node/purrwatch_config.example.h` | 原 MQTT 配置模板（N5 使用；本地采集阶段不需要真实配置） |
-| `build/purrwatch_n2_is1_env.fwpkg` | 当前 N2 PIR 本地采集固件副本（本地生成，不提交 git） |
+| `build/purrwatch_n3_sf1_env.fwpkg` | 当前 N3 SF1 驱动本地采集固件副本（含 N3-T ADC FIFO 修复，本地生成，不提交 git） |
+| `build/purrwatch_n2_is1_env.fwpkg` | N2 PIR 本地采集历史固件副本（本地生成，不提交 git） |
 | `build/purrwatch_n1_env.fwpkg` | N1 本地采集历史固件副本（本地生成，不提交 git） |
 | `build/purrwatch_env01_all.fwpkg` | 原 MQTT 节点固件副本（N5 参考，本地生成，不提交 git） |
 
@@ -139,7 +145,7 @@ SDK 路径：`/home/bearpi/project/bearpi-hm_nano_2`。
    "purrwatch_node:purrwatch_node",
    ```
    并注释掉原来的示例项（如 `lab02_board`）。
-3. 本地采集阶段（N1/N2）无需准备 `purrwatch_config.h`（该文件仅 N5 MQTT 节点使用）。
+3. 本地采集阶段（N1/N2/N3）无需准备 `purrwatch_config.h`（该文件仅 N5 MQTT 节点使用）。
 4. 构建：
 
 ```bash
@@ -154,12 +160,12 @@ hb build -f
 out/bearpi_hm_nano_2/bearpi_hm_nano_2/ws63-liteos-app/ws63-liteos-app_all.fwpkg
 ```
 
-当前 N2 本地采集固件副本为 `firmware/bearpi-hm-nano2/build/purrwatch_n2_is1_env.fwpkg`；N1 历史固件副本为 `build/purrwatch_n1_env.fwpkg`；原 MQTT 节点固件副本为 `build/purrwatch_env01_all.fwpkg`（SHA-256 见同目录 `.sha256` 文件）。不要直接从 `Z:` 映射路径选刚覆盖的文件，RaiDrive 可能仍缓存旧版本；烧录前核对文件大小和时间，或使用本地副本。
+当前 N3 固件副本为 `firmware/bearpi-hm-nano2/build/purrwatch_n3_sf1_env.fwpkg`（含 N3-T ADC FIFO 修复，大小 **1,498,028 bytes**，SHA-256 `d33139d0ec63949203536b68ad9f5e81f13a77c6d8497b6aec548878bc4ad4a8`）；N2 历史固件副本为 `build/purrwatch_n2_is1_env.fwpkg`；N1 历史固件副本为 `build/purrwatch_n1_env.fwpkg`；原 MQTT 节点固件副本为 `build/purrwatch_env01_all.fwpkg`（SHA-256 见同目录 `.sha256` 文件）。旧 N3 固件保留为 `build/purrwatch_n3_sf1_env_n3s2.fwpkg` 和 `build/purrwatch_n3_sf1_env_n3o.fwpkg`。不要直接从 `Z:` 映射路径选刚覆盖的文件，RaiDrive 可能仍缓存旧版本；烧录前核对文件大小和时间，或使用本地副本。
 
 ## 烧录
 
 1. 打开 BurnTool，Setting 里波特率设 `921600`，端口选 `COM3`。
-2. 选择本地固件：N2 本地采集选 `purrwatch_n2_is1_env.fwpkg`；N1 选 `purrwatch_n1_env.fwpkg`；N5 MQTT 节点选 `purrwatch_env01_all.fwpkg`。
+2. 选择本地固件：N3 选 `purrwatch_n3_sf1_env.fwpkg`；N2 选 `purrwatch_n2_is1_env.fwpkg`；N1 选 `purrwatch_n1_env.fwpkg`；N5 MQTT 节点选 `purrwatch_env01_all.fwpkg`。
 3. 勾选 **Auto burn** 和 **Auto disconnect**。
 4. 点 **Connect**，然后**短按一次开发板 Reset 键**进入下载握手。
 5. 烧录完成后再次短按 Reset，运行新固件。
@@ -239,6 +245,60 @@ out/bearpi_hm_nano_2/bearpi_hm_nano_2/ws63-liteos-app/ws63-liteos-app_all.fwpkg
 - 当前 E53-IA1 未连接时 `[ENV]` 出现的 `sht30=ERR:CMD_WRITE` / `bh1750=ERR_WRITE` 属于预期现象，不属于 PIR 故障。
 - PIR 预热时间、探测范围和环境适应性尚未形成计量级标定结果。
 
+## N3 E53-SF1 MQ-2 与蜂鸣器驱动验证记录
+
+### 硬件映射依据
+
+- **MQ-2 ADC Channel 5**：官方 SDK `C1_e53_sf1_mq2/src/E53_SF1.c:37` 和 `D6_iot_cloud_oc_smoke/src/E53_SF1.c:37` 均定义 `#define ADC_CHANNEL 5 // 对应GPIO12`，并调用 `IoTAdcRead(ADC_CHANNEL, ...)`；WS63 `adc_porting.h` 的合法通道为 `0–5`，不存在 ADC Channel 6。
+- **GPIO12 映射待实物确认**：SDK 源码注释记录 Channel 5 对应 GPIO12；旧版 `C1_e53_sf1_mq2/README.md` 的 GPIO13 / ADC Channel 6 来自旧款 Hi3861 资料，与当前 WS63 通道定义冲突。当前 SDK 与公开资料中未找到可独立确认 Nano2 E53 接口 VALUE_ADC ↔ GPIO12 的官方引脚表或板级原理图，需 N4/后续实板通断或响应测试确认。
+- **官方接线与电气兼容性未确认**：现有官方 SDK 示例仅给出 `IoTAdcRead` 通道与蜂鸣器引脚代码，未提供 E53-SF1 板载分压/钳位电路或 Nano2 ADC 输入允许电压说明；因此不能仅凭通道映射认定 VALUE_ADC 可直接安全接入 ADC。
+- **蜂鸣器 GPIO11 / PWM3**：C1 与 D6 两份 SDK 示例均使用 `E53_SF1_BEEP_GPIO 11`、`PWM_PORT_PWM3 3`、占空比 50、频率 4000 Hz，并通过 `IoTGpioSetFunc(11, IOT_GPIO_FUNC_GPIO_11_PWM3_OUT)` 复用；`iot_gpio_ex.h` 中 GPIO11 的 PWM3_OUT 枚举与此一致。
+
+### 软件实现
+
+- **MQ-2 ADC**：`e53_sf1_read_adc()` 固定使用 ADC Channel 5，调用 `IoTAdcRead(5, &data, IOT_ADC_EQU_MODEL_8, IOT_ADC_CUR_BAIS_DEFAULT, 0xff)`；参数指针为空返回 `E53_SF1_ERR_ARGUMENT`，读取失败返回 `E53_SF1_ERR_ADC_READ`，超过 3600 mV 量程返回 `E53_SF1_ERR_ADC_RANGE`，失败不写入或伪造 0 mV。
+  - 已核对 WS63 板级 HAL 源码：`hal_iot_adc.c` 的 `test_adc_callback()` 对底层 HAL 返回的采样值求平均，`hal_adc_v154.c` 已用 14-bit 原始码按 `VOLTAGE_UPPER_LIMIT 3600` 换算为 mV，因此 `IoTAdcRead()` 输出的已经是平均电压 mV，**不是原始 ADC 码**。
+  - 驱动结构体因此只保留准确字段 `adc_mv`，不提供伪造的 `raw` 字段，也不再次换算；日志同步改为 `adc_mv=...`。
+  - ADC API 仅在任务上下文调用；未实现 ppm 换算，未复用 SDK 的 `GetMQ2PPM()` 或 `MQ2PPMCalibration()`。
+- **蜂鸣器**：`e53_sf1_beep_init()` 依次初始化 GPIO11、PWM3 和输出方向，每一步检查返回值，初始化后调用停止接口确保默认 OFF；`e53_sf1_beep_set()` 提供 ON/OFF 控制，重复设置当前状态直接返回成功以避免重复启动，使用 `IoTPwmStart(3, 50, 4000)` / `IoTPwmStop(3)`。未实现自动烟雾报警规则，主程序不主动开启蜂鸣器。
+- **整合方式**：`n1_env_main.c` 在任务启动时独立初始化 SF1 蜂鸣器，每秒读取一次 ADC 并输出独立 `[SF1]` 日志；保留原有 `[ENV]`、`[PIR]` 日志和调度周期，ADC 错误不影响 N1/N2 采集；未新增第二个 `APP_FEATURE_INIT`。
+- 日志示例：
+
+```text
+[SF1] seq=12 adc_mv=1234 adc=OK beep=OFF
+[SF1] seq=13 adc_mv=-- adc=ERROR reason=ADC_READ beep=OFF
+[SF1] seq=14 adc_mv=-- adc=ERROR reason=ADC_RANGE beep=OFF
+```
+
+### SDK ADC 修复记录
+
+- **N3-F 诊断**：定位到 SDK ADC 校准换算在 `data_s == 0` 分支使用无符号相减导致下溢，以及 `hal_iot_adc.c` 对初始化、扫描、校准和等待超时错误传播不完整。
+- **N3-H（历史补丁）**：`patches/sdk-adc-v154-calibration-fix.patch` 修复校准换算、范围检查、错误传播、回调平均与等待超时；该补丁已被后续 N3-O 兼容补丁包含，仅在追溯 N3-H 时使用，不能叠加在 N3-O 补丁之上。
+- **N3-O 兼容修复**：`patches/sdk-adc-v154-n3o-compatible-fix.patch` 对齐当前 WS63 SDK 的实际 ADC FIFO/回调语义：FIFO 有效长度改为 2、回调使用返回的全部有效样本求平均、`equ_model_sel` 使用八样本平均模式、`rxintsize` 水线改为 `0x6`，并按 SDK 实际 `data_b` 有符号偏移格式完成校准电压换算与错误返回。
+- **N3-S1 电源周期修复**：`patches/sdk-adc-v154-n3s-power-cycle-fix.patch` 在 `IoTAdcRead()` 中检查 ADC 是否已由本调用上电拥有，结束或失败时仅在本调用拥有电源时关闭 ADC，并校验清理状态和错误传播，避免 ADC 电源状态残留。
+- **N3-T FIFO 计数修复**：临时 `[ADCDBG]` 诊断确认中断持续触发且 FIFO 中存在 Channel 5 有效样本，但空 FIFO 的重复 IRQ 会执行 `g_fifo_data_cnt = index`（`index == 0`）把最近一次有效计数清零，造成间歇性 `fifo_count == 0` 和 `ADC_READ`。`patches/sdk-adc-v154-n3t-fifo-count-fix.patch` 仅在 `index > 0` 时更新计数，并在中断保护下快照 FIFO 计数与 FIFO 字后再解析、在扫描配置时加中断保护清零计数。
+- 正式 SDK 最终补丁顺序（从原始 SDK commit `d8da441c85f2a5c38c5438bc63baa3116f1399bb` 基线开始）：先应用 `sdk-adc-v154-n3o-compatible-fix.patch`，再应用 `sdk-adc-v154-n3s-power-cycle-fix.patch`，最后应用 `sdk-adc-v154-n3t-fifo-count-fix.patch`；详细说明和文件哈希见 `patches/README.md`。
+
+### 构建与验证结果
+
+- 编译：`hb build -f` 构建成功，退出码 0，无新增编译警告或错误（2026-12-24T00:44:49-08:00 ~ 2026-12-24T00:45:59-08:00）。
+- 正式固件：`purrwatch_n3_sf1_env.fwpkg`，大小 **1,498,028 bytes**，SHA-256 `d33139d0ec63949203536b68ad9f5e81f13a77c6d8497b6aec548878bc4ad4a8`。
+- 实板烧录：2026-12-24 使用 BurnTool 烧录正式固件成功（`16:47:03 ~ 16:47:35`，COM3，921600）。
+- 启动初始化：串口输出 `[SF1] init OK adc_ch=5 beep=OFF`。
+- 普通室内空气 ADC 连续采样：启动后 `seq=1~10` 共 **10 次读取全部成功**，`adc=OK`、`ADC_READ=0`、`ADC_RANGE=0`，读数范围 **86–87 mV**（10 次依次为 87、87、87、87、87、87、87、87、86、87 mV，平均 86.9 mV）；期间蜂鸣器全部 `beep=OFF`，未观察到重启、卡死或串口中断。
+- 历史测试固件：用于定位的 `purrwatch_n3_sf1_adcdbg.fwpkg`（SHA-256 `9bbee2c485aaa55e00db052d6b4ab82d9ee6fd8f39e2e46a940e7fee7cfaae15`）仅用于临时 `[ADCDBG]` 诊断；用于验证 FIFO 计数修复的 `purrwatch_n3_sf1_fifocount.fwpkg`（SHA-256 `08ffa27604cfabadb67b63300b03814a3dff40ec372194dcb76d2d4a384939d5`）10/10 成功；最终正式固件均不包含 `[ADCDBG]` 调试日志。
+- N1/N2 回归：**仍推迟至 N4 统一安排**；N3 阶段未重新烧录、未重新测试 SHT30/BH1750/PIR，不将 N1/N2 标记为通过或失败，仅确认 N3 源码编译通过且未改动 N1/N2 采集实现。
+- 烟雾报警测试：**未进行**；未制造烟雾、未使用明火或可燃气体。
+- 蜂鸣器实物响声测试：**NOT_TESTED**；仅完成驱动代码、接口返回值和默认关闭状态验证，未执行可能造成持续鸣叫的测试。
+
+### 尚未验证的硬件限制
+
+- VALUE_ADC 静止和烟雾条件下实际电压未用仪表测量，电气安全裕量未直接确认。
+- Nano2 ADC 输入允许电压、E53-SF1 板载分压/钳位电路尚未确认；不能保证当前 VALUE_ADC 可安全直接接入 ADC。
+- GPIO12 与 ADC Channel 5 的实物映射尚未通过通断或响应测试确认；N1/N2/N3 多扩展板整合回归统一推迟至 N4。
+- MQ-2 预热时间、漂移、探测范围和响应特性未标定；未完成 PPM 标定，不将 ADC 电压当作烟雾浓度，也不宣称认证烟雾报警能力。
+- 蜂鸣器仅完成 GPIO11/PWM3 软件接口，实际响声尚未验证。
+
 ## 原 MQTT 节点固件板级验证记录（2026-12-23，PR #5）
 
 环境：BearPi-HM Nano 2 + E53_IA1，2.4GHz 热点 `14`，笔记本 `10.186.25.124`，本地 Mosquitto（Docker），串口 115200。
@@ -263,7 +323,7 @@ out/bearpi_hm_nano_2/bearpi_hm_nano_2/ws63-liteos-app/ws63-liteos-app_all.fwpkg
 
 - 未做 24 小时连续运行、热点 IP 变化后的恢复测试。
 - 手机热点关闭移动数据导致 Wi-Fi 断开后，板子自身的 Wi-Fi 重连循环未能恢复连接（日志持续 `connect failed or timed out`），需短按 Reset 才重新上线；Wi-Fi 断线自恢复仍需后续单独修复（不属于本次 SNTP 重试改动）。
-- N1 本地采集固件已接入 E53_IA1 的 BH1750 光照（见上节）；N2 本地采集固件已接入 E53_IS1 PIR（见 N2 节）；原 MQTT 节点尚未接入光照和 PIR（N5 集成）；SF1 烟雾、SC2 六轴等其他扩展板未写固件。
+- N1 本地采集固件已接入 E53_IA1 的 BH1750 光照（见上节）；N2 本地采集固件已接入 E53_IS1 PIR（见 N2 节）；N3 本地采集固件已实现 E53_SF1 MQ-2 ADC 读取与蜂鸣器驱动，ADC 普通室内空气连续读取已通过实板验证（见 N3 节），蜂鸣器响声、烟雾/PPM 及电气参数仍未验证；原 MQTT 节点尚未接入光照、PIR 和 SF1（N5 集成）；SC2 六轴等其他扩展板未写固件。
 - 无称重传感器，`food_g`/`water_g` 为 `null`，进食饮水联动未在实物上实现。
 - 后台 main 已具备 MQTT 订阅和遥测入库（`PURRWATCH_MQTT_ENABLED=true`）；本次已验证真实节点遥测可入库并经 `/api/telemetry/latest` 查询，但前端页面展示、`status`/LWT 离线状态在后台侧的持久化行为尚未核对。
 - 当前时间戳来自公共 SNTP；若热点无外网，需要与后台约定局域网对时方式。

@@ -1,10 +1,11 @@
 /*
- * N1/N2: local E53-IA1 + E53-IS1 acquisition on BearPi-HM Nano 2.
+ * N1/N2/N3: local E53-IA1 + E53-IS1 + E53-SF1 acquisition on BearPi-HM Nano 2.
  *
  * Sensors:
  *   SHT30  - temperature / humidity, I2C1 address 0x44 (existing driver reused)
  *   BH1750 - ambient light,       I2C1 address 0x23 (minimal driver in bh1750.c)
  *   IS1 PIR - human/heat motion,  GPIO10 input pull-up (driver in is1_pir.c)
+ *   SF1 MQ-2 - ADC channel 5 voltage in mV; buzzer GPIO11/PWM3 (e53_sf1.c)
  * Bus: I2C1, SDA=GPIO16, SCL=GPIO15, initialised once by sensor_board_init().
  *
  * This local firmware is intentionally offline: it does not start Wi-Fi,
@@ -14,6 +15,7 @@
  * Serial log (115200, one round per second):
  *   [ENV] temp=25.6C humidity=58.2% light=320.4lux sht30=OK bh1750=OK
  *   [PIR] seq=12 state=IDLE gpio=10
+ *   [SF1] seq=12 adc_mv=1234 adc=OK beep=OFF
  * On failure the corresponding value is "--" or an explicit ERROR label; a
  * failed sensor never reuses its previous valid value.
  */
@@ -25,6 +27,7 @@
 #include "ohos_init.h"
 
 #include "bh1750.h"
+#include "e53_sf1.h"
 #include "is1_pir.h"
 #include "sensor_service.h"
 #include "sensor_transport.h"
@@ -68,6 +71,20 @@ static const char *PirErrorReason(is1_pir_status_t status)
     }
 }
 
+static const char *Sf1ErrorReason(e53_sf1_status_t status)
+{
+    switch (status) {
+        case E53_SF1_ERR_ARGUMENT:
+            return "ARGUMENT";
+        case E53_SF1_ERR_ADC_READ:
+            return "ADC_READ";
+        case E53_SF1_ERR_ADC_RANGE:
+            return "ADC_RANGE";
+        default:
+            return "UNKNOWN";
+    }
+}
+
 static void EnvSensorTask(void)
 {
     sensor_transport_t transport;
@@ -77,11 +94,14 @@ static void EnvSensorTask(void)
     uint32_t next_tick;
     uint32_t seq = 0U;
     uint32_t pir_seq = 0U;
+    uint32_t sf1_seq = 0U;
     uint32_t overruns = 0U;
     int bus_ready;
     int bh1750_ready = 0;
     int pir_ready = 0;
+    int sf1_beep_ready = 0;
     is1_pir_status_t pir_init_status;
+    e53_sf1_status_t sf1_beep_init_status;
 
     if (freq == 0U) {
         freq = 100U; /* defensive fallback; SDK default is 100 Hz */
@@ -100,6 +120,15 @@ static void EnvSensorTask(void)
         printf("[PIR] init OK gpio=10\n");
     } else {
         printf("[PIR] init FAIL: %s gpio=10\n", is1_pir_status_name(pir_init_status));
+    }
+
+    /* SF1 buzzer defaults to OFF; ADC reads happen in the task loop below. */
+    sf1_beep_init_status = e53_sf1_beep_init();
+    if (sf1_beep_init_status == E53_SF1_OK) {
+        sf1_beep_ready = 1;
+        printf("[SF1] init OK adc_ch=5 beep=OFF\n");
+    } else {
+        printf("[SF1] init FAIL beep: %s\n", e53_sf1_status_name(sf1_beep_init_status));
     }
 
     bus_ready = (sensor_board_init() == 0);
@@ -197,6 +226,22 @@ static void EnvSensorTask(void)
             }
         } else {
             printf("[PIR] seq=%lu state=ERROR reason=INIT\n", (unsigned long)pir_seq);
+        }
+
+        sf1_seq++;
+        {
+            e53_sf1_adc_sample_t adc_sample = { 0U };
+            e53_sf1_status_t adc_status = e53_sf1_read_adc(&adc_sample);
+            const char *beep_text = sf1_beep_ready ? "OFF" : "ERROR";
+            if (adc_status == E53_SF1_OK) {
+                printf("[SF1] seq=%lu adc_mv=%lu adc=OK beep=%s\n",
+                       (unsigned long)sf1_seq,
+                       (unsigned long)adc_sample.adc_mv,
+                       beep_text);
+            } else {
+                printf("[SF1] seq=%lu adc_mv=-- adc=ERROR reason=%s beep=%s\n",
+                       (unsigned long)sf1_seq, Sf1ErrorReason(adc_status), beep_text);
+            }
         }
 
         next_tick += period_ticks;
