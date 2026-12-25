@@ -113,7 +113,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/sensor-nodes `
 |---|---|---|
 | 后台存活 | `Invoke-RestMethod http://127.0.0.1:8000/health` | `{"status":"ok"}` |
 | 后台连上 MQTT | 终端 1 无 `ConnectionRefusedError`；发数据后 `/api/telemetry/latest` 有值 | 遥测落库 |
-| 数据链路 | `python -m pytest simulator\tests\test_e2e_mqtt.py -q` | 8 passed |
+| 数据链路 | `python -m pytest simulator\tests\test_e2e_mqtt.py -q` | 12 passed |
 | 页面 | 浏览器打开 5173 | 首页有数据，事件/设备页可操作 |
 
 ### 1.5 停止
@@ -126,7 +126,55 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
 
-## 2. 演示脚本
+## 2. MediaMTX：摄像头 HLS 实时画面
+
+摄像头还没到货，先用测试视频把 RTSP → HLS 这条链路跑通。装法：从
+<https://github.com/bluenviron/mediamtx/releases> 下 `mediamtx_v1.23.0_windows_amd64.zip`，
+解压到任意目录（本机放在 `D:\cat\tools\mediamtx\`）。
+
+**启动（配置文件是位置参数，不要写成 `-config`）**
+
+```powershell
+D:\cat\tools\mediamtx\mediamtx.exe deploy\mediamtx\mediamtx.yml
+```
+
+日志里要有这两行才算起来：
+
+```
+INF [RTSP] started with listeners on :8554 (TCP/RTSP)
+INF [HLS] started with listener on :8888 (TCP/HTTP)
+```
+
+**推一路测试流冒充摄像头（另开终端）**
+
+```powershell
+ffmpeg -re -stream_loop -1 -i storage\test\pattern.mp4 -c copy -f rtsp rtsp://127.0.0.1:8554/cam_bowls
+```
+
+**验证**
+
+| 检查 | 命令 | 实测结果 |
+|---|---|---|
+| 主播放列表 | `http://127.0.0.1:8888/cam_bowls/index.m3u8` | 200，指向 `main_stream.m3u8?session=...` |
+| 变体播放列表 | 上一步返回的那个地址 | 200，7 个 10 秒分片 |
+| 分片本身 | 取最后一个 `*_main_segN.ts?session=...` | 939,060 字节，`ffprobe` 认出 mpegts / h264 / 640x360 / 10.0s / 751 kbps |
+
+网页播放地址就是 `http://127.0.0.1:8888/cam_bowls/index.m3u8`，VLC 或 `hls.js` 都能直接吃。
+
+摄像头到货后只改 `deploy\mediamtx\mediamtx.yml` 里 `cam_bowls` 的 `source`：
+
+```yaml
+cam_bowls:
+  source: rtsp://admin:密码@192.168.1.64:554/Streaming/Channels/101
+```
+
+**两个坑**
+
+1. `hlsAlwaysRemux` 必须是 `yes`。默认只有人打开网页才生成 HLS，后台去取 m3u8 会 404。
+2. PowerShell 的 `Invoke-WebRequest -UseBasicParsing` 在 PS7 下 `.Content` 是 `byte[]`，
+   直接 `-split "`n"` 会得到一堆数字，得先 `[Text.Encoding]::UTF8.GetString($r.Content)` 再解析。
+
+## 3. 演示脚本
 
 `deploy\demo.ps1` 用一条命令把演示链路拉起来（后台 + 三类模拟数据 + 打印入口地址），
 结束按 Enter 自动收摊。
@@ -150,7 +198,7 @@ powershell -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
 
 脚本只做三件事：预检（服务在不在、端口占没占）、起进程、收尾清理。它不碰数据库，不删文件。
 
-## 3. Docker（可选）
+## 4. Docker（可选）
 
 `deploy\docker-compose.yml` 定义了 mosquitto / mediamtx / backend / frontend 四个服务。
 
@@ -168,7 +216,7 @@ docker compose down
 2. 镜像拉不到时 compose 会报 `No such image`，那不是镜像不存在，是网络没下下来。
 3. backend 的 Dockerfile 构建需要能下基础镜像（python:3.x），同理受网络影响。
 
-## 4. 常见问题
+## 5. 常见问题
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
@@ -180,7 +228,7 @@ docker compose down
 | `docker compose` 报 `no configuration file` | 在仓库根执行 | `cd deploy` 或用 `-f deploy\docker-compose.yml` |
 | `Get-Service` 在 CMD 里报错 | 那是 PowerShell 命令 | 换 PowerShell 或用 `sc query mosquitto` |
 
-## 5. 答辩演示建议顺序（约 5 分钟）
+## 6. 答辩演示建议顺序（约 5 分钟）
 
 1. **环境**：`Get-Service mosquitto` Running，后台 `/health` ok，页面能打开 —— 20 秒
 2. **实时数据**：`sensor_sim` 跑起来，`/api/telemetry/latest` 有数，页面环境页在变 —— 1 分钟
@@ -192,7 +240,7 @@ docker compose down
 
 > 讲的时候说清楚：数据来自模拟器，不是真实硬件。录像与片段这条链路已经实测打通（事件入库 → 截片段落盘 → `/api/events/{id}/clip/file` 返回 200 video/mp4），但录像文件并没有写进 `recordings` 表，那部分要等后台录制服务接。
 
-## 6. 相关文档
+## 7. 相关文档
 
 | 文档 | 内容 |
 |---|---|
