@@ -4,6 +4,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
@@ -13,6 +14,35 @@ from ..models import Cat, User
 from ..schemas import CatCreate, CatOut, CatRegisterOut, CatUpdate
 
 router = APIRouter(prefix="/api/cats", tags=["cats"])
+
+REFERENCE_IMAGE_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+def _normalized_reference_path(value: object) -> str:
+    return str(value).replace("\\", "/")
+
+
+def _resolve_reference_image(cat: Cat, filename: str) -> tuple[Path, str]:
+    if not filename or Path(filename).name != filename or filename in {".", ".."}:
+        raise HTTPException(status_code=404, detail="reference image not found")
+    suffix = Path(filename).suffix.lower()
+    if suffix not in REFERENCE_IMAGE_MEDIA_TYPES:
+        raise HTTPException(status_code=404, detail="reference image not found")
+    expected = f"storage/reference_images/{cat.id}/{filename}"
+    references = {_normalized_reference_path(item) for item in (cat.reference_images or [])}
+    if expected not in references:
+        raise HTTPException(status_code=404, detail="reference image not found")
+    base = (settings.storage_dir / "reference_images" / str(cat.id)).resolve()
+    target = (base / filename).resolve()
+    if target.parent != base or not target.is_file():
+        raise HTTPException(status_code=404, detail="reference image not found")
+    return target, expected
 
 
 def _get_owned_cat(db: Session, cat_id: int, user_id: int) -> Cat:
@@ -104,6 +134,37 @@ def upload_reference_images(
         upload.file.close()
         saved.append(f"storage/reference_images/{cat_id}/{stored_name}")
     cat.reference_images = list(cat.reference_images or []) + saved
+    db.commit()
+    db.refresh(cat)
+    return cat
+
+
+@router.get("/{cat_id}/reference-images/{filename}")
+def get_reference_image(
+    cat_id: int,
+    filename: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cat = _get_owned_cat(db, cat_id, current_user.id)
+    target, _ = _resolve_reference_image(cat, filename)
+    media_type = REFERENCE_IMAGE_MEDIA_TYPES[Path(filename).suffix.lower()]
+    return FileResponse(target, media_type=media_type)
+
+
+@router.delete("/{cat_id}/reference-images/{filename}", response_model=CatOut)
+def delete_reference_image(
+    cat_id: int,
+    filename: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cat = _get_owned_cat(db, cat_id, current_user.id)
+    target, expected = _resolve_reference_image(cat, filename)
+    target.unlink(missing_ok=True)
+    cat.reference_images = [
+        item for item in (cat.reference_images or []) if _normalized_reference_path(item) != expected
+    ]
     db.commit()
     db.refresh(cat)
     return cat

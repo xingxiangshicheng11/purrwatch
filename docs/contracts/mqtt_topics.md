@@ -168,14 +168,14 @@
   "zones": {
     "food": [0.1, 0.45, 0.35, 0.4],
     "water": [0.55, 0.45, 0.35, 0.4],
-    "forbidden": []
+    "forbidden": [[0.05, 0.05, 0.2, 0.2], [0.72, 0.1, 0.2, 0.25]]
   }
 }
 ```
 
 - AI 服务可订阅 `pet/ai/+/config/roi` 或单个摄像头主题，收到后刷新对应摄像头 ROI
 - AI 服务启动、断线重连或未收到推送时，可调用 `GET /api/settings/roi` 主动拉取配置
-- `zones` 结构与 `GET /api/settings/roi` 返回的 `zones` 一致
+- `zones` 结构与 `GET /api/settings/roi` 返回的 `zones` 一致：`food`/`water` 为单个归一化矩形 `[x, y, w, h]`；`forbidden` 为多个归一化矩形数组 `[[x, y, w, h], ...]`，AI 命中任意禁区矩形即判定进入禁区
 
 ## 智能设备
 
