@@ -247,7 +247,6 @@ const NAV = [
   { id: 'live', label: '实时监控', icon: 'live', title: '实时监控' },
   { id: 'replay', label: '回放与标记', icon: 'replay', title: '回放与标记' },
   { id: 'alerts', label: '事件与告警', icon: 'alert', title: '事件与告警' },
-  { id: 'history', label: '历史记录', icon: 'history', title: '历史与活动记录' },
   { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' },
   { id: 'env', label: '环境与盆重', icon: 'env', title: '环境与盆重' },
   { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' },
@@ -364,11 +363,6 @@ const state = {
   speedReplay: '1.0×',
   alertFilter: 'all',
   alertType: '全部',
-  histRange: '7d',
-  histCat: 'all',
-  histKind: 'all',
-  histLoading: false,
-  histFail: false,
   events: JSON.parse(JSON.stringify(EVENTS)),
   selectedCat: 'cat_1',
   envMetric: 'temp',
@@ -473,19 +467,6 @@ const unreadCount = () => state.events.filter(e => !e.read && e.type === '异常
 const catName = id => (CATS[id] ? CATS[id].name : '未识别');
 
 /* ===== 历史与活动记录 ===== */
-const HIST_KIND = {
-  act: ['活动', 'chip-blue'],
-  eat: ['进食', 'chip-sage'],
-  water: ['饮水', 'chip-blue'],
-  alert: ['异常', 'chip-rose'],
-  dev: ['设备', 'chip-gray']
-};
-/* 切筛选时的骨架占位：数据本身来自 state，不重新打后端 */
-function loadHist() {
-  state.histLoading = true;
-  renderPage();
-  setTimeout(() => { state.histLoading = false; renderPage(); }, 260);
-}
 function histRecords(date) {
   const out = [];
   dayEvents(date).forEach(e => out.push({
@@ -669,7 +650,7 @@ function momentBody(date, evs, sec) {
           <div class="ev-meta" style="margin-top:8px"><span>重量 ${near.weight}</span><span>置信度 ${Math.round(near.conf * 100)}%</span><span>${near.clip || '无片段'}</span></div>
         </article>`
       : `<div class="moment-empty"><strong>${t} 没有记录到事件</strong><p>画面继续往下走，出现异常时这里会自动换掉。</p></div>`;
-  return `<div class="section-head"><div><h3>此刻 ${t}</h3><div class="sub">跟着播放位置变，往下翻是这一天的全部事件</div></div>${headChip}</div>
+  return `<div class="section-head"><div><h3>此刻 ${t}</h3></div>${headChip}</div>
     ${detail}
     <div class="moment-list">
       ${evs.map(e => `<button class="moment-item ${near && near.id === e.id ? 'on' : ''}" data-action="open-event" data-id="${e.id}">
@@ -710,13 +691,30 @@ renderers.home = () => {
         </div>
         <div class="hero-chart">
           <div class="hero-chart-head"><b>今日进食 / 饮水</b><span>进食 ${nEat} · 饮水 ${nWater} · 异常 ${nAbn}</span></div>
-          <div class="hero-bars">
-            ${Array.from({ length: 24 }, (_, h) => {
+          ${(() => {
+            /* 每小时一根柱：柱高按当天最多的小时归一，柱内按类型分段；同一小时多条不再一格一格往上垒 */
+            const hours = Array.from({ length: 24 }, (_, h) => {
               const evs = todayEvs.filter(e => Math.floor(e.sec / 3600) === h);
-              const seg = evs.map(e => `<i class="${e.type === '进食' ? 'food' : e.type === '饮水' ? 'water' : 'abn'}" title="${e.time} ${e.type}"></i>`).join('');
-              return `<div class="hero-bar">${seg || '<i class="none"></i>'}</div>`;
-            }).join('')}
-          </div>
+              return {
+                h,
+                food: evs.filter(e => e.type === '进食').length,
+                water: evs.filter(e => e.type === '饮水').length,
+                abn: evs.filter(e => e.type === '异常').length,
+                total: evs.length
+              };
+            });
+            const maxN = Math.max(1, ...hours.map(x => x.total));
+            return `<div class="hero-bars">${hours.map(o => {
+              const pct = o.total ? Math.max(8, Math.round(o.total / maxN * 100)) : 0;
+              const tip = `${pad(o.h)}:00 · 进食 ${o.food} · 饮水 ${o.water} · 异常 ${o.abn}`;
+              const seg = [
+                o.abn ? `<i class="abn" style="flex:${o.abn}"></i>` : '',
+                o.water ? `<i class="water" style="flex:${o.water}"></i>` : '',
+                o.food ? `<i class="food" style="flex:${o.food}"></i>` : ''
+              ].join('');
+              return `<div class="hero-bar" title="${tip}">${o.total ? `<span class="hb-stack" style="height:${pct}%">${seg}</span>` : '<i class="none"></i>'}</div>`;
+            }).join('')}</div>`;
+          })()}
           <div class="hero-bars-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
         </div>
       </div>
@@ -732,13 +730,14 @@ renderers.home = () => {
     <div class="grid-2" style="margin-top:24px">
       <section>
         <div class="section-head"><div><h2>今日事件</h2><div class="sub">自动标记的进食 / 饮水 / 异常，点开跳到回放</div></div><button class="link-btn" data-action="nav" data-page="replay">看回放 ${I.arrow}</button></div>
+        ${fold('home-feed', '事件列表', `${feed.length} 条 · 点开收起，列表内可滚动`, `<div class="scroll-y" style="max-height:320px">
         <div class="timeline">
           ${feed.length ? feed.map(e => `<button class="tl-item ${e.type === '进食' ? 'blue' : e.type === '饮水' ? 'blue' : 'rose'}" style="background:none;text-align:left;width:100%;padding:0 0 20px" data-action="open-event" data-id="${e.id}">
             <div class="tl-time num">${e.time} · ${e.type}${e.identity === '不确定' ? ' · 身份不确定' : ''}</div>
             <div class="tl-title" style="display:flex;gap:10px;align-items:center">${esc(e.desc.split('；')[0])}</div>
             <div class="tl-desc">猫 · 身份不确定 · 重量 ${e.weight} · 置信度 ${Math.round(e.conf * 100)}%</div>
           </button>`).join('') : '<div class="empty">后端暂无事件记录（/api/events 返回 0 条）</div>'}
-        </div>
+        </div></div>`)}
       </section>
 
       <section class="card card-focus">
@@ -766,7 +765,6 @@ renderers.live = () => {
       <div class="tabs"><button class="active">${CAM.name}</button></div>
       <div class="row" style="gap:14px">
         <span class="chip ${online ? 'chip-sage' : 'chip-rose'}"><span class="dot" style="background:${online ? 'var(--sage)' : 'var(--rose)'}"></span> ${online ? '在线 · RTSP 已连' : '离线'}</span>
-        <span class="faint" style="font-size:12px">离线/在线状态来自 GET /api/cameras 与心跳，页面不做模拟开关</span>
       </div>
     </div>
 
@@ -804,8 +802,10 @@ renderers.live = () => {
       <div class="cam-side">
         <section>
           <div class="section-head"><div><h3>AI 实时播报</h3><div class="sub">${online ? s.state : '摄像头离线，事件流暂停'}</div></div><span class="chip ${online ? 'chip-sage' : 'chip-gray'}">${online ? '识别中' : '已暂停'}</span></div>
+          <div class="scroll-y" style="max-height:300px">
           ${feed.map(e => `<div class="ai-feed-item"><span class="t num">${e.time}</span><p>${esc(e.title || e.type)} · 猫 · 身份不确定 · ${Math.round(e.conf * 100)}%
             ${e.identity === '不确定' ? '<br><span class="faint" style="font-size:11px">身份不确定，仅记录整体重量</span>' : ''}</p></div>`).join('') || '<div class="empty" style="padding:12px 0">暂无事件</div>'}
+          </div>
         </section>
       </div>
     </div>
@@ -818,6 +818,21 @@ renderers.replay = () => {
   const gaps = dayGaps(date);
   const filtered = evs.filter(e => state.replayType === '全部' || e.type === state.replayType);
   const pct = state.replaySec / 86400 * 100;
+  /* 原来「历史记录」页的统计，挪到回放页；按当前回放日期与真实记录算 */
+  const statOf = d => {
+    const rs = histRecords(d);
+    return {
+      d,
+      eat: rs.filter(r => r.kind === 'eat').length,
+      water: rs.filter(r => r.kind === 'water').length,
+      alert: rs.filter(r => r.kind === 'alert').length,
+      act: rs.filter(r => r.kind === 'act').length
+    };
+  };
+  const statToday = statOf(date);
+  const trend7 = Array.from({ length: 7 }, (_, i) => statOf(shiftDate(date, -(6 - i))));
+  const maxEat = Math.max(2, ...trend7.map(t => t.eat));
+  const maxAct = Math.max(4, ...trend7.map(t => t.act));
   return `<div class="page">
     <div class="day-bar">
       <div class="day-quick">
@@ -911,12 +926,29 @@ renderers.replay = () => {
       </section>
     </div>
 
+    <section class="replay-stats">
+      <div class="section-head"><div><h2>当天统计</h2><div class="sub">按 ${mdLabel(date)} 的真实记录计数（第一版不按猫归因）</div></div><span class="chip chip-gray">只读 · 不做趋势预测</span></div>
+      <div class="hist-stats">
+        <div class="fact"><span>进食</span><strong class="num">${statToday.eat}</strong></div>
+        <div class="fact"><span>饮水</span><strong class="num">${statToday.water}</strong></div>
+        <div class="fact"><span>异常</span><strong class="num">${statToday.alert}</strong></div>
+        <div class="fact"><span>活动记录</span><strong class="num">${statToday.act}</strong></div>
+      </div>
+      <div class="section-head" style="margin-top:22px;margin-bottom:8px"><div><h3>近 7 天趋势</h3><div class="sub">柱高＝当天条数，绿色进食、蓝色活动</div></div>
+        <div class="row" style="gap:14px"><span class="legend-dot" style="background:#2AA37E"></span><span class="faint" style="font-size:11px">进食</span><span class="legend-dot" style="background:#2B82C9"></span><span class="faint" style="font-size:11px">活动</span></div></div>
+      <div class="hist-trend">${trend7.map(t => `<div class="hist-col">
+        <div class="hist-bars"><i class="b-eat" style="height:${Math.max(4, Math.round(t.eat / maxEat * 62))}px" title="进食 ${t.eat} 次"></i><i class="b-act" style="height:${Math.max(4, Math.round(t.act / maxAct * 62))}px" title="活动 ${t.act} 条"></i></div>
+        <span class="faint">${t.d.slice(5).replace('-', '/')}</span>
+      </div>`).join('')}</div>
+    </section>
+
     <section class="mark-section">
       <div class="section-head">
         <div><h2>事件标记</h2><div class="sub">${mdLabel(date)} 共 ${evs.length} 条 · 点一条跳到那一刻</div></div>
         <div class="pill-tabs">${Object.keys(MARK_TYPES).map(t => `<button class="${state.replayType === t ? 'active' : ''}" data-action="replay-type" data-type="${t}">${t}</button>`).join('')}</div>
       </div>
-      <div class="mark-list">
+      ${fold('replay-marks', '事件列表', `${filtered.length} 条 · 点开收起，列表内可滚动`, `<div class="scroll-y" style="max-height:560px">
+        <div class="mark-list">
           ${filtered.map(e => {
             const conf = Math.round(e.conf * 100);
             const note = e.type === '异常' ? '' : e.identity === '不确定' ? `最高 ${conf}%，未达 72% 阈值` : `${conf}%`;
@@ -936,7 +968,8 @@ renderers.replay = () => {
               </div>
             </div>`;
           }).join('') || '<div class="empty">这一天没有这类事件</div>'}
-      </div>
+        </div>
+      </div>`)}
     </section>
   </div>`;
 };
@@ -988,120 +1021,6 @@ renderers.alerts = () => {
   </div>`;
 };
 
-renderers.history = () => {
-  const ranges = [['1d', '今天'], ['7d', '近 7 天'], ['30d', '近 30 天']];
-  const days = state.histRange === '1d' ? 1 : state.histRange === '7d' ? 7 : 30;
-  const dates = Array.from({ length: days }, (_, i) => shiftDate(TODAY, -i));
-  let recs = [];
-  dates.forEach(d => { recs = recs.concat(histRecords(d)); });
-  const list = recs.filter(r => state.histKind === 'all' || r.kind === state.histKind);
-  const shown = list.slice(0, 60);
-  const trend = Array.from({ length: 7 }, (_, i) => {
-    const d = shiftDate(TODAY, -(6 - i));
-    const rs = histRecords(d);
-    return { d, eat: rs.filter(r => r.kind === 'eat').length, act: rs.filter(r => r.kind === 'act').length, alert: rs.filter(r => r.kind === 'alert').length };
-  });
-  const maxEat = Math.max(2, ...trend.map(t => t.eat));
-  const maxAct = Math.max(4, ...trend.map(t => t.act));
-  /* 关注提醒：全部由真实记录算，不做个体归因、不下疾病结论 */
-  const focusItems = [];
-  {
-    const actRecs = recs.filter(r => r.kind === 'act');
-    const eatRecs = recs.filter(r => r.kind === 'eat');
-    const waterRecs = recs.filter(r => r.kind === 'water');
-    const covered = new Set(recs.map(r => r.date)).size;
-    if (covered >= 2 && waterRecs.length) {
-      const perDay = waterRecs.length / covered;
-      const todayN = waterRecs.filter(r => r.date === TODAY).length;
-      if (todayN === 0 || todayN < perDay * 0.5) {
-        focusItems.push({ title: '饮水偏少', head: `今天 ${todayN} 次饮水，近 ${covered} 天日均 ${perDay.toFixed(1)} 次`, desc: '只作为日常关注提示，可留意水盆位置与水质，不判断生病。' });
-      }
-    }
-    if (covered >= 2 && eatRecs.length) {
-      const perDay = eatRecs.length / covered;
-      const todayN = eatRecs.filter(r => r.date === TODAY).length;
-      if (todayN === 0 || todayN < perDay * 0.5) {
-        focusItems.push({ title: '进食偏少', head: `今天 ${todayN} 次进食，近 ${covered} 天日均 ${perDay.toFixed(1)} 次`, desc: '只作参考；猫可能只是换了作息，对照回放确认再判断。' });
-      }
-    }
-    if (actRecs.length) {
-      const todays = actRecs.filter(r => r.date === TODAY);
-      if (todays.length) {
-        const latest = todays.reduce((a, b) => (a.time > b.time ? a : b));
-        const [hh, mm] = latest.time.split(':').map(Number);
-        const now = new Date();
-        const gap = (now.getHours() * 60 + now.getMinutes()) - (hh * 60 + mm);
-        if (gap >= 360) {
-          focusItems.push({ title: '长时间无活动', head: `最后一次活动 ${latest.time}，已 ${Math.floor(gap / 60)} 小时没有新记录`, desc: '可能只是躲起来睡觉；对照回放确认，不要直接当成异常。' });
-        }
-      }
-    }
-  }
-  const kindOpts = [['all', '全部类型']].concat(Object.keys(HIST_KIND).map(k => [k, HIST_KIND[k][0]]));
-  const sum = {
-    eat: recs.filter(r => r.kind === 'eat').length,
-    water: recs.filter(r => r.kind === 'water').length,
-    alert: recs.filter(r => r.kind === 'alert').length,
-    act: recs.filter(r => r.kind === 'act').length
-  };
-  const rows = state.histLoading
-    ? Array.from({ length: 6 }).map(() => '<div class="hist-row skel"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div>').join('')
-    : (() => {
-      if (!shown.length) return '<div class="empty">这段时间没有符合条件记录，换个范围或类型试试</div>';
-      let lastDate = null;
-      return shown.map(r => {
-        let head = '';
-        if (r.date !== lastDate) {
-          lastDate = r.date;
-          const cnt = shown.filter(x => x.date === r.date).length;
-          head = `<div class="hist-day">${r.date === TODAY ? '今天' : dayLabel(r.date)} · ${mdLabel(r.date)}<span>${cnt} 条</span></div>`;
-        }
-        return `${head}<div class="hist-row" data-action="hist-detail" data-date="${r.date}" data-time="${r.time}" data-kind="${r.kind}">
-        <span class="hist-time num">${r.time}</span>
-        <span class="chip ${HIST_KIND[r.kind][1]}">${HIST_KIND[r.kind][0]}</span>
-        <span class="hist-cat">猫 · 未归因</span>
-        <span class="hist-text">${esc(r.text)}</span>
-        <span class="hist-sub ${r.bad ? 'bad' : ''}">${esc(r.sub || '')}</span>
-      </div>`;
-      }).join('');
-    })();
-  return `<div class="page">
-    <div class="section-head"><div><h2>历史与活动记录</h2><div class="sub">按时间查活动、进食饮水、异常和设备记录（第一版不按猫归因） · 近 ${days} 天 ${recs.length} 条</div></div>
-      <div class="row" style="gap:10px"><span class="chip chip-gray">只读 · 不做趋势预测</span><button class="btn btn-soft btn-sm" data-action="hist-reload">重新加载</button></div></div>
-
-    <div class="filter-bar">
-      <div class="seg">${ranges.map(([k, v]) => `<button class="${state.histRange === k ? 'active' : ''}" data-action="hist-range" data-range="${k}">${v}</button>`).join('')}</div>
-      <div class="filter-right">
-        <select class="mini-select" id="histKind">${kindOpts.map(([k, v]) => `<option value="${k}" ${state.histKind === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-      </div>
-    </div>
-
-    ${state.histFail ? `<div class="err-bar"><strong>数据加载失败</strong><span>后端接口请求失败，下面可能不完整。</span><button class="link-btn" data-action="hist-retry">重试</button></div>` : ''}
-
-    <div class="hist-stats">
-      <div class="fact"><span>进食</span><strong class="num">${sum.eat}</strong></div>
-      <div class="fact"><span>饮水</span><strong class="num">${sum.water}</strong></div>
-      <div class="fact"><span>异常</span><strong class="num">${sum.alert}</strong></div>
-      <div class="fact"><span>活动记录</span><strong class="num">${sum.act}</strong></div>
-    </div>
-
-    <section class="card" style="margin-top:16px">
-      <div class="section-head" style="margin-bottom:8px"><div><h3>近 7 天趋势</h3><div class="sub">柱高＝当天条数，绿色进食、蓝色活动</div></div><div class="row" style="gap:14px"><span class="legend-dot" style="background:#2AA37E"></span><span class="faint" style="font-size:11px">进食</span><span class="legend-dot" style="background:#2B82C9"></span><span class="faint" style="font-size:11px">活动</span></div></div>
-      <div class="hist-trend">${trend.map(t => `<div class="hist-col">
-        <div class="hist-bars"><i class="b-eat" style="height:${Math.max(4, Math.round(t.eat / maxEat * 62))}px" title="进食 ${t.eat} 次"></i><i class="b-act" style="height:${Math.max(4, Math.round(t.act / maxAct * 62))}px" title="活动 ${t.act} 条"></i></div>
-        <span class="faint">${t.d.slice(5).replace('-', '/')}</span>
-      </div>`).join('')}</div>
-    </section>
-
-    ${fold('hist-focus', '关注提醒', focusItems.length ? `${focusItems.length} 条 · 只作参考，不是疾病判断` : '暂无 · 按真实记录算', focusItems.length ? focusItems.map(f => `<div class="focus-row"><span class="chip chip-amber">${f.title}</span><div><strong>${f.head}</strong><span>${f.desc}</span></div></div>`).join('') : `<div class="empty" style="padding:12px 0">后端记录还不够算关注提醒（需要至少 1 天活动与进食饮水数据）</div>`)}
-
-    <section style="margin-top:16px">
-      <div class="section-head" style="margin-bottom:4px"><div><h3>记录</h3><div class="sub">${state.histKind === 'all' ? '全部类型' : HIST_KIND[state.histKind][0]} · 共 ${list.length} 条${list.length > 60 ? '（先显示 60 条）' : ''}</div></div></div>
-      <div class="hist-list">${rows}</div>
-    </section>
-  </div>`;
-};
-
 renderers.cats = () => {
   const c = CATS[state.selectedCat];
   const items = state.care[state.selectedCat] || [];
@@ -1126,7 +1045,7 @@ renderers.cats = () => {
       <section class="card card-focus">
         <div class="profile-hero">
           <span class="cat-avatar">${catAvatar(c.id)}</span>
-          <div><div class="row" style="gap:8px"><h2>${c.name}</h2><span class="chip ${rel[1]}">${rel[0]}</span><button class="link-btn" data-action="edit-cat" data-id="${c.id}">编辑档案</button></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.gender}</p><p class="faint" style="margin:4px 0 0;font-size:12px">档案编号 ${c.code} · 对应 data/cat_gallery/${c.code}/</p></div>
+          <div><div class="row" style="gap:8px"><h2>${c.name}</h2><span class="chip ${rel[1]}">${rel[0]}</span><button class="link-btn" data-action="edit-cat" data-id="${c.id}">编辑档案</button></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.weight == null ? '体重未记录' : c.weight + ' kg'} · ${c.gender}</p><p class="faint" style="margin:4px 0 0;font-size:12px">档案编号 ${c.code} · 对应 data/cat_gallery/${c.code}/</p></div>
         </div>
         <div class="fact-grid" style="grid-template-columns:repeat(auto-fit,minmax(96px,1fr))">
           <div class="fact"><span>参考图</span><strong class="num">${c.refs} 张</strong></div>
@@ -1146,19 +1065,10 @@ renderers.cats = () => {
         </div>
       </section>
 
-      <div class="cat-bottom">
-        <section>
-          <div class="section-head"><div><h3>体重</h3><div class="sub">来自档案记录 · 称重平台的历史体重接口首版未提供</div></div><span class="chip chip-sage">${c.weight == null ? '未记录' : c.weight + ' kg'}</span></div>
-          ${c.weight == null
-            ? '<div class="empty" style="padding:24px 0">还没有记录过体重</div>'
-            : `<div class="row" style="align-items:flex-end;gap:12px"><strong class="num" style="font-size:30px">${c.weight}</strong><span class="faint" style="font-size:12px;padding-bottom:6px">kg · 最近一次档案记录</span></div>
-               <p class="faint" style="font-size:11.5px;margin:8px 0 0">后端只保存当前体重，没有按日的历史曲线；补了体重时序接口后这里换回曲线。</p>`}
-        </section>
-        <section>
-          <div class="section-head"><h3>今日事件</h3></div>
-          <div class="empty" style="padding:10px 0;text-align:left">第一版事件不归因到具体猫（cat_id=null、identity=uncertain），所以这里不按档案列事件；同一天的进食、饮水与异常在「回放与标记」和「历史记录」里看。</div>
-        </section>
-        <div>${fold('care', '档案待办', `${items.filter(it => !it.done).length} 项待办`, items.length ? items.map(it => `<div class="care-item"><div><strong>${it.title}</strong><span>${it.date}</span></div><button class="check-btn ${it.done ? 'done' : ''}" data-action="care-toggle" data-id="${it.id}">${I.check}</button></div>`).join('') : '<div class="empty" style="padding:12px 0">没有待办</div>')}</div>
+      <div class="care-bar">
+        <div class="care-bar-head"><strong>档案待办</strong><span class="fold-hint">${items.filter(it => !it.done).length} 项待办${items.length ? ` · 共 ${items.length} 项` : ''}</span></div>
+        ${items.length ? items.map(it => `<div class="care-item"><div><strong>${it.title}</strong><span>${it.date}</span></div><button class="check-btn ${it.done ? 'done' : ''}" data-action="care-toggle" data-id="${it.id}">${I.check}</button></div>`).join('') : '<div class="empty" style="padding:12px 0">没有待办</div>'}
+      </div>
       </div>
       </div>
     </div>
@@ -1837,6 +1747,9 @@ function renderNav() {
   const bad = Object.keys(SYSTEM).filter(k => SYSTEM[k].ok === false);
   const na = Object.keys(SYSTEM).filter(k => SYSTEM[k].ok === null);
   $('#sideSystemTitle').textContent = bad.length ? `${bad.length} 项异常` : '可查项正常';
+  /* 有异常时状态点必须变红，不能留绿色 */
+  const sideDot = document.querySelector('#peaceCard .status-dot');
+  if (sideDot) sideDot.style.background = bad.length ? 'var(--rose)' : '';
   $('#sideSystemDesc').textContent = bad.length
     ? bad.map(k => SYSTEM[k].name).join(' / ') + ' 需要检查'
     : `后端 · 摄像头 · 传感器 · 设备${na.length ? ` · ${na.length} 项首版未开放` : ''}`;
@@ -2066,23 +1979,6 @@ const actions = {
     } catch (e) { apiErr(e); }
   },
   'env-metric': el => { state.envMetric = el.dataset.metric; renderPage(); },
-  'hist-range': el => { state.histRange = el.dataset.range; loadHist(); },
-  'hist-reload': () => loadHist(),
-  'hist-retry': () => { state.histFail = false; loadHist(); toast('正在重新拉取历史记录', '🔄'); },
-  'hist-detail': el => {
-    const date = el.dataset.date, time = el.dataset.time, kind = el.dataset.kind;
-    const r = histRecords(date).find(x => x.time === time && x.kind === kind);
-    if (!r) return;
-    openModal(`<div class="modal-head"><h3>${HIST_KIND[r.kind][0]}记录</h3><button class="icon-btn" data-action="close-modal" aria-label="关闭">✕</button></div>
-      <div class="modal-sub num">${r.date} ${r.time}</div>
-      <div class="detail-list">
-        <div><span>对象</span><strong>不归因到具体猫</strong></div>
-        <div><span>内容</span><strong>${esc(r.text)}</strong></div>
-        <div><span>来源</span><strong>${r.kind === 'dev' ? '设备指令回执' : r.kind === 'act' ? 'AI 区域事件（区域进出 + 停留时长）' : '称重事件 + 画面事件'}</strong></div>
-        <div><span>状态</span><strong>${esc(r.sub || '已记录')}</strong></div>
-      </div>
-      ${r.kind === 'alert' ? `<div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button><button class="btn btn-primary" data-action="open-event" data-id="${r.evId}">看回放</button></div>` : ''}`);
-  },
   'env-range': el => { state.envRange = el.dataset.range; renderPage(); },
   'auth-toggle': async el => {
     const d = state.devices.find(x => x.id === el.dataset.id);
@@ -2346,7 +2242,6 @@ document.addEventListener('change', e => {
     state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; renderPage(); return;
   }
   if (e.target.id === 'alertDate') { state.alertDate = e.target.value || TODAY; renderPage(); return; }
-  if (e.target.id === 'histKind') { state.histKind = e.target.value; loadHist(); return; }
   const el = e.target.closest('.roi-input');
   if (!el) return;
   const v = Math.max(0, Math.min(100, parseFloat(el.value) || 0));
@@ -2374,21 +2269,116 @@ document.addEventListener('input', e => {
 });
 
 $('#bellBtn').addEventListener('click', () => { state.page = 'alerts'; location.hash = 'alerts'; renderPage(); });
-$('#avatarBtn').addEventListener('click', () => { state.page = 'cats'; location.hash = 'cats'; renderPage(); });
-$('#mobileMenu').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
-
-/* 侧栏收起 / 展开，记住选择 */
+$('#avatarBtn').addEventListener('click', () => { state.page = 'profile'; location.hash = 'profile'; renderPage(); });
+/* 侧栏：桌面可收起 / 拖动调宽，窗口变窄自动收窄；≤900px 变抽屉 + 遮罩 */
 (() => {
   const shell = document.querySelector('.app-shell');
+  const sb = $('#sidebar');
   const btn = $('#sidebarToggle');
-  if (!shell || !btn) return;
-  if (localStorage.getItem('pw_side') === 'collapsed') shell.classList.add('side-collapsed');
+  if (!shell || !sb || !btn) return;
+  const isMobile = () => window.innerWidth <= 900;
+  let savedW = Number(localStorage.getItem('pw_sidebar_w'));
+  if (!Number.isFinite(savedW) || savedW <= 0) savedW = NaN;
+  const clampW = w => Math.max(160, Math.min(320, Math.round(w)));
+  const maxW = () => Math.max(160, Math.min(320, window.innerWidth * 0.4));
+  const applyWidth = () => {
+    if (Number.isFinite(savedW)) {
+      shell.classList.add('side-resized');
+      shell.style.setProperty('--sidebar-w', clampW(Math.min(savedW, maxW())) + 'px');
+    } else {
+      shell.classList.remove('side-resized');
+      shell.style.removeProperty('--sidebar-w');
+    }
+  };
+  const closeMobile = () => sb.classList.remove('open');
+  const syncMode = () => {
+    if (isMobile()) {
+      const collapsed = localStorage.getItem('pw_side') === 'collapsed';
+      shell.classList.toggle('side-collapsed', collapsed);
+      shell.classList.remove('side-resized');
+      shell.style.removeProperty('--sidebar-w');
+      if (collapsed) closeMobile();
+      btn.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏');
+    } else {
+      closeMobile();
+      const collapsed = localStorage.getItem('pw_side') === 'collapsed';
+      shell.classList.toggle('side-collapsed', collapsed);
+      applyWidth();
+      btn.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏');
+    }
+  };
+  const menuBtn = $('#mobileMenu');
+  if (menuBtn) menuBtn.addEventListener('click', () => {
+    if (isMobile() && shell.classList.contains('side-collapsed')) {
+      shell.classList.remove('side-collapsed');
+      localStorage.setItem('pw_side', 'open');
+      sb.classList.add('open');
+      btn.setAttribute('aria-label', '收起侧栏');
+      return;
+    }
+    sb.classList.toggle('open');
+  });
+  sb.addEventListener('click', e => { if (isMobile() && e.target.closest('.nav-item')) closeMobile(); });
+  const backdrop = $('#sidebarBackdrop');
+  if (backdrop) backdrop.addEventListener('click', closeMobile);
   btn.addEventListener('click', () => {
-    shell.classList.toggle('side-collapsed');
-    const collapsed = shell.classList.contains('side-collapsed');
+    if (isMobile()) {
+      const collapsed = shell.classList.toggle('side-collapsed');
+      localStorage.setItem('pw_side', collapsed ? 'collapsed' : 'open');
+      if (collapsed) {
+        closeMobile();
+        shell.classList.remove('side-resized');
+        shell.style.removeProperty('--sidebar-w');
+      } else {
+        sb.classList.add('open');
+      }
+      btn.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏');
+      return;
+    }
+    const collapsed = shell.classList.toggle('side-collapsed');
     localStorage.setItem('pw_side', collapsed ? 'collapsed' : 'open');
+    if (collapsed) { shell.classList.remove('side-resized'); shell.style.removeProperty('--sidebar-w'); }
+    else applyWidth();
     btn.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏');
   });
+  let resizer = $('#sidebarResizer');
+  if (!resizer) {
+    resizer = document.createElement('div');
+    resizer.id = 'sidebarResizer';
+    resizer.className = 'sidebar-resizer';
+    sb.appendChild(resizer);
+  }
+  resizer.addEventListener('pointerdown', e => {
+    if (isMobile() || shell.classList.contains('side-collapsed')) return;
+    e.preventDefault();
+    resizer.classList.add('dragging');
+    try { resizer.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+    const startX = e.clientX;
+    const startW = sb.getBoundingClientRect().width;
+    const onMove = ev => {
+      savedW = clampW(Math.min(maxW(), startW + ev.clientX - startX));
+      shell.classList.add('side-resized');
+      shell.style.setProperty('--sidebar-w', savedW + 'px');
+    };
+    const onUp = () => {
+      resizer.classList.remove('dragging');
+      resizer.removeEventListener('pointermove', onMove);
+      resizer.removeEventListener('pointerup', onUp);
+      resizer.removeEventListener('pointercancel', onUp);
+      if (Number.isFinite(savedW)) localStorage.setItem('pw_sidebar_w', String(savedW));
+    };
+    resizer.addEventListener('pointermove', onMove);
+    resizer.addEventListener('pointerup', onUp);
+    resizer.addEventListener('pointercancel', onUp);
+  });
+  resizer.addEventListener('dblclick', () => {
+    savedW = NaN;
+    localStorage.removeItem('pw_sidebar_w');
+    shell.classList.remove('side-resized');
+    shell.style.removeProperty('--sidebar-w');
+  });
+  window.addEventListener('resize', syncMode);
+  syncMode();
 })();
 window.addEventListener('hashchange', () => {
   const p = location.hash.replace('#', '');
