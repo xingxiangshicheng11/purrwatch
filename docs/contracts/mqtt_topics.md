@@ -55,6 +55,20 @@
 - 烟感触发条件：`smoke_alarm=true` 或 `smoke_mv >= smoke_mv_threshold`（默认 1500 mV）；后台生成 critical“烟雾异常”告警和 `anomaly_smoke` 事件（关联用户第一路摄像头，供回放时间轴自动标记），同节点 60 秒内去重
 - 超出当前称重能力范围的可选测量字段（如光照、红外等）需先同步契约后再扩展，后台应忽略未知字段
 
+### N5 单板节点补充约定（IA1 / IS1 / SF1）
+
+| 板型 | Node ID | 只上报的传感器字段 | 说明 |
+|---|---|---|---|
+| IA1 | `env-01` | `temp_c`、`humidity`、`illuminance` | E53-IA1 SHT30/BH1750；仅 `valid=1 && source=HARDWARE` 的有效值 |
+| IS1 | `pir-01` | `pir_motion`（bool） | E53-IS1 PIR；仅表示人体/热源活动，**不代表猫识别或猫在场** |
+| SF1 | `smoke-01` | `smoke_mv`（原始 MQ-2 ADC 毫伏整数） | 仅原始 ADC mV，**不换算 PPM/浓度，不发送 `smoke_alarm`**；普通室内基线约 66–72 mV |
+
+- 三种 N5 节点的 `food_g`、`water_g` 始终显式发送 `null`；N4 软件模拟重量（`SIMULATED`）不会作为真实重量上报。
+- N5 遥测不发送 `smoke_alarm`、`ppm`、`beep`、`seq`、`uptime_ms` 等字段；未连接/采集失败的传感器字段省略，后端保持可空。
+- **时间戳**：N5 固件只在 SNTP 同步成功后发送 `ts_ms`；同步前省略该字段（不把启动时钟伪装成 Unix 时间），后端按接收时间回退。断线缓存帧在恢复发布时使用发布时刻的 `ts_ms`，并非原始采样时间（已知限制）。
+- **LWT/status**：节点以 QoS1 + retain 发布 `status`，并设置同主题 QoS1 + retain 的 LWT `{"node_id":"...","online":false}`；若同步后建立连接则 LWT 携带连接时刻的 `ts_ms`（非断开时刻）；后端收到离线状态或超时未上报会生成“传感器离线”告警，节点恢复上报后自动更新为在线。
+- 后端既有 `smoke_mv >= 1500 mV` 告警阈值是未标定 ADC 电压的启发式策略，不代表已标定烟雾浓度；SF1 当前实测 66–72 mV 不会触发烟雾告警。
+
 ## sensor status
 
 ```json

@@ -2,7 +2,7 @@
 
 实际硬件固件：**BearPi-HM Nano 2（WS63E）+ E53_IA1 / E53_IS1 / E53_SF1 扩展板**。本目录是固件源码；SDK 中的实际构建目录为 `device/board/bearpi/bearpi_hm_nano_2/app/purrwatch_node/`。
 
-**当前本地构建已包含 N1 环境采集、N2 PIR 检测、N3 SF1 驱动与 N4 统一采集帧/软件模拟称重**：读取 SHT30 温湿度、BH1750 光照、E53-IS1 PIR 活动状态，实现 E53-SF1 MQ-2 ADC 读取和蜂鸣器控制接口，并通过统一 `[N4]` 串口帧输出；不连接 Wi-Fi/SNTP/MQTT。此前 PR #5 的 MQTT 节点源码（`purrwatch_main.c`、`pw_net.c`、`pw_mqtt.c`）保留在本目录中，供后续 N5 阶段重新启用。
+**当前源码包含 N1 环境采集、N2 PIR 检测、N3 SF1 驱动、N4 统一采集帧/软件模拟称重，以及 N5-C/N5-D 可选联网构建（IA1/IS1/SF1）**：默认 `n5_net=false` 时仍为离线本地采集；设置 `n5_net=true` 仅允许 IA1（`env-01`）、IS1（`pir-01`）、SF1（`smoke-01`）单板联网，`ALL` 禁止联网。N5 已完成三板并发、热点断线恢复与 Mosquitto 重启恢复实板验证，架构/协议/限制与证据索引见 `docs/experiments/n5-network-delivery.md` 和 `docs/experiments/n5-evidence-index.md`；下文涉及“N5 预留/旧 MQTT 节点”的内容为历史记录。PR #5 的旧节点任务 `purrwatch_main.c` 仍不参与 N5-C/D 单板构建。
 
 E53-IS1 PIR 用于感知监测区域内的运动活动，是 PurrWatch 智能家居自动化的活动感知输入；其采集结果未来可作为自动化规则的触发输入，并可结合 IA1 温度等环境数据判断是否满足空调等设备的控制条件。当前 N2 阶段仅完成 PIR 底层采集，不负责规则判断、MQTT 通信或空调控制。
 
@@ -42,11 +42,16 @@ E53-SF1 的 MQ-2 当前仅按 ADC Channel 5 读取 `IoTAdcRead()` 返回的平�
 | `app/purrwatch_node/sensor_transport.c/.h` | I2C1（GPIO15/16）初始化与 SHT30 传输层；转换等待使用 RTOS `osDelay` |
 | `app/purrwatch_node/sensor_service.c/.h` | SHT30 一次测量事务与最近有效值状态（N1 直接复用） |
 | `app/purrwatch_node/sht3x_codec.c/.h` | SHT3x 原始帧解码、CRC 校验（N1 直接复用） |
-| `app/purrwatch_node/BUILD.gn` | N1/N2/N3/N4 构建配置：GN 参数 `n4_board=IA1/IS1/SF1/ALL` 选择板型宏，编译本地采集 + 统一帧 + 模拟称重，不编译 MQTT/网络源码 |
-| `app/purrwatch_node/purrwatch_main.c` | 原 MQTT 节点任务（N5 预留，当前本地构建不参与编译） |
-| `app/purrwatch_node/pw_mqtt.c/.h` | 原本地 MQTT 3.1.1 客户端（N5 预留，当前本地构建不参与编译） |
-| `app/purrwatch_node/pw_net.c/.h` | 原 Wi-Fi/SNTP 支持（N5 预留，当前本地构建不参与编译） |
-| `app/purrwatch_node/purrwatch_config.example.h` | 原 MQTT 配置模板（N5 使用；本地采集阶段不需要真实配置） |
+| `app/purrwatch_node/BUILD.gn` | N1–N5 构建配置：GN 参数 `n4_board=IA1/IS1/SF1/ALL` 选择板型；`n5_net=true`（仅 IA1/IS1/SF1）启用 Ring/Payload/Policy/Identity/网络任务，默认关闭 |
+| `include/n5_payload.h`、`src/n5_payload.c` | N5-B 板型无关遥测映射：仅 HARDWARE 有效字段，`food_g`/`water_g` 固定 null，未同步时省略 `ts_ms`，禁止 PPM/`smoke_alarm` |
+| `include/n5_ring.h`、`src/n5_ring.c` | N5-B 固定容量 16 帧 Ring Buffer，按值保存统一帧，满队列 drop-newest 并累计 dropped |
+| `include/n5_policy.h`、`src/n5_policy.c` | N5-C 退避（2s→30s 上限）与 32 位回绕安全超时判断 |
+| `include/n5_identity.h`、`src/n5_identity.c` | N5-D 板型 Node ID/Topic/Client ID（MAC 或 fallback）构造 |
+| `include/n5_net.h`、`src/n5_net.c` | N5-C/D 独立网络任务：Wi-Fi/DHCP/SNTP/MQTT/心跳/重连/Ring 消费 |
+| `app/purrwatch_node/purrwatch_main.c` | 旧 MQTT 节点任务（历史参考，不参与 N5-C/D 单板构建） |
+| `app/purrwatch_node/pw_mqtt.c/.h` | 非阻塞 MQTT 3.1.1 客户端（N5-C/D 联网构建链接；不依赖 Paho） |
+| `app/purrwatch_node/pw_net.c/.h` | Wi-Fi/DHCP 重连与非阻塞 SNTP 支持（N5-C/D 联网构建链接） |
+| `app/purrwatch_node/purrwatch_config.example.h` | 配置模板（占位符；真实 `purrwatch_config.h` 被 `.gitignore` 忽略，不提交） |
 | `build/n4f/purrwatch_n4_ia1.fwpkg` 等 | N4 四种板型正式固件本地归档（IA1/IS1/SF1/ALL，本地生成，不提交 git） |
 | `build/purrwatch_n4_sensor_integration.fwpkg` | N4-D 早期统一构建固件历史副本（本地生成，不提交 git） |
 | `build/purrwatch_n3_sf1_env.fwpkg` | N3 阶段 SF1 驱动本地采集固件副本（含 N3-T ADC FIFO 修复，本地生成，不提交 git） |
@@ -84,9 +89,11 @@ E53-SF1 的 MQ-2 当前仅按 ADC Channel 5 读取 `IoTAdcRead()` 返回的平�
 
 SDK 的 `lwip_sntp_start` 未编入当前镜像，所以 `pw_net.c` 里用 UDP/123 实现了非阻塞 SNTP 状态机，主服务器 `203.107.6.88`，备选 `119.29.28.28`。
 
-## 通信行为（N5 预留，当前 N1 构建不启用）
+## 通信行为（N5-C/D 联网构建；默认 N4 离线构建不启用）
 
-节点 ID：`env-01`；主题前缀：`pet`。
+> N5 最终行为与多板差异以 `src/n5_net.c`/`src/n5_payload.c`/`src/n5_identity.c` 和 `docs/experiments/n5-network-delivery.md` 为准；下方旧节点示例描述仅保留历史参考。
+
+节点 ID：IA1=`env-01`、IS1=`pir-01`、SF1=`smoke-01`（`ALL`=`all-01` 禁止联网）；主题前缀：`pet`。
 
 | 主题 | 方向 | 行为 |
 |---|---|---|
@@ -118,13 +125,14 @@ SDK 的 `lwip_sntp_start` 未编入当前镜像，所以 `pw_net.c` 里用 UDP/1
 
 - Wi-Fi 就绪后发起首次 SNTP 请求；SNTP 由主循环中的非阻塞状态机 `PwTimePoll()` 驱动，**不会阻塞**传感器采集、MQTT 收发或状态心跳。每次请求用 `MSG_DONTWAIT` 检查回包，单个服务器超时为 `PURRWATCH_NTP_TIMEOUT_MS`（默认 1500 ms），先主服务器、后备选服务器。
 - 一轮全部失败后，以本轮首次发起时刻为基准，经过 `PURRWATCH_TIME_RETRY_MS`（默认 60000 ms，使用单调 uptime）再开始下一轮；即使 MQTT 一直在线也会持续重试，直到 SNTP 成功或设备重启。成功后状态机进入终止状态，不再发起无意义的对时请求。
-- SNTP 成功时以“服务器时间 + 单调 uptime”生成 `ts_ms`，同步后为真实 Unix 毫秒；首次同步前回退到板载 `gettimeofday`（从启动计时，非真实墙钟），串口会打印 SNTP 失败/重试日志。同步前的遥测和首次在线状态的 `ts_ms` 可能是启动时钟值；同步成功后的下一帧遥测即恢复真实 Unix 毫秒。
-- `PwEpochMs()` 带单调保护：若未来启用运行期间重新校时，新的时间基准不会让已输出时间戳回退。
-- LWT 的 `online:false` 报文中的 `ts_ms` 是建立连接时的值，不是断开时刻；后台/前端判定离线应使用 Broker 收到遗嘱的时间。这一点与模拟器的行为一致。
+- N5-C/D 中 `PublishTelemetry()` 仅在 `PwTimeIsSynced()` 为真时写入 `ts_ms`；首次同步前 N5 payload **省略 `ts_ms`**（不再回退到启动时钟 `gettimeofday` 伪造 Unix 时间），后端回退到服务器接收时间。同步后以“SNTP 基准 + 单调 uptime”生成真实 Unix 毫秒。
+- **已知限制**：Ring 中缓存帧在重连后补发时，`PublishTelemetry()` 会按发布时刻调用 `PwEpochMs()` 覆盖 `ts_ms`，因此补发帧时间戳接近恢复发布时间而非原始采样时刻；帧内 `uptime_ms` 已保留采样单调时刻但当前未用于换算。评估结论见 `docs/experiments/n5-ef-final-report.md`。
+- `PwEpochMs()` 带单调保护；SNTP 首次同步成功后停止轮询（无运行期再同步）。
+- LWT 的 `online:false` 报文中的 `ts_ms`（若同步后建立连接）是建立连接时的值，不是断开时刻；N5-D 固件尚未独立实测 LWT 异常断开路径，热点断线与 Mosquitto 重启恢复已通过。
 
-## 配置（N5 预留）
+## 配置（N5 IA1/IS1/SF1 联网构建）
 
-N1 本地采集固件不需要 `purrwatch_config.h`，也不依赖热点。后续 N5 启用 MQTT 节点时，真实热点和 Broker 配置写在 `purrwatch_config.h`，**不进 git**，从模板复制并填写：
+N4 本地采集固件不需要 `purrwatch_config.h`，也不依赖热点。N5-C/D IA1/IS1/SF1 联网构建需要真实热点和 Broker 配置，写在 `purrwatch_config.h`（已被 `.gitignore` 忽略，**不进 git**），从模板复制并填写：
 
 ```c
 #define PURRWATCH_WIFI_SSID "你的2.4GHz热点名"
@@ -150,13 +158,18 @@ SDK 路径：`/home/bearpi/project/bearpi-hm_nano_2`。
    "purrwatch_node:purrwatch_node",
    ```
    并注释掉原来的示例项（如 `lab02_board`）。
-3. 本地采集阶段（N1/N2/N3）无需准备 `purrwatch_config.h`（该文件仅 N5 MQTT 节点使用）。
+3. 本地采集阶段（N1/N2/N3/N4 默认离线构建）无需准备 `purrwatch_config.h`；N5-C/D 联网构建需要该文件（仅本地存在，不提交）。
 4. 构建：
 
 ```bash
 export PATH=$HOME/tools:$HOME/tools/cc_riscv32_musl/bin:$HOME/.local/bin:$PATH
 cd ~/project/bearpi-hm_nano_2
+# N4/默认离线构建
 hb build -f
+# N5-C/D 单板联网构建（仅 IA1/IS1/SF1 允许；ALL 禁止 n5_net=true）
+hb build -f --gn-args 'n4_board="IA1" n5_net=true'
+hb build -f --gn-args 'n4_board="IS1" n5_net=true'
+hb build -f --gn-args 'n4_board="SF1" n5_net=true'
 ```
 
 产物：
