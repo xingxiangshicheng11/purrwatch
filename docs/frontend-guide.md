@@ -33,7 +33,7 @@
 | 环境与盆重 | `/api/telemetry/latest`、`/api/telemetry/series?hours=720`、`/api/settings` | 显示实时温度、湿度、食盆/水盆重量、烟感 mV；ECharts 画今日/近 7 天/近 30 天曲线并标阈值区间；阈值提示随 `/api/settings` 变化 |
 | 设备与授权 | `/api/devices`、`PATCH /api/devices/{id}/authorization`、`POST /api/devices/{id}/commands`、`/api/devices/{id}/commands`、`/api/devices/{id}/limits`、`/api/auto-rules` | 添加/移除设备；逐设备授权/取消授权；手动开关/出粮/出水（未授权或离线会被拦截，手动控制后后端按契约收回自动授权）；查看指令记录与回执/失败/超限拒绝；配置出粮器/饮水机每日操作次数与单次量；自动规则新增/编辑/删除/启用/停用并选择执行设备 |
 | 阈值与 ROI | `GET/PATCH /api/settings`、`GET/PUT /api/settings/roi` | 修改温湿度阈值、低粮/低水阈值、设备离线判定、录像保留天数、码率上限、烟感阈值；配置食盆区、水盆区以及任意多个禁入区（百分比输入，保存为 0–1 归一化坐标并推送 `pet/ai/{camera}/config/roi`） |
-| 个人中心 | `/api/auth/me` | 查看账号信息、重新校验登录状态；改密码接口后端暂未提供，页面明确提示不做假表单 |
+| 个人中心 | `/api/auth/me`、`POST /api/auth/password` | 查看账号信息、重新校验登录状态；修改密码（校验当前密码、新密码 6～128 位、两次一致，成功后当前登录保持、下次用新密码登录） |
 
 ## 3. 手机/热点访问与自适应
 
@@ -52,7 +52,7 @@
 | AI 检测/跟踪/区域事件经 MQTT 入库 | 韦佳慧 / 赵程程 | 实时监控检测框读取 `/api/cameras/{id}/tracking`，事件/回放标记读取 `/api/events` |
 | 传感器遥测、烟感实时数据 | 郭碧洳 / 卢欢欢模拟器 | 环境与盆重页读取 `/api/telemetry/*`，每 10 秒随 WS 刷新 |
 | 猫参考图与测试视频（`data/cat_gallery/`、`data/test_videos/`、索引表） | 潘丽萍（需实际拍摄/收集） | 目录与采集计划已建好，页面已可上传并显示；真实素材需人工拍摄放入 |
-| 后端参考图读取接口 `GET /api/cats/{cat_id}/reference-images/{filename}` | 赵程程审核 | 本轮已补在前端分支并补测试与契约文档，待组长 Review 合入 |
+| 后端参考图读取/删除接口 `GET/DELETE /api/cats/{cat_id}/reference-images/{filename}` | 赵程程（已合入 #34） | 后端已提供，前端已接入读取并显示缩略图；删除接口已就绪，当前页面未放置单独删除按钮 |
 
 ## 5. 页面截图
 
@@ -63,4 +63,4 @@
 - 第一版只识别「猫」并跟踪编号，不做多猫个体身份识别、不按猫归因；猫档案参考图上传后仅存储与显示，特征注册接口固定返回 `deferred`。
 - 不做手机 App / 小程序 / 锁屏推送；告警只在网页打开时通过 WebSocket 提示。
 - 漏水监测首版不实现（烟感已接入）；不做主机断电提醒；不提供双向语音。
-- 后端未暴露改密码接口，个人中心仅提示。
+- 参考图读取已接入；单张参考图删除接口后端已具备，页面暂未提供删除入口。

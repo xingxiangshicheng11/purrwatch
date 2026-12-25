@@ -41,6 +41,20 @@ def current_day_bounds_ms(now_ms: int) -> tuple[int, int]:
     return beijing_day_bounds_ms(now_ms)
 
 
+def count_device_used_today(db: Session, device_id: str, now_ms: int) -> int:
+    start_ms, end_ms = current_day_bounds_ms(now_ms)
+    return (
+        db.query(ControlCommand)
+        .filter(
+            ControlCommand.device_id == device_id,
+            ControlCommand.status.in_(("success", "pending")),
+            ControlCommand.issued_ts_ms >= start_ms,
+            ControlCommand.issued_ts_ms < end_ms,
+        )
+        .count()
+    )
+
+
 def validate_operation_limits(
     db: Session,
     device: Device,
@@ -54,17 +68,7 @@ def validate_operation_limits(
     params = params or {}
 
     if limit.daily_operation_limit is not None:
-        start_ms, end_ms = current_day_bounds_ms(now_ms)
-        used = (
-            db.query(ControlCommand)
-            .filter(
-                ControlCommand.device_id == device.id,
-                ControlCommand.status.in_(("success", "pending")),
-                ControlCommand.issued_ts_ms >= start_ms,
-                ControlCommand.issued_ts_ms < end_ms,
-            )
-            .count()
-        )
+        used = count_device_used_today(db, device.id, now_ms)
         if used >= limit.daily_operation_limit:
             return False, f"daily operation limit exceeded ({limit.daily_operation_limit})"
 

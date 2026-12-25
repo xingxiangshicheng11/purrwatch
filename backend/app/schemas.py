@@ -30,6 +30,15 @@ class AuthLogin(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class PasswordChangeOut(BaseModel):
+    status: str = "ok"
+
+
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -321,6 +330,7 @@ class DeviceLimitOut(BaseModel):
     device_id: str
     daily_operation_limit: Optional[int] = None
     single_feed_limit: Optional[float] = None
+    used_today: int = 0
     updated_ts_ms: int
 
 

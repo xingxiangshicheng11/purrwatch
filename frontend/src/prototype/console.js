@@ -1568,7 +1568,7 @@ renderers.profile = () => {
           ${row('会话校验', me ? 'token 有效（/api/auth/me 已通过）' : '未通过，可能已过期', me ? '' : 'text-rose')}
           <div class="row" style="margin-top:16px;gap:12px">
             <button class="btn btn-ghost btn-sm" data-action="pwd-change">修改密码</button>
-            <span class="faint" style="font-size:11.5px">账号与密码由课题组统一分配</span>
+            <span class="faint" style="font-size:11.5px">修改后可继续使用当前登录状态，下次登录请使用新密码</span>
           </div>
         </section>
       </div>
@@ -1886,7 +1886,7 @@ async function loadLimits() {
       state.limits[d.id] = {
         daily: out.daily_operation_limit != null ? out.daily_operation_limit : (prev.daily != null ? prev.daily : 3),
         per: out.single_feed_limit != null ? out.single_feed_limit : (prev.per != null ? prev.per : (isFeeder ? 15 : 100)),
-        used: prev.used || 0,
+        used: out.used_today ?? prev.used ?? 0,
         unit: isFeeder ? 'g' : 'mL',
         opts: isFeeder ? [5, 10, 15] : [50, 100, 150]
       };
@@ -2245,9 +2245,24 @@ const actions = {
       toast('校验失败，登录可能已过期，请重新登录', '⚠️');
     }
   },
-  'pwd-change': () => openModal(`<div class="modal-head"><div><h3>修改密码</h3><div class="sub">后端暂未提供 /api/auth/password</div></div><button class="icon-btn" data-action="close-modal">✕</button></div>
-    <p style="font-size:13px;line-height:1.75;margin:0 0 12px">当前后端只开放了 <span class="num">/api/auth/login</span>、<span class="num">/api/auth/register</span>、<span class="num">/api/auth/me</span> 三个接口，没有改密码入口，这里不做假表单。</p>
-    <p class="faint" style="font-size:12.5px;line-height:1.7;margin:0">需要改密码时由组长在后台库上重置，或等后端补一个 <span class="num">POST /api/auth/password</span>（校验旧密码 → 更新 password_hash），页面这层再接上。</p>`),
+  'pwd-change': () => openModal(`<div class="modal-head"><div><h3>修改密码</h3><div class="sub">POST /api/auth/password</div></div><button class="icon-btn" data-action="close-modal" aria-label="关闭">✕</button></div>
+    <div class="field"><label>当前密码</label><input id="pwdCurrent" type="password" autocomplete="current-password" /></div>
+    <div class="field"><label>新密码（6～128 位）</label><input id="pwdNew" type="password" autocomplete="new-password" /></div>
+    <div class="field"><label>确认新密码</label><input id="pwdConfirm" type="password" autocomplete="new-password" /></div>
+    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="pwd-submit">保存</button></div>`),
+  'pwd-submit': async () => {
+    const currentPassword = $('#pwdCurrent')?.value || '';
+    const newPassword = $('#pwdNew')?.value || '';
+    const confirmPassword = $('#pwdConfirm')?.value || '';
+    if (!currentPassword) { toast('请输入当前密码'); return; }
+    if (newPassword.length < 6 || newPassword.length > 128) { toast('新密码长度需为 6～128 位'); return; }
+    if (newPassword !== confirmPassword) { toast('两次输入的新密码不一致'); return; }
+    try {
+      await apiSend('POST', '/api/auth/password', { current_password: currentPassword, new_password: newPassword });
+      closeModal();
+      toast('密码已修改，请使用新密码登录');
+    } catch (e) { apiErr(e); }
+  },
   snapshot: () => toast('已抓一帧，保存到 storage/snapshots/（演示）', '📸'),
   'open-event': el => {
     closeModal();
@@ -2577,6 +2592,7 @@ const actions = {
       });
       if (!Number.isNaN(daily)) L.daily = out.daily_operation_limit ?? daily;
       if (!Number.isNaN(per)) L.per = per;
+      L.used = out.used_today ?? L.used ?? 0;
       closeModal(); renderPage();
       toast(`「${d.name}」限制已保存：每日 ${L.daily} 次，单次 ${L.per} ${L.unit}`, '✅');
     } catch (e) { apiErr(e); }
