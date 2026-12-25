@@ -488,7 +488,10 @@ const fmtSec = sec => `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec % 360
 const toSec = t => (+t.split(':')[0]) * 3600 + (+t.split(':')[1]) * 60;
 
 /* ---------- 日期与按天数据 ---------- */
-const TODAY = '2026-12-24';
+const TODAY = (() => {
+  const d = new Date();
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+})();
 const shiftDate = (d, n) => {
   const t = new Date(d + 'T00:00:00');
   t.setDate(t.getDate() + n);
@@ -506,7 +509,7 @@ state.events.forEach(e => { e.date = TODAY; });
 
 const dayCache = {};
 function dayEvents(date) {
-  if (date === TODAY) return state.events;
+  if (date === TODAY) return state.events.filter(e => !e.date || e.date === TODAY);
   if (dayCache[date]) return dayCache[date];
   let h = 7;
   for (const ch of date) h = (h * 131 + ch.charCodeAt(0)) % 99991;
@@ -732,23 +735,30 @@ const renderers = {};
 renderers.home = () => {
   const feed = state.events.slice().sort((a, b) => b.sec - a.sec).slice(0, 5);
   const pending = unreadCount();
+  const todayEvs = dayEvents(TODAY);
+  const nUncertain = todayEvs.filter(e => e.identity === '不确定').length;
+  const nEat = todayEvs.filter(e => e.type === '进食').length;
+  const nWater = todayEvs.filter(e => e.type === '饮水').length;
+  const nAbn = todayEvs.filter(e => e.type === '异常').length;
+  const badCnt = Object.keys(SYSTEM).filter(k => !SYSTEM[k].ok).length;
+  const allOk = badCnt === 0;
   const foodNow = ENV_METRICS.food.data[23];
   const waterNow = ENV_METRICS.water.data[23];
   return `<div class="page">
     <section class="hero">
       <div class="hero-copy">
-        <div class="hero-status-line"><span class="status-dot"></span>系统正常 · 3 只猫 · 1 路摄像头 · 6 个可授权设备</div>
+        <div class="hero-status-line"><span class="status-dot" style="${allOk ? '' : 'background:var(--rose)'}"></span>${allOk ? '系统正常' : badCnt + ' 项需要检查'} · ${Object.keys(CATS).length} 只猫 · ${CAM.count || 1} 路摄像头 · ${state.devices.filter(d => d.authorized).length}/${state.devices.length} 个设备已授权</div>
         <div class="hero-stats">
-          <div class="hero-stat"><strong class="num">${state.events.length}</strong><span>事件</span></div>
-          <div class="hero-stat"><strong class="num">2</strong><span>身份不确定</span></div>
+          <div class="hero-stat"><strong class="num">${todayEvs.length}</strong><span>事件</span></div>
+          <div class="hero-stat"><strong class="num">${nUncertain}</strong><span>身份不确定</span></div>
           <div class="hero-stat"><strong class="num">${foodNow}<small style="font-size:12px"> g</small></strong><span>食盆</span></div>
           <div class="hero-stat"><strong class="num">${waterNow}<small style="font-size:12px"> g</small></strong><span>水盆</span></div>
         </div>
         <div class="hero-chart">
-          <div class="hero-chart-head"><b>今日进食 / 饮水</b><span>进食 3 · 饮水 2 · 异常 3</span></div>
+          <div class="hero-chart-head"><b>今日进食 / 饮水</b><span>进食 ${nEat} · 饮水 ${nWater} · 异常 ${nAbn}</span></div>
           <div class="hero-bars">
             ${Array.from({ length: 24 }, (_, h) => {
-              const evs = state.events.filter(e => Math.floor(e.sec / 3600) === h);
+              const evs = todayEvs.filter(e => Math.floor(e.sec / 3600) === h);
               const seg = evs.map(e => `<i class="${e.type === '进食' ? 'food' : e.type === '饮水' ? 'water' : 'abn'}" title="${e.time} ${e.type}"></i>`).join('');
               return `<div class="hero-bar">${seg || '<i class="none"></i>'}</div>`;
             }).join('')}
@@ -758,7 +768,7 @@ renderers.home = () => {
       </div>
       <div class="hero-art" id="homeCam">
         ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
-        <div class="hero-live"><i></i> LIVE · ${CAM.name}</div>
+        <div class="hero-live"><i style="${CAM.online ? '' : 'background:var(--rose)'}"></i> ${CAM.online ? 'LIVE' : '离线'} · ${CAM.name}</div>
         <div class="vp-tools">
           <button class="vp-tool" data-action="fullscreen" data-target="homeCam">${I.expand}<span class="fs-label">全屏</span></button>
         </div>
@@ -768,7 +778,7 @@ renderers.home = () => {
     <section style="margin-top:24px">
       <div class="section-head" style="margin-bottom:2px"><div><h2>摄像头通道</h2></div></div>
       <div class="scene-strip">
-        <div class="scene-btn"><span class="scene-icon">📷</span><span><strong>${CAM.name}</strong><span>RTSP 已连 · 在线</span></span></div>
+        <div class="scene-btn"><span class="scene-icon">📷</span><span><strong>${CAM.name}</strong><span>${CAM.online ? 'RTSP 已连 · 在线' : 'RTSP 断流 · 离线'}</span></span></div>
         <div class="scene-btn"><span class="scene-icon">🖥️</span><span><strong>${CAM.resolution}</strong><span>${CAM.fps} · H.264</span></span></div>
         <div class="scene-btn"><span class="scene-icon">📶</span><span><strong>${CAM.bitrate}</strong><span>码率上限 3.0 Mbps</span></span></div>
         <div class="scene-btn"><span class="scene-icon">⏱️</span><span><strong>${CAM.latency}</strong><span>HLS 延迟 · 最后帧 ${CAM.lastFrame}</span></span></div>
@@ -788,7 +798,7 @@ renderers.home = () => {
       </section>
 
       <section class="card card-focus">
-        <div class="section-head" style="margin-bottom:14px"><div><h2>系统健康</h2><div class="sub">MQTT / AI / 摄像头 / 存储 / 主机</div></div><span class="chip chip-sage">全部正常</span></div>
+        <div class="section-head" style="margin-bottom:14px"><div><h2>系统健康</h2><div class="sub">MQTT / AI / 摄像头 / 存储 / 主机</div></div><span class="chip ${allOk ? 'chip-sage' : 'chip-rose'}">${allOk ? '全部正常' : badCnt + ' 项异常'}</span></div>
         ${Object.keys(SYSTEM).map(k => `<div class="row-between" style="padding:9px 0;border-bottom:1px solid var(--line)">
           <div class="row" style="gap:8px"><span class="dot" style="background:${SYSTEM[k].ok ? 'var(--sage)' : 'var(--rose)'}"></span><strong style="font-size:12.5px">${SYSTEM[k].name}</strong></div>
           <span class="faint" style="font-size:11.5px">${SYSTEM[k].detail}</span>
@@ -1110,7 +1120,7 @@ renderers.cats = () => {
   const c = CATS[state.selectedCat];
   const weights = state.selectedCat === 'cat_1' ? [5.4,5.4,5.5,5.5,5.6,5.6,5.6] : state.selectedCat === 'cat_2' ? [4.0,4.1,4.1,4.2,4.2,4.2,4.2] : [3.1,3.2,3.2,3.3,3.3,3.4,3.4];
   const items = state.care[state.selectedCat];
-  const evs = state.events.filter(e => e.cat === state.selectedCat);
+  const evs = state.events.filter(e => e.cat === state.selectedCat && (!e.date || e.date === TODAY));
   const rel = c.refs >= 5 ? ['识别可靠', 'chip-sage'] : c.refs >= 3 ? ['识别偏弱', 'chip-amber'] : ['无法个体识别', 'chip-rose'];
   return `<div class="page">
     <div class="section-head"><div><h2>猫档案</h2><div class="sub">${Object.keys(CATS).length} 只 · 参考图张数决定个体识别是否可用</div></div><span class="chip chip-gray">猫多了用左边搜</span></div>
@@ -1306,6 +1316,291 @@ renderers.settings = () => {
     </div>
   </div>`;
 };
+
+/* ================= 后端数据接入：页面上的猫、事件、告警、设备都来自 8000 ================= */
+const API_BASE = 'http://127.0.0.1:8000';
+
+function loginInfo() {
+  try {
+    const raw = localStorage.getItem('pw_login') || sessionStorage.getItem('pw_login');
+    return JSON.parse(raw || 'null');
+  } catch (e) { return null; }
+}
+function authToken() {
+  const info = loginInfo();
+  if (info && info.token) return info.token;
+  return localStorage.getItem('pw_token') || sessionStorage.getItem('pw_token') || '';
+}
+async function apiGet(path) {
+  const res = await fetch(API_BASE + path, { headers: { Authorization: 'Bearer ' + authToken() } });
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' · ' + path);
+  return res.json();
+}
+
+const CAT_PALETTE = [
+  { color: '#F0A35E', body: '#F0A35E', ear: '#F6C0B6', muzzle: '#FFF6EA', stripe: '#D9833F', eye: '#4E3C2B' },
+  { color: '#B9BEC6', body: '#B9BEC6', ear: '#F2C3C6', muzzle: '#F8F6F2', stripe: '#96A0AD', eye: '#C98A3E' },
+  { color: '#F7F1E6', body: '#FAF3E8', ear: '#F4BFBA', muzzle: '#FFFFFF', stripe: '#E79A55', eye: '#6F9B6E' },
+  { color: '#D6C3A8', body: '#E3D3BB', ear: '#F0C9C2', muzzle: '#FFFDF8', stripe: '#B99A72', eye: '#4E3C2B' }
+];
+const EV_LABEL = {
+  suspected_eating: '进食事件',
+  suspected_drinking: '饮水事件',
+  anomaly_temp_high: '室内温度过高',
+  anomaly_temp_low: '室内温度过低',
+  anomaly_humidity_high: '室内湿度过高',
+  anomaly_humidity_low: '室内湿度过低',
+  anomaly_bowl_tipped: '疑似水盆倾倒',
+  anomaly_food_low: '食盆余量偏低',
+  anomaly_water_low: '水盆余量偏低',
+  anomaly_no_activity: '长时间未检测到活动',
+  anomaly_camera_offline: '摄像头离线'
+};
+const DEV_UI = {
+  pet_feeder: { icon: '🍚', action: '手动出粮 15 g' },
+  water_fountain: { icon: '💧', action: '切换流动模式' },
+  ac: { icon: '❄️', action: '开启制冷 26 °C' },
+  fan: { icon: '🌀', action: '开启 1 档' },
+  humidifier: { icon: '💦', action: '切到低档' },
+  dehumidifier: { icon: '🌫️', action: '开启除湿' }
+};
+const RULE_METRIC = { temp_c: 'temp', temp: 'temp', humidity: 'humi', humi: 'humi', food_g: 'food', food: 'food', water_g: 'water', water: 'water' };
+const RULE_DEVICE_ACT = { ac: 'ac_cool', fan: 'fan1', humidifier: 'humi_low', dehumidifier: 'dehumi' };
+const SETTINGS_MAP = {
+  temp_min: 'temp_min_c', temp_max: 'temp_max_c', humi_min: 'humidity_min', humi_max: 'humidity_max',
+  food_low: 'food_low_g', water_low: 'water_low_g', offline: 'offline_threshold_s',
+  retention: 'recording_retention_days', bitrate: 'recording_bitrate_limit_mbps'
+};
+const CMD_ACTION = {
+  feed: '手动出粮', power_on: '开启', power_off: '关闭', turn_on: '开启', turn_off: '关闭',
+  set_temp: '设置温度', set_speed: '设置档位', set_mode: '切换模式'
+};
+
+let CAT_ALIAS = { cat_a: 'cat_1', cat_b: 'cat_2', cat_c: 'cat_3' };
+
+function tsParts(ms) {
+  const d = new Date(ms);
+  return {
+    date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+    sec: d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()
+  };
+}
+function mapCat(catId) {
+  if (!catId || catId === 'unknown') return null;
+  if (CATS[catId]) return catId;
+  return CAT_ALIAS[catId] || null;
+}
+
+function applyCats(list) {
+  const old = Object.assign({}, CATS);
+  Object.keys(CATS).forEach(k => { delete CATS[k]; });
+  list.forEach((c, i) => {
+    const id = 'cat_' + (i + 1);
+    CAT_ALIAS['cat_' + String.fromCharCode(97 + i)] = id;
+    const pal = CAT_PALETTE[i % CAT_PALETTE.length];
+    const prev = old[id] || {};
+    CATS[id] = Object.assign({}, pal, {
+      id,
+      code: 'cat_' + c.id,
+      name: c.name,
+      breed: c.breed || '品种未记录',
+      age: c.age ? c.age + ' 岁' : '年龄未记录',
+      gender: prev.gender || '未记录',
+      weight: c.weight_kg,
+      refs: (c.reference_images || []).length,
+      tag: prev.tag || '',
+      status: prev.status || '',
+      mood: prev.mood || '',
+      food: prev.food || '', water: prev.water || '',
+      like: prev.like || '', fear: prev.fear || '',
+      notes: (c.reference_images || []).length + ' 张参考图（后端 records）'
+    });
+  });
+  if (!CATS[state.selectedCat]) state.selectedCat = Object.keys(CATS)[0] || 'cat_1';
+}
+
+function mapEvent(ev, unreadIds) {
+  const p = tsParts(ev.start_ts_ms);
+  const cat = mapCat(ev.cat_id);
+  const type = ev.category === 'eating' ? '进食' : ev.category === 'drinking' ? '饮水' : '异常';
+  const label = EV_LABEL[ev.event_type] || (type === '异常' ? '异常事件' : type + '事件');
+  const w = ev.weight_change_g;
+  const durS = ev.meta && ev.meta.duration_s ? ev.meta.duration_s : null;
+  const zone = ev.meta && ev.meta.zone === 'water' ? '水盆' : '食盆';
+  const weight = (w === null || w === undefined) ? '—' : `${w < 0 ? '−' : '+'}${Math.abs(w).toFixed(1)} g`;
+  const desc = type === '异常'
+    ? `${label}（${ev.event_type}），读数与画面同时记录，标注为疑似，需人工确认`
+    : `${zone}重量 ${weight}${durS ? `，持续 ${Math.floor(durS / 60)} 分 ${durS % 60} 秒` : ''}`;
+  return {
+    id: ev.id, date: p.date, time: p.time, sec: p.sec, type,
+    title: type === '异常' ? label : `${label} · ${cat ? catName(cat) : '身份不确定'}`,
+    cat,
+    identity: ev.identity === 'confirmed' ? '确定' : ev.identity === 'uncertain' ? '不确定' : '不适用',
+    conf: ev.confidence, weight,
+    tag: type === '异常' ? '画面事件' : null,
+    desc,
+    read: !unreadIds.has(ev.id),
+    clip: ev.clip_path ? String(ev.clip_path).split('/').pop() : null,
+    dur: durS ? `${Math.floor(durS / 60)}:${pad(durS % 60)}` : null
+  };
+}
+
+function mapAlert(a) {
+  const p = tsParts(a.created_ts_ms);
+  return {
+    id: 'alert-' + a.id, date: p.date, time: p.time, sec: p.sec, type: '异常',
+    title: a.title, cat: null, identity: '不适用', conf: 1, weight: '—',
+    tag: a.level === 'critical' ? '严重告警' : '系统告警',
+    desc: a.message, read: !!a.read, clip: null, dur: null
+  };
+}
+
+function mapDevice(d) {
+  const ui = DEV_UI[d.device_type] || { icon: '🔌', action: '下发控制' };
+  const st = d.state || {};
+  const kv = [];
+  if (st.power) kv.push('电源' + (st.power === 'on' ? '开' : '关'));
+  if (st.target_temp_c !== undefined && st.target_temp_c !== null) kv.push('目标 ' + st.target_temp_c + ' °C');
+  if (st.last_feed_portions !== undefined && st.last_feed_portions !== null) kv.push('上次出粮 ' + st.last_feed_portions + ' 份');
+  return {
+    id: d.id, name: d.name, icon: ui.icon, room: d.room || '位置未标注',
+    online: !!d.online, authorized: !!d.authorized, on: st.power === 'on',
+    kind: d.device_type,
+    meta: kv.length ? kv.join(' · ') : (d.online ? '已连接，暂无状态上报' : '离线，等待设备重新上报'),
+    action: ui.action
+  };
+}
+
+function mapRule(r, devices) {
+  const cond = r.condition || {};
+  const kind = RULE_METRIC[cond.metric] || 'temp';
+  const dev = devices.find(d => d.id === r.device_id);
+  const act = dev ? (RULE_DEVICE_ACT[dev.kind] || 'notice') : 'notice';
+  const op = cond.operator === '<' || cond.operator === '<=' ? '<' : '>';
+  return {
+    id: 'r' + r.id, kind, op, val: cond.value, act, on: !!r.enabled,
+    desc: r.description, device: dev ? dev.name : r.device_id
+  };
+}
+
+let backendLoaded = false;
+
+async function loadBackend() {
+  if (!authToken()) return;
+  try {
+    const res = await Promise.all([
+      apiGet('/api/cats'),
+      apiGet('/api/events?limit=200'),
+      apiGet('/api/alerts'),
+      apiGet('/api/devices'),
+      apiGet('/api/auto-rules'),
+      apiGet('/api/settings'),
+      apiGet('/api/telemetry/latest').catch(() => null),
+      apiGet('/api/cameras').catch(() => [])
+    ]);
+    const [cats, events, alerts, devices, rules, settings, latest, cameras] = res;
+
+    if (Array.isArray(cats) && cats.length) applyCats(cats);
+
+    const unreadIds = new Set(alerts.filter(a => a.event_id && !a.read).map(a => a.event_id));
+    const list = events.map(ev => mapEvent(ev, unreadIds))
+      .concat(alerts.filter(a => !a.event_id).map(mapAlert));
+    list.sort((a, b) => a.sec - b.sec);
+    state.events = list;
+    if (!list.some(e => e.id === state.selectedEvent)) {
+      const firstAbn = list.filter(e => e.type === '异常').slice(-1)[0];
+      state.selectedEvent = (firstAbn || list[list.length - 1] || {}).id || null;
+    }
+
+    state.devices = devices.map(mapDevice);
+    state.rules = rules.map(r => mapRule(r, state.devices));
+    const feeder = state.devices.find(d => d.kind === 'pet_feeder');
+    if (feeder) state.limits[feeder.id] = state.limits[feeder.id] || { daily: 3, per: 15, used: 0, unit: 'g', opts: [5, 10, 15] };
+
+    // 指令记录：把每台设备的指令按时间倒序合并
+    const cmdLists = await Promise.all(
+      state.devices.map(d => apiGet('/api/devices/' + d.id + '/commands').catch(() => []))
+    );
+    const cmds = [];
+    cmdLists.forEach(arr => (arr || []).forEach(c => {
+      const dev = state.devices.find(d => d.id === c.device_id);
+      const p = tsParts(c.issued_ts_ms);
+      const portions = c.params && c.params.portions ? ` ${c.params.portions} 份` : '';
+      const msg = c.message || '';
+      let note = msg;
+      if (/command applied/i.test(msg)) {
+        const cost = c.acked_ts_ms ? ((c.acked_ts_ms - c.issued_ts_ms) / 1000).toFixed(1) : null;
+        note = cost ? `设备已回执 · ${cost} s` : '设备已回执';
+      } else if (/operation limit exceeded/i.test(msg)) {
+        note = '超过每日操作上限，未执行';
+      } else if (/single feed limit/i.test(msg)) {
+        note = '超过单次出粮上限，未执行';
+      } else if (!msg) {
+        note = c.status === 'pending' ? '已送达，等待回执' : '无回执信息';
+      }
+      const failedByLimit = c.status === 'failed' && /limit/i.test(msg);
+      cmds.push({
+        ts: c.issued_ts_ms,
+        time: p.time,
+        dev: dev ? dev.name : c.device_id,
+        action: (CMD_ACTION[c.command] || c.command) + portions,
+        state: c.status === 'success' ? 'ok' : failedByLimit ? 'reject' : c.status === 'rejected' ? 'reject' : c.status === 'failed' ? 'fail' : 'wait',
+        note
+      });
+    }));
+    if (cmds.length) {
+      cmds.sort((a, b) => b.ts - a.ts);
+      state.commands = cmds.slice(0, 20);
+    }
+
+    Object.keys(SETTINGS_MAP).forEach(k => {
+      const v = settings[SETTINGS_MAP[k]];
+      if (v !== undefined && v !== null) state.thresholds[k] = v;
+    });
+    if (state.thresholds.retention) state.retentionDays = Math.max(1, Math.round(state.thresholds.retention));
+
+    if (latest) {
+      if (latest.food_g !== null && latest.food_g !== undefined) ENV_METRICS.food.data[23] = Math.round(latest.food_g);
+      if (latest.water_g !== null && latest.water_g !== undefined) ENV_METRICS.water.data[23] = Math.round(latest.water_g);
+      if (latest.temp_c !== null && latest.temp_c !== undefined) ENV_METRICS.temp.data[23] = +latest.temp_c.toFixed(1);
+      if (latest.humidity !== null && latest.humidity !== undefined) ENV_METRICS.humi.data[23] = Math.round(latest.humidity);
+      ENV_METRICS.__ts = latest.ts_ms;
+    }
+
+    if (cameras.length) {
+      const on = cameras.filter(c => c.status === 'online');
+      const first = on[0] || cameras[0];
+      CAM.name = first.name;
+      CAM.online = first.status === 'online';
+      CAM.rtsp = first.rtsp_url || CAM.rtsp;
+      CAM.hls = first.hls_url || CAM.hls;
+      CAM.lastFrame = first.last_seen_ts_ms ? tsParts(first.last_seen_ts_ms).time : '—';
+      CAM.count = cameras.length;
+      state.camOnline = CAM.online;
+      SYSTEM.camera.ok = on.length > 0;
+      SYSTEM.camera.detail = `${on.length}/${cameras.length} 路在线`;
+    }
+
+    backendLoaded = true;
+    markDataState('');
+    renderPage();
+  } catch (err) {
+    backendLoaded = false;
+    markDataState(err.message || '后端数据加载失败');
+  }
+}
+
+function markDataState(msg) {
+  const el = document.getElementById('pwDataNote');
+  if (!el) return;
+  if (msg) {
+    el.textContent = msg;
+    el.hidden = false;
+  } else {
+    el.hidden = true;
+  }
+}
 
 /* ---------- 渲染主流程 ---------- */
 function renderNav() {
@@ -1752,6 +2047,13 @@ setInterval(() => {
 const initial = location.hash.replace('#', '');
 if (NAV.some(n => n.id === initial)) state.page = initial;
 renderPage();
+loadBackend();
+
+
+
+
+
+
 
 
 

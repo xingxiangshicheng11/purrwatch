@@ -1039,3 +1039,14 @@ svg { display: block; }
   letter-spacing: .02em;
 }
 .hist-day span { font-size: 10.5px; }
+
+/* 后端数据加载失败提示 */
+.pw-data-note {
+  margin: 14px 44px -6px;
+  padding: 9px 12px;
+  border: 1px solid #F3CDD3;
+  background: #FCEBEE;
+  color: #A63F4E;
+  border-radius: 8px;
+  font-size: 12px;
+}

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PurrWatch · 多宠物居家智能监测管理端</title>
-  <link rel="stylesheet" href="./styles.css?v=20261225i" />
+  <link rel="stylesheet" href="./styles.css?v=20261225m" />
 </head>
 <body>
   <div class="app-shell">
@@ -33,7 +33,7 @@
         </div>
         <div class="sidebar-foot">
           <span class="status-dot"></span>
-          <span>遥测每 10 秒同步 · Mock 数据</span>
+          <span>遥测每 10 秒同步 · 后端 8000</span>
         </div>
       </div>
     </aside>
@@ -61,7 +61,8 @@
         </div>
       </header>
 
-      <main class="page-area" id="pageArea"></main>
+      <div class="pw-data-note" id="pwDataNote" hidden></div>
+    <main class="page-area" id="pageArea"></main>
     </div>
   </div>
 
@@ -84,6 +85,6 @@
       window.__pwUser = info.user;
     })();
   </script>
-  <script src="./app.js?v=20261225i"></script>
+  <script src="./app.js?v=20261225m"></script>
 </body>
 </html>

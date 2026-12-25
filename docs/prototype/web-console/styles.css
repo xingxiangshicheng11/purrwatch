@@ -1056,3 +1056,14 @@ svg { display: block; }
   transition: .16s;
 }
 .logout-btn:hover { border-color: var(--orange); color: var(--orange-deep); }
+
+/* 后端数据加载失败提示 */
+.pw-data-note {
+  margin: 14px 44px -6px;
+  padding: 9px 12px;
+  border: 1px solid #F3CDD3;
+  background: #FCEBEE;
+  color: #A63F4E;
+  border-radius: 8px;
+  font-size: 12px;
+}

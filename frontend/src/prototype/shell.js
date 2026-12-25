@@ -25,7 +25,7 @@ export const consoleShell = `
         </div>
         <div class="sidebar-foot">
           <span class="status-dot"></span>
-          <span>遥测每 10 秒同步</span>
+          <span>遥测每 10 秒同步 · 后端 8000</span>
         </div>
       </div>
     </aside>
@@ -52,6 +52,7 @@ export const consoleShell = `
         </div>
       </header>
 
+      <div class="pw-data-note" id="pwDataNote" hidden></div>
       <main class="page-area" id="pageArea"></main>
     </div>
   </div>
