@@ -174,7 +174,56 @@ cam_bowls:
 2. PowerShell 的 `Invoke-WebRequest -UseBasicParsing` 在 PS7 下 `.Content` 是 `byte[]`，
    直接 `-split "`n"` 会得到一堆数字，得先 `[Text.Encoding]::UTF8.GetString($r.Content)` 再解析。
 
-## 3. 演示脚本
+## 3. 网络与校时（让板子连进来）
+
+板子走 WiFi 连本机 Broker，卡人的不是代码，是三样环境：监听地址、防火墙、时间偏差。
+
+**先自检（不需要管理员）**
+
+```powershell
+python scripts\net_check.py                    # 退出码 0 全过 / 1 有不过 / 2 有项无法判定
+python scripts\net_check.py --json storage\test\net_check.json
+```
+
+它查四件事：127.0.0.1 能不能连、监听地址是不是 `0.0.0.0`、用本机局域网 IP 连 1883 通不通、系统时间与 NTP 偏差（阈值默认 2 秒）。
+
+本机 2026-12-25 改之前实测（原样摘录）：
+
+```
+端口 1883，监听地址 ['127.0.0.1', '[::1]']
+  [OK] broker 存活（127.0.0.1）：connected
+  [FAIL] Broker 对外开放（监听 0.0.0.0）
+  [FAIL] 局域网 IP 连 1883（10.61.230.99）：WinError 10061 目标计算机积极拒绝
+  [OK] 系统时间与 NTP 偏差（ntp.aliyun.com）：偏差 +1.763 秒
+```
+
+原因是 **Mosquitto 2.x 只要配置里没有 `listener` 行，就只监听 127.0.0.1**。仓库里 `deploy\mosquitto\mosquitto.conf`
+已经写成 `listener 1883 0.0.0.0`，但装成 Windows 服务后用的是 `D:\Mosquitto\mosquitto.conf`，两份要同步。
+
+**一键配置（要管理员）**
+
+```powershell
+# 右键 PowerShell → 以管理员身份运行
+pwsh -ExecutionPolicy Bypass -File deploy\net-setup.ps1
+```
+
+它只做四件事：备份 `D:\Mosquitto\mosquitto.conf` 并补 `listener 1883 0.0.0.0`（已有 listener 就不动）、重启 mosquitto 服务、
+加防火墙入站规则放通 TCP 1883、`w32tm /resync /force` 校时，最后跑一遍 `net_check.py` 复检。
+不想动某一步可以加 `-SkipFirewall` / `-SkipTimeSync`。
+
+**热点与地址**
+
+1. Windows 设置 → 网络和 Internet → 移动热点：打开，频段选 2.4GHz（ESP32-C3 只支持 2.4G）。
+2. 移动热点页面的"相关设置"里把 **Internet 连接共享** 关掉也行，但一定要确认 **没有开启"客户端隔离"**
+   （有的路由/热点会隔离设备，板子 ping 不到本机就是它）。
+3. 本机无线网卡建议设固定 IP，板子固件里的 broker 地址写死就不怕 DHCP 换地址：
+   设置 → 网络 → WLAN → 属性 → IP 分配改成"手动"，例如 `192.168.137.1 / 255.255.255.0`。
+4. `net_check.py` 打印的 `target_ip` 就是板子该填的地址，端口 1883。
+
+**安全提醒**：`allow_anonymous true` 只适合课程演示的内网。要是接在校园网这种大网里，别人扫到 1883 就能往你的库里灌数据，
+答辩前换成热点 + 固定 IP 更稳妥。
+
+## 4. 演示脚本
 
 `deploy\demo.ps1` 用一条命令把演示链路拉起来（后台 + 登录拿 token + 摄像头 HLS + 三类模拟数据 + 打印入口地址），
 跑完自动收摊。
@@ -211,7 +260,7 @@ pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -SkipMedia
 `mediamtx.exe` 和 `ffmpeg.exe` 都是自动查找（环境变量 `MEDIAMTX_EXE` / `FFMPEG_EXE`、仓库 `tools/`、`D:\cat\tools\`、winget 安装目录），
 找不到只告警、不中断演示。
 
-## 4. Docker（可选）
+## 5. Docker（可选）
 
 `deploy\docker-compose.yml` 定义了 mosquitto / mediamtx / backend / frontend 四个服务。
 
@@ -229,7 +278,7 @@ docker compose down
 2. 镜像拉不到时 compose 会报 `No such image`，那不是镜像不存在，是网络没下下来。
 3. backend 的 Dockerfile 构建需要能下基础镜像（python:3.x），同理受网络影响。
 
-## 5. 常见问题
+## 6. 常见问题
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
@@ -241,7 +290,7 @@ docker compose down
 | `docker compose` 报 `no configuration file` | 在仓库根执行 | `cd deploy` 或用 `-f deploy\docker-compose.yml` |
 | `Get-Service` 在 CMD 里报错 | 那是 PowerShell 命令 | 换 PowerShell 或用 `sc query mosquitto` |
 
-## 6. 答辩演示建议顺序（约 5 分钟）
+## 7. 答辩演示建议顺序（约 5 分钟）
 
 1. **环境**：`Get-Service mosquitto` Running，后台 `/health` ok，页面能打开 —— 20 秒
 2. **实时数据**：`sensor_sim` 跑起来，`/api/telemetry/latest` 有数，页面环境页在变 —— 1 分钟
@@ -253,7 +302,7 @@ docker compose down
 
 > 讲的时候说清楚：数据来自模拟器，不是真实硬件。录像与片段这条链路已经实测打通（事件入库 → 截片段落盘 → `/api/events/{id}/clip/file` 返回 200 video/mp4），但录像文件并没有写进 `recordings` 表，那部分要等后台录制服务接。
 
-## 7. 相关文档
+## 8. 相关文档
 
 | 文档 | 内容 |
 |---|---|
