@@ -1,9 +1,11 @@
+import mimetypes
 import shutil
 import time
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
@@ -107,6 +109,28 @@ def upload_reference_images(
     db.commit()
     db.refresh(cat)
     return cat
+
+
+@router.get("/{cat_id}/reference-images/{filename}")
+def get_reference_image(
+    cat_id: int,
+    filename: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cat = _get_owned_cat(db, cat_id, current_user.id)
+    if not filename or Path(filename).name != filename:
+        raise HTTPException(status_code=404, detail="reference image not found")
+    folder = (settings.storage_dir / "reference_images" / str(cat.id)).resolve()
+    path = (folder / filename).resolve()
+    try:
+        path.relative_to(folder)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="reference image not found") from exc
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="reference image not found")
+    media_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+    return FileResponse(path=path, media_type=media_type)
 
 
 @router.post("/{cat_id}/register", response_model=CatRegisterOut)

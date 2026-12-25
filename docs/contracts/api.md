@@ -87,7 +87,8 @@
 | GET | `/api/cats/{cat_id}` | 单个猫档案 |
 | PUT / PATCH | `/api/cats/{cat_id}` | 编辑猫档案（名称、品种、年龄、体重等） |
 | DELETE | `/api/cats/{cat_id}` | 删除猫档案及其关联参考图记录 |
-| POST | `/api/cats/{cat_id}/reference-images` | 上传参考图片（`multipart/form-data`，字段 `files`，可多张）；保留给后续个体识别扩展，第一版不参与识别 |
+| POST | `/api/cats/{cat_id}/reference-images` | 上传参考图片（`multipart/form-data`，字段 `files`，可多张）；返回的 `reference_images` 为 `storage/reference_images/{cat_id}/{uuid}.{ext}` 相对路径；保留给后续个体识别扩展，第一版不参与识别 |
+| GET | `/api/cats/{cat_id}/reference-images/{filename}` | 按当前登录用户读取已上传的参考图文件（需 `Authorization: Bearer <token>`），用于猫档案页面显示；非本人档案、非法文件名或文件不存在返回 404 |
 | POST | `/api/cats/{cat_id}/register` | 特征注册预留接口：第一版固定返回 `status=deferred`，仅返回已存储的参考图数量，不触发识别 |
 
 新增/编辑请求示例：
