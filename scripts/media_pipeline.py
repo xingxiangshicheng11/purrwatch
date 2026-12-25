@@ -46,6 +46,7 @@ DEFAULT_STORAGE = REPO_ROOT / "storage"
 DEFAULT_CAMERA = "cam_bowls"
 DEFAULT_SEGMENT_S = 60
 DEFAULT_DURATION_S = 15
+DEFAULT_API_BASE = "http://127.0.0.1:8000"
 MS_PER_DAY = 24 * 3600 * 1000
 
 
@@ -312,6 +313,43 @@ def cmd_testvideo(args: argparse.Namespace) -> int:
     return 0
 
 
+def register_segments(rows: list[dict], camera_id: str, api_base: str, token: str) -> int:
+    """把录好的分段写进后台 recordings 表（POST /api/recordings）。
+
+    后台没开、没 token、摄像头没登记时都只是告警：录像文件已经落盘，不能因为入库失败丢文件。
+    后端要求 file_path 必须以 storage/recordings/ 开头，本函数直接透传 cmd_record 生成的路径。
+    """
+    if not token:
+        print("[!] 没有 token（--token 或环境变量 PURRWATCH_TOKEN），跳过入库；录像文件已在盘上")
+        return 0
+
+    import httpx
+
+    url = f"{api_base.rstrip('/')}/api/recordings"
+    headers = {"Authorization": f"Bearer {token}"}
+    registered = 0
+    for row in rows:
+        body = {
+            "camera_id": camera_id,
+            "file_path": row["file_path"],
+            "start_ts_ms": row["start_ts_ms"],
+            "end_ts_ms": row["end_ts_ms"],
+            "size_mb": row["size_mb"],
+            "status": "ready",
+        }
+        try:
+            response = httpx.post(url, json=body, headers=headers, timeout=10.0)
+        except httpx.HTTPError as exc:
+            print(f"[!] {row['file_path']} 入库失败：{exc}")
+            continue
+        if response.status_code in (200, 201):
+            registered += 1
+        else:
+            print(f"[!] {row['file_path']} 入库返回 {response.status_code}：{response.text[:200]}")
+    print(f"[ok] recordings 入库 {registered}/{len(rows)} 段")
+    return registered
+
+
 def cmd_record(args: argparse.Namespace) -> int:
     """分段录制。
 
@@ -382,7 +420,6 @@ def cmd_record(args: argparse.Namespace) -> int:
         if target.exists():
             target = target.with_name(f"{target.stem}_{start_ms % 1000:03d}.mp4")
         source.rename(target)
-        sidecar_lines.append(f"{target.name},{start_ms},{end_ms}")
         done.append(
             {
                 "file_path": f"storage/recordings/{camera_id}/{today.name}/{target.name}",
@@ -396,6 +433,18 @@ def cmd_record(args: argparse.Namespace) -> int:
     list_csv.unlink(missing_ok=True)
     for leftover in today.glob(".tmp_seg_*.mp4"):
         leftover.unlink(missing_ok=True)
+
+    # ffmpeg 在 -t 到点时偶尔会多吐一个 0.1 秒的空壳尾段，这类片段不算录像、也不入库
+    tail = [row for row in done if row["duration_s"] < 1.0]
+    if tail:
+        for row in tail:
+            print(f"[i] 丢弃尾段 {row['duration_s']}s（{row['file_path']}），不计入录像索引")
+            (storage / row["file_path"]).unlink(missing_ok=True)
+        done = [row for row in done if row["duration_s"] >= 1.0]
+
+    sidecar_lines = [
+        f"{Path(row['file_path']).name},{row['start_ts_ms']},{row['end_ts_ms']}" for row in done
+    ]
     if sidecar_lines:
         with (today / "segments.csv").open("a", encoding="utf-8") as handle:
             handle.write(f"#run,{base_ms},{args.segment}\n")
@@ -406,6 +455,8 @@ def cmd_record(args: argparse.Namespace) -> int:
         print(json.dumps(row, ensure_ascii=False))
     print("\nfile_path 是相对 storage 的路径，可直接作为 recordings 表的一行；")
     print("起止时间同时写入当天的 segments.csv，clip 子命令靠它按事件时间截片段。")
+    if args.register:
+        register_segments(done, camera_id, args.api_base, args.token)
     return 1 if interrupted else 0
 
 
@@ -618,6 +669,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_record.add_argument(
         "--realtime", action="store_true", help="按实时速度读源（文件源当摄像头用时加这个，墙钟时间才和录像时间对齐）"
     )
+    p_record.add_argument(
+        "--register",
+        action="store_true",
+        help="录完调 POST /api/recordings 入库（需要 --token 或环境变量 PURRWATCH_TOKEN）",
+    )
+    p_record.add_argument("--token", default=os.environ.get("PURRWATCH_TOKEN", ""), help="后台 Bearer token")
+    p_record.add_argument("--api-base", default=DEFAULT_API_BASE, help="后台地址，默认 http://127.0.0.1:8000")
     p_record.set_defaults(func=cmd_record)
 
     p_clip = sub.add_parser("clip", help="按事件时间截取片段")

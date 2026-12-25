@@ -251,12 +251,9 @@ def test_failed_command_creates_alert(api: httpx.Client, baseline_alert_ids):
         thread.join(timeout=20)
 
 
-def _unique_camera(prefix: str = "e2e-cam") -> str:
-    return f"{prefix}-{uuid.uuid4().hex[:8]}"
-
-
 def test_ai_feeding_event_fused_from_zone_and_weight(api: httpx.Client):
-    camera_id = ensure_camera(api, _unique_camera("e2e-feed"))
+    # 固定 camera_id：后台没有删除摄像头接口，用唯一 id 会让演示库里堆一堆 e2e 摄像头
+    camera_id = ensure_camera(api, "e2e-feed-cam")
     ai_event_sim.run_scenario("feed", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id, step_delay=0.4)
 
     events = _wait_until(
@@ -273,7 +270,7 @@ def test_ai_feeding_event_fused_from_zone_and_weight(api: httpx.Client):
 
 
 def test_ai_forbidden_zone_creates_event_and_alert(api: httpx.Client, baseline_alert_ids):
-    camera_id = ensure_camera(api, _unique_camera("e2e-forbid"))
+    camera_id = ensure_camera(api, "e2e-forbid-cam")
     ai_event_sim.run_scenario("forbidden", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id, step_delay=0.4)
 
     events = _wait_until(
@@ -291,11 +288,20 @@ def test_ai_forbidden_zone_creates_event_and_alert(api: httpx.Client, baseline_a
 
 
 def test_ai_multi_cat_records_are_uncertain(api: httpx.Client):
-    camera_id = ensure_camera(api, _unique_camera("e2e-multi"))
+    camera_id = ensure_camera(api, "e2e-multi-cam")
+    started_ms = int(time.time() * 1000)
     ai_event_sim.run_scenario("multi-cat", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id, step_delay=0.4)
 
+    # 同一摄像头会被多次运行复用，只取本次写入的记录
     records = _wait_until(
-        lambda: api.get(f"/api/activity/records?camera_id={camera_id}").json(),
+        lambda: (
+            [
+                record
+                for record in api.get(f"/api/activity/records?camera_id={camera_id}").json()
+                if record["created_ts_ms"] >= started_ms
+            ]
+            or None
+        ),
         message="多猫同框没有写入活动记录",
     )
     assert len(records) == 2, f"两只猫应各有一条记录，实际 {records}"
@@ -306,7 +312,7 @@ def test_ai_multi_cat_records_are_uncertain(api: httpx.Client):
 
 
 def test_ai_anomaly_event_creates_alert(api: httpx.Client, baseline_alert_ids):
-    camera_id = ensure_camera(api, _unique_camera("e2e-anom"))
+    camera_id = ensure_camera(api, "e2e-anom-cam")
     ai_event_sim.run_scenario(
         "anomaly",
         host=MQTT_HOST,
@@ -390,7 +396,7 @@ def test_smoke_threshold_creates_one_alert_and_event(api: httpx.Client, baseline
 
 def test_tracking_snapshot_then_stale(api: httpx.Client):
     """tracking 只保留最新一帧，超过 3 秒没有新帧就 stale=true。"""
-    camera_id = ensure_camera(api, _unique_camera("e2e-track"))
+    camera_id = ensure_camera(api, "e2e-track-cam")
     ai_event_sim.run_scenario("tracking", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id, step_delay=0.2)
 
     snapshot = _wait_until(
