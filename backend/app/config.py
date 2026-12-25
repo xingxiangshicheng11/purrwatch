@@ -29,7 +29,7 @@ class Settings:
         self.mqtt_password = os.getenv("PURRWATCH_MQTT_PASSWORD") or None
         origins = os.getenv(
             "PURRWATCH_CORS_ORIGINS",
-            "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173",
+            "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://127.0.0.1:4173,http://127.0.0.1:5402,http://localhost:5402",
         )
         self.cors_origins = [origin.strip() for origin in origins.split(",") if origin.strip()]
         self.media_hls_base = os.getenv("PURRWATCH_MEDIA_HLS_BASE", "http://127.0.0.1:8888").rstrip("/")
