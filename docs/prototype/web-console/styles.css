@@ -1067,3 +1067,34 @@ svg { display: block; }
   border-radius: 8px;
   font-size: 12px;
 }
+
+/* ---------- 个人中心 ---------- */
+.profile-layout { display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 22px; align-items: start; }
+.profile-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 26px 22px; }
+.profile-avatar { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; font-size: 26px; font-weight: 700; color: #fff; background: linear-gradient(140deg, #4C9EDC, #1A68AA); box-shadow: 0 8px 18px rgba(43, 130, 201, .24); }
+.profile-name { font-size: 17px; }
+.profile-meta { font-size: 11.5px; color: var(--ink-3); line-height: 1.65; }
+.profile-actions { display: flex; gap: 14px; margin-top: 12px; flex-wrap: wrap; justify-content: center; }
+.profile-side { display: grid; gap: 20px; }
+.btn-danger { background: none; color: #C04C5D; border: 1px solid rgba(192, 76, 93, .3); }
+.btn-danger:hover { background: rgba(192, 76, 93, .07); }
+.text-rose { color: #C04C5D; }
+@media (max-width: 980px) { .profile-layout { grid-template-columns: 1fr; } }
+
+.profile-kvgroup { width: 100%; margin-top: 6px; display: grid; gap: 8px; }
+.profile-kv { display: flex; justify-content: space-between; align-items: center; padding-top: 9px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink-3); }
+.profile-kv b { color: var(--ink); font-size: 12px; }
+
+/* 徽章不换行（避免「4.5 kg」被压成两行） */
+.chip, .k-foot { white-space: nowrap; }
+
+/* 实时检测框层：只画后端 /tracking 给的 bbox */
+.det-layer { position: absolute; inset: 0; pointer-events: none; }
+.det-box { position: absolute; border: 2px solid #D9534F; border-radius: 6px; box-shadow: 0 0 0 1px rgba(255,255,255,.7) inset; }
+.det-label { position: absolute; left: -2px; top: -21px; background: #D9534F; color: #fff; font-size: 11px; line-height: 1; padding: 4px 6px; border-radius: 5px; white-space: nowrap; }
+
+/* 回放：真实分段用 video，缺文件时给说明层 */
+.replay-video { width: 100%; height: 100%; object-fit: contain; background: #0d1a26; border-radius: 14px; }
+.replay-noseg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; background: rgba(255,255,255,.88); border-radius: 12px; padding: 14px 18px; max-width: 78%; }
+.replay-noseg strong { display: block; font-size: 14px; color: #2A3442; margin-bottom: 6px; }
+.replay-noseg span { font-size: 12px; color: #6B7891; line-height: 1.6; }
