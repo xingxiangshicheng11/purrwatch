@@ -42,6 +42,13 @@
 #include "n5_net.h"
 #endif
 
+#if defined(BUZZER_TEST_ENABLE)
+#if !N4_BOARD_USE_SF1
+#error "BUZZER_TEST_ENABLE requires the SF1 board profile"
+#endif
+#include "n5h_buzzer_test.h"
+#endif
+
 #if N4_BOARD_USE_IA1
 #include "bh1750.h"
 #include "sensor_service.h"
@@ -485,6 +492,11 @@ static void EnvSensorEntry(void)
     if (osThreadNew((osThreadFunc_t)EnvSensorTask, NULL, &attr) == NULL) {
         printf("[ENV] failed to create EnvSensorTask\n");
     }
+#if defined(BUZZER_TEST_ENABLE)
+    if (n5h_buzzer_test_start() != 0) {
+        printf("[BUZZER_TEST] failed to start test mode; beep remains OFF\n");
+    }
+#endif
 }
 
 APP_FEATURE_INIT(EnvSensorEntry);

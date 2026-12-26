@@ -7,6 +7,10 @@ declare_args() {
   # single-board IA1, IS1 or SF1 profiles. Kept off by default so existing
   # N4/legacy ALL images stay offline.
   n5_net = false
+
+  # N5-H: compile the SF1-only BUZZER_TEST serial command mode. Kept off by
+  # default; normal formal builds keep the buzzer permanently OFF.
+  buzzer_test = false
 }
 
 assert(n4_board == "ALL" || n4_board == "IA1" ||
@@ -14,6 +18,8 @@ assert(n4_board == "ALL" || n4_board == "IA1" ||
        "Invalid n4_board value: expected ALL, IA1, IS1 or SF1")
 assert(!n5_net || n4_board == "IA1" || n4_board == "IS1" || n4_board == "SF1",
        "n5_net=true requires n4_board to be IA1, IS1 or SF1 (ALL stays offline)")
+assert(!buzzer_test || n4_board == "SF1",
+       "buzzer_test=true requires n4_board to be SF1")
 
 static_library("purrwatch_node") {
   # N1/N2/N3: local SHT30 + BH1750 + IS1 PIR + SF1 MQ-2/buzzer acquisition
@@ -65,6 +71,23 @@ static_library("purrwatch_node") {
       "//device/soc/hisilicon/ws63v100/sdk/kernel/liteos/liteos_v208.5.0/Huawei_LiteOS/compat/linux/include",
       "//device/soc/hisilicon/ws63v100/sdk/kernel/osal/include/lock",
       "//device/soc/hisilicon/ws63v100/sdk/kernel/osal/include/schedule",
+    ]
+  }
+
+  if (buzzer_test) {
+    # N5-H SF1-only buzzer test mode; normal builds never compile this code.
+    sources += [
+      "n5h_buzzer_test.c",
+      "src/n5h_buzzer_logic.c",
+    ]
+    defines += [ "BUZZER_TEST_ENABLE" ]
+    include_dirs += [
+      "include",
+      "//device/soc/hisilicon/ws63v100/sdk/include",
+      "//device/soc/hisilicon/ws63v100/sdk/include/driver",
+      "//device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/uart",
+      "//device/soc/hisilicon/ws63v100/sdk/drivers/chips/ws63/porting/uart",
+      "//device/soc/hisilicon/ws63v100/sdk/middleware/utils/common_headers/native",
     ]
   }
 }
