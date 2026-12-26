@@ -780,7 +780,7 @@ function momentBody(date, evs, sec) {
             <span class="chip ${MARK_TYPES[near.type]}">${near.type}</span>
             <span class="chip chip-gray">猫 · 身份不确定</span></div>
           <p class="muted" style="margin:6px 0 0;font-size:12.5px;line-height:1.6">${esc(near.desc)}</p>
-          <div class="ev-meta" style="margin-top:8px"><span>重量 ${near.weight}</span><span>置信度 ${Math.round(near.conf * 100)}%</span><span>${near.clip || '无片段'}</span></div>
+          <div class="ev-meta" style="margin-top:8px"><span>重量 ${near.weight}</span><span>置信度 ${Math.round(near.conf * 100)}%</span>${near.clip ? `<button class="link-btn" data-action="event-clip" data-id="${near.id}">▶ ${esc(near.clip)}</button>` : '<span>无片段</span>'}</div>
         </article>`
       : `<div class="moment-empty"><strong>${t} 没有记录到事件</strong><p>画面继续往下走，出现异常时这里会自动换掉。</p></div>`;
   return `<div class="section-head"><div><h3>此刻 ${t}</h3></div>${headChip}</div>
@@ -2303,7 +2303,7 @@ const actions = {
         <div><span>疑似对象</span><strong>猫 · 身份不确定${e.shared ? ' · 共用容器' : ''}</strong></div>
         <div><span>重量变化</span><strong class="num">${e.weight}</strong></div>
         <div><span>置信度</span><strong class="num">${Math.round(e.conf * 100)}%${e.identity === '不确定' ? ' · 身份不确定' : ''}</strong></div>
-        ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.length ? ' · 跟踪 ID ' + e.trackIds.join(' / ') : ''}</strong></div>` : ''}
+${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.length ? ' · 跟踪 ID ' + e.trackIds.join(' / ') : ''}</strong></div>` : ''}
         <div><span>事件片段</span><strong>${esc(e.clip || '无')}</strong></div>
       </div>
       <p class="detail-desc">${esc(e.desc)}</p>
@@ -2314,7 +2314,7 @@ const actions = {
         <button class="btn btn-primary" data-action="open-event" data-id="${e.id}">查看回放</button>
       </div>`);
   },
-  'event-clip': async el => {
+'event-clip': async el => {
     const e = findEvent(el.dataset.id);
     if (!e) return;
     if (isMockMode()) { toast('离线演示模式没有真实片段文件，请启动后端与录像服务', '🎞️'); return; }

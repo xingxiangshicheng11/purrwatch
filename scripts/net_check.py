@@ -50,12 +50,23 @@ def parse_listening(text: str, port: int) -> list[str]:
 
 
 def netstat_listening(port: int) -> list[str]:
-    """取本机 LISTENING 地址（netstat 输出是 ASCII，不受中文编码影响）。"""
+    """取本机 LISTENING 地址。
+
+    netstat 表头是中文（"活动连接"），控制台代码页是 GBK 时按 utf-8 解码会直接抛
+    UnicodeDecodeError，subprocess 拿到的 stdout 变成 None。这里收字节自己解码：
+    先试 utf-8，失败退回 mbcs（Windows ANSI 代码页），再失败用 replace 兜底。
+    """
     try:
-        result = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=20, check=False)
+        result = subprocess.run(["netstat", "-ano"], capture_output=True, timeout=20, check=False)
     except (OSError, subprocess.SubprocessError):
         return []
-    return parse_listening(result.stdout, port)
+    raw = result.stdout or b""
+    for encoding in ("utf-8", "mbcs"):
+        try:
+            return parse_listening(raw.decode(encoding), port)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return parse_listening(raw.decode("utf-8", errors="replace"), port)
 
 
 def local_ipv4() -> list[str]:

@@ -126,6 +126,40 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
 
+### 1.6 媒体与传感器验收自检（录像 / 片段 / 探针）
+
+媒体链路的四条命令，按顺序跑一遍就能出验收证据（token 用 `/api/auth/login` 拿）：
+
+```powershell
+# 1) 从实时流分段录像并直接入库（--source 也可以给本地文件，文件源加 --realtime 才与墙钟对齐）
+python scripts\media_pipeline.py record --source rtsp://127.0.0.1:8554/cam_bowls --camera-id cam_bowls --segment 60 --duration 180 --register --token <token>
+
+# 2) 按事件时间截片段（跨段自动拼接，落 storage/clips/{event_id}.mp4）
+python scripts\media_pipeline.py clip --camera-id cam_bowls --event-id <event_id> --start-ts-ms <事件start_ts_ms> --duration 60
+
+# 3) 码率 / 连续性 / 占用检查
+python scripts\media_pipeline.py check --camera-id cam_bowls --json storage\test\recording_check.json
+
+# 4) 7 天清理演练（不加 --apply 不删；clips/、snapshots/ 永远不动）
+python scripts\media_pipeline.py cleanup --days 7
+```
+
+前端侧：回放页点时间轴上的事件圆点会跳到那一刻并起播对应分段；事件详情和「此刻」卡片里的
+`▶ evt-xxx.mp4` 是**事件片段播放入口**，走 `/api/events/{id}/clip/file`（带 token 查询参数）。
+
+传感器侧（板子到手前先用模拟器把契约跑通）：
+
+```powershell
+# 模拟器默认只发温湿度/盆重；光照与 PIR 是契约里的可选扩展字段，要给值才发
+python simulator\sensor_sim.py --node-id env-01 --interval 1 --illuminance 320 --pir-motion 1
+
+# 探针：看上报频率、时间戳回退、缺失字段；判定通过退出码 0
+python scripts\sensor_probe.py --node env-01 --duration 20 --expect illuminance,pir_motion --json storage\test\probe_env01.json
+```
+
+真板联调时把 `--node` 换成板上固件实际用的 `node_id`，其余不用改；节点要先在
+`POST /api/sensor-nodes` 注册，否则后台不落库（返回 404 `no telemetry readings`）。
+
 ## 2. MediaMTX：摄像头 HLS 实时画面
 
 摄像头还没到货，先用测试视频把 RTSP → HLS 这条链路跑通。装法：从

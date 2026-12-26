@@ -72,7 +72,8 @@ if ($null -eq $svc) {
 }
 
 $listen = & 'C:\Windows\System32\netstat.exe' -ano | Select-String ":$Port" | Where-Object { $_.Line -match 'LISTENING' }
-Write-Ok "当前监听：$($listen | ForEach-Object { ($_.Line -split '\s+')[2] } | Sort-Object -Unique -join ', ')"
+$listenAddrs = ($listen | ForEach-Object { ($_.Line -split '\s+')[2] } | Sort-Object -Unique) -join ', '
+Write-Ok "当前监听：$listenAddrs"
 
 # ---------------------------------------------------------------- 防火墙
 if ($SkipFirewall) {

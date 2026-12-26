@@ -1,5 +1,4 @@
 import time
-from datetime import datetime
 
 from sqlalchemy.orm import Session
 
@@ -31,6 +30,52 @@ DEMO_PASSWORD = "demo123456"
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def _scan_real_recordings(owner_id: int) -> list[Recording]:
+    """扫 storage/recordings/{camera}/{date}/，按 segments.csv 的起止时间登记真实分段。
+
+    segments.csv 由 scripts/media_pipeline.py 落盘，每行 `文件名,start_ts_ms,end_ts_ms`，
+    `#` 开头的是每轮录制的时间戳头。文件找不到或行不合法就跳过，宁缺勿造。
+    """
+    root = settings.storage_dir / "recordings"
+    if not root.is_dir():
+        return []
+    records: list[Recording] = []
+    for camera_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        for day_dir in sorted(p for p in camera_dir.iterdir() if p.is_dir()):
+            csv_path = day_dir / "segments.csv"
+            if not csv_path.is_file():
+                continue
+            for raw in csv_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split(",")
+                if len(parts) != 3:
+                    continue
+                name, start_s, end_s = (part.strip() for part in parts)
+                file_path = day_dir / name
+                if not file_path.is_file():
+                    continue
+                try:
+                    start_ms, end_ms = int(start_s), int(end_s)
+                except ValueError:
+                    continue
+                records.append(
+                    Recording(
+                        owner_id=owner_id,
+                        camera_id=camera_dir.name,
+                        # 与 media_pipeline.py 入库格式保持一致（storage/recordings/...）
+                        file_path=f"{settings.storage_dir.name}/"
+                        f"{file_path.relative_to(settings.storage_dir).as_posix()}",
+                        start_ts_ms=start_ms,
+                        end_ts_ms=end_ms,
+                        size_mb=round(file_path.stat().st_size / 1024 / 1024, 2),
+                        status="ready",
+                    )
+                )
+    return records
 
 
 def _ensure_demo_user(db: Session, now: int) -> User:
@@ -390,24 +435,11 @@ def seed_demo_data(db: Session) -> None:
     ]
     db.add_all(events)
 
-    today = datetime.fromtimestamp(now / 1000).strftime("%Y-%m-%d")
-    recordings = []
-    for cam_id in ("cam_bowls", "cam_living"):
-        for i in range(5):
-            end = now - i * 120 * 1000
-            start = end - 120 * 1000
-            recordings.append(
-                Recording(
-                    owner_id=owner_id,
-                    camera_id=cam_id,
-                    file_path=f"storage/recordings/{cam_id}/{today}/{cam_id}_{i + 1}.mp4",
-                    start_ts_ms=start,
-                    end_ts_ms=end,
-                    size_mb=12.5,
-                    status="ready",
-                )
-            )
-    db.add_all(recordings)
+    # 录像不再造数据：只把 storage/recordings 下真实落盘的分段登记进来（见 _scan_real_recordings）。
+    # 之前这里给两路摄像头各插 5 条 {cam}_1..5.mp4 假记录，文件并不存在，回放页会多出 10 条点不开的条目。
+    known_paths = {path for (path,) in db.query(Recording.file_path).filter(Recording.owner_id == owner_id).all()}
+    new_recordings = [record for record in _scan_real_recordings(owner_id) if record.file_path not in known_paths]
+    db.add_all(new_recordings)
 
     alerts = [
         Alert(

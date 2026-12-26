@@ -32,6 +32,8 @@ def build_payload(
     smoke_mv: float | None = None,
     smoke_alarm: bool | None = None,
     smoke_only: bool = False,
+    illuminance: float | None = None,
+    pir_motion: bool | None = None,
 ) -> dict:
     payload = {
         "node_id": node_id,
@@ -47,6 +49,12 @@ def build_payload(
                 "humidity": round(humidity, 1),
             }
         )
+        # 光照 / PIR 是契约里的可选扩展字段（IA1/IS1 扩展板才有），默认不发，
+        # 只有显式给值时带上，免得影响既有报文断言。
+        if illuminance is not None:
+            payload["illuminance"] = round(float(illuminance), 1)
+        if pir_motion is not None:
+            payload["pir_motion"] = bool(pir_motion)
     if smoke_mv is not None:
         payload["smoke_mv"] = round(float(smoke_mv), 1)
     if smoke_alarm is not None:
@@ -179,6 +187,8 @@ def run_dry(
     smoke_mv: float | None = None,
     smoke_alarm: bool | None = None,
     smoke_only: bool = False,
+    illuminance: float | None = None,
+    pir_motion: bool | None = None,
 ) -> None:
     food = 380.0
     water = 1250.0
@@ -195,6 +205,8 @@ def run_dry(
             smoke_mv=smoke_mv,
             smoke_alarm=smoke_alarm,
             smoke_only=smoke_only,
+            illuminance=illuminance,
+            pir_motion=pir_motion,
         )
         print(json.dumps(payload, ensure_ascii=False))
         food = max(0.0, food - 1.5)
@@ -222,6 +234,8 @@ def run_mqtt(
     smoke_mv: float | None = None,
     smoke_alarm: bool | None = None,
     smoke_only: bool = False,
+    illuminance: float | None = None,
+    pir_motion: bool | None = None,
 ) -> None:
     """Run one simulated sensor node against an MQTT broker.
 
@@ -363,6 +377,8 @@ def run_mqtt(
                         smoke_mv=smoke_mv,
                         smoke_alarm=smoke_alarm,
                         smoke_only=smoke_only,
+                        illuminance=illuminance,
+                        pir_motion=pir_motion,
                     )
                     client.publish(
                         topics["telemetry"],
@@ -468,6 +484,19 @@ def main() -> None:
         action="store_true",
         help="only publish node_id/ts_ms/sampling_mode and optional smoke fields",
     )
+    parser.add_argument(
+        "--illuminance",
+        type=_non_negative_float,
+        default=None,
+        help="optional illuminance (lux) from an IA1/IS1 expansion board",
+    )
+    parser.add_argument(
+        "--pir-motion",
+        type=_non_negative_int,
+        default=None,
+        choices=(0, 1),
+        help="optional PIR motion flag (0/1) from an IA1/IS1 expansion board",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -475,6 +504,7 @@ def main() -> None:
         parser.error("--keepalive must be between 1 and 65535")
 
     smoke_alarm = True if args.smoke_alarm else None
+    pir_motion = None if args.pir_motion is None else bool(args.pir_motion)
     if args.dry_run:
         run_dry(
             args.node_id,
@@ -483,6 +513,8 @@ def main() -> None:
             smoke_mv=args.smoke_mv,
             smoke_alarm=smoke_alarm,
             smoke_only=args.smoke_only,
+            illuminance=args.illuminance,
+            pir_motion=pir_motion,
         )
         return
 
@@ -503,6 +535,8 @@ def main() -> None:
             smoke_mv=args.smoke_mv,
             smoke_alarm=smoke_alarm,
             smoke_only=args.smoke_only,
+            illuminance=args.illuminance,
+            pir_motion=pir_motion,
         )
     except Exception as exc:
         print(json.dumps({"error": str(exc), "hint": "start Mosquitto or use --dry-run"}, ensure_ascii=False))
