@@ -1,19 +1,93 @@
+declare_args() {
+  # Board profile: IA1, IS1, SF1 (single-board tests) or ALL (legacy unified).
+  # Example (bash): hb build -f --gn-args 'n4_board="IA1"'
+  n4_board = "ALL"
+
+  # N5-C/N5-D: enable the network task (Wi-Fi + DHCP + SNTP + MQTT) for
+  # single-board IA1, IS1 or SF1 profiles. Kept off by default so existing
+  # N4/legacy ALL images stay offline.
+  n5_net = false
+
+  # N5-H: compile the SF1-only BUZZER_TEST serial command mode. Kept off by
+  # default; normal formal builds keep the buzzer permanently OFF.
+  buzzer_test = false
+}
+
+assert(n4_board == "ALL" || n4_board == "IA1" ||
+           n4_board == "IS1" || n4_board == "SF1",
+       "Invalid n4_board value: expected ALL, IA1, IS1 or SF1")
+assert(!n5_net || n4_board == "IA1" || n4_board == "IS1" || n4_board == "SF1",
+       "n5_net=true requires n4_board to be IA1, IS1 or SF1 (ALL stays offline)")
+assert(!buzzer_test || n4_board == "SF1",
+       "buzzer_test=true requires n4_board to be SF1")
+
 static_library("purrwatch_node") {
   # N1/N2/N3: local SHT30 + BH1750 + IS1 PIR + SF1 MQ-2/buzzer acquisition
-  # (no Wi-Fi/SNTP/MQTT). The existing MQTT node sources (purrwatch_main.c,
-  # pw_net.c, pw_mqtt.c) stay in this directory and will be re-enabled in N5.
+  # (no Wi-Fi/SNTP/MQTT). N4-B adds the unified sensor frame and pure software
+  # simulated weighing module; N4-C wires them into n1_env_main.c; N4-E-R2
+  # selects the board profile through the n4_board GN argument. N5-C/N5-D add
+  # optional IA1/IS1/SF1 N5 ring/payload/policy/identity/network task sources.
   sources = [
     "n1_env_main.c",
     "bh1750.c",
     "is1_pir.c",
     "e53_sf1.c",
+    "sensor_frame.c",
+    "weight_sim.c",
     "sensor_transport.c",
     "sensor_service.c",
     "sht3x_codec.c",
+  ]
+
+  defines = [
+    "N4_BOARD_SELECTED",
+    "N4_BOARD_${n4_board}",
   ]
 
   include_dirs = [
     "//base/iothardware/peripheral/interfaces/inner_api",
     "//device/board/bearpi/bearpi_hm_nano_2/iot_hardware_hals/include",
   ]
+
+  if (n5_net) {
+    # Reuse the historical non-blocking MQTT client and redesigned Wi-Fi/SNTP
+    # helpers; never link the board third_party Paho library here.
+    sources += [
+      "pw_net.c",
+      "pw_mqtt.c",
+      "src/n5_payload.c",
+      "src/n5_ring.c",
+      "src/n5_policy.c",
+      "src/n5_identity.c",
+      "src/n5_net.c",
+    ]
+    defines += [ "N5_NET_ENABLE" ]
+    include_dirs += [
+      ".",
+      "include",
+      "//foundation/communication/wifi_lite/interfaces/wifiservice",
+      "//device/soc/hisilicon/ws63v100/sdk/open_source/lwip/lwip_v2.1.3/src/include",
+      "//device/soc/hisilicon/ws63v100/sdk/open_source/lwip/lwip_adapter/liteos_207/src/include",
+      "//device/soc/hisilicon/ws63v100/sdk/kernel/liteos/liteos_v208.5.0/Huawei_LiteOS/compat/linux/include",
+      "//device/soc/hisilicon/ws63v100/sdk/kernel/osal/include/lock",
+      "//device/soc/hisilicon/ws63v100/sdk/kernel/osal/include/schedule",
+    ]
+  }
+
+  if (buzzer_test) {
+    # N5-H SF1-only buzzer test mode; normal builds never compile this code.
+    sources += [
+      "n5h_buzzer_test.c",
+      "src/n5h_buzzer_logic.c",
+    ]
+    defines += [ "BUZZER_TEST_ENABLE" ]
+    include_dirs += [
+      "include",
+      "//device/soc/hisilicon/ws63v100/sdk/include",
+      "//device/soc/hisilicon/ws63v100/sdk/include/driver",
+      "//device/soc/hisilicon/ws63v100/sdk/drivers/drivers/hal/uart",
+      "//device/soc/hisilicon/ws63v100/sdk/drivers/chips/ws63/porting/uart",
+      "//device/soc/hisilicon/ws63v100/sdk/middleware/utils/common_headers/native",
+    ]
+  }
 }

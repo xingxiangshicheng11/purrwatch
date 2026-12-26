@@ -93,4 +93,4 @@ LWT 测试示例（`--simulate-crash-after 2` 模拟进程被强制结束，不�
 ## 当前边界
 
 - 后台已具备 MQTT 订阅与遥测入库能力：启用 `PURRWATCH_MQTT_ENABLED=true` 后，模拟节点发出的遥测会进入 `sensor_readings`，可通过 `/api/telemetry/latest`、`/api/telemetry/series` 查询。`verify_mqtt.py` 只验证 Broker 与节点之间的协议行为，不直接调用后台。
-- 模拟器仍只使用现有 `bowls-01` 遥测字段。以后接入 E53 扩展板的温湿度、光照等可选字段时，需要先和后台同步契约再扩展。
+- 模拟器默认使用兼容旧协议的 `bowls-01` 字段（含模拟称重）；真实三块 BearPi 节点的字段与语义以 `docs/contracts/mqtt_topics.md` 为准（`env-01` 温湿度/光照、`pir-01` PIR、`smoke-01` 原始 ADC mV，`food_g/water_g` 为 null），模拟器数据不得当作实测硬件结果。

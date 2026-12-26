@@ -22,8 +22,8 @@
 
 /*
  * SNTP server used only for telemetry timestamps. The board has no battery
- * backed RTC, so without an internet-connected hotspot ts_ms falls back to
- * the local clock and must not be treated as wall-clock time.
+ * backed RTC; while SNTP is not yet synced the N5 payload omits ts_ms and the
+ * backend falls back to server receive time (never a boot-clock Unix value).
  */
 #define PURRWATCH_NTP_SERVER_IP "203.107.6.88"
 #define PURRWATCH_NTP_SERVER_IP2 "119.29.28.28"
