@@ -2,11 +2,11 @@
 
 实际硬件固件：**BearPi-HM Nano 2（WS63E）+ E53_IA1 / E53_IS1 / E53_SF1 扩展板**。本目录是固件源码；SDK 中的实际构建目录为 `device/board/bearpi/bearpi_hm_nano_2/app/purrwatch_node/`。
 
-**当前源码包含 N1 环境采集、N2 PIR 检测、N3 SF1 驱动、N4 统一采集帧/软件模拟称重，以及 N5-C/N5-D 可选联网构建（IA1/IS1/SF1）**：默认 `n5_net=false` 时仍为离线本地采集；设置 `n5_net=true` 仅允许 IA1（`env-01`）、IS1（`pir-01`）、SF1（`smoke-01`）单板联网，`ALL` 禁止联网。N5 已完成三板并发、热点断线恢复与 Mosquitto 重启恢复实板验证，架构/协议/限制与证据索引见 `docs/experiments/n5-network-delivery.md` 和 `docs/experiments/n5-evidence-index.md`；下文涉及“N5 预留/旧 MQTT 节点”的内容为历史记录。PR #5 的旧节点任务 `purrwatch_main.c` 仍不参与 N5-C/D 单板构建。
+**当前源码包含 N1 环境采集、N2 PIR 检测、N3 SF1 驱动、N4 统一采集帧/软件模拟称重，以及 N5-C/N5-D 可选联网构建（IA1/IS1/SF1）**：默认 `n5_net=false` 时仍为离线本地采集；设置 `n5_net=true` 仅允许 IA1（`env-01`）、IS1（`pir-01`）、SF1（`smoke-01`）单板联网，`ALL` 禁止联网。N5 已完成三板并发、热点断线恢复与 Mosquitto 重启恢复实板验证；N6-D 已完成三板同时在线 10 分钟、单节点隔离恢复、Mosquitto/后端重启与前端真实数据联调。架构/协议/限制与证据索引见 `docs/experiments/n5-network-delivery.md`、`docs/experiments/n5-evidence-index.md` 和 `docs/experiments/n6-d-integration-recovery-report.md`；下文涉及“N5 预留/旧 MQTT 节点”的内容为历史记录。PR #5 的旧节点任务 `purrwatch_main.c` 仍不参与 N5-C/D 单板构建。
 
-E53-IS1 PIR 用于感知监测区域内的运动活动，是 PurrWatch 智能家居自动化的活动感知输入；其采集结果未来可作为自动化规则的触发输入，并可结合 IA1 温度等环境数据判断是否满足空调等设备的控制条件。当前 N2 阶段仅完成 PIR 底层采集，不负责规则判断、MQTT 通信或空调控制。
+E53-IS1 PIR 用于感知监测区域内的人体/热源活动，是 PurrWatch 智能家居自动化的活动感知输入；其采集结果可作为自动化规则输入，并可结合 IA1 温度等环境数据判断是否满足空调等设备的控制条件。N5/N6 已将 PIR 状态经 MQTT 上送后端，但 PIR 仍**不是猫识别/猫在场/猫行为识别**。当前 N2 阶段记录仅完成 PIR 底层采集，不负责规则判断、MQTT 通信或空调控制。
 
-E53-SF1 的 MQ-2 当前仅按 ADC Channel 5 读取 `IoTAdcRead()` 返回的平均电压值（mV，非原始 ADC 码），不换算 ppm、不触发烟雾报警；蜂鸣器接口已实现且默认关闭，尚未进行实物响声测试。N3 ADC 读取链路已通过 N3-H / N3-O / N3-S1 / N3-T 系列 SDK 补丁修复，并在正式固件上完成普通室内环境连续 10 次实板采样（10/10 成功，86–87 mV，`beep=OFF`）；烟雾、PPM 标定、蜂鸣器响声及电气参数仍未验证。
+E53-SF1 的 MQ-2 当前仅按 ADC Channel 5 读取 `IoTAdcRead()` 返回的平均电压值（mV，非原始 ADC 码），作为未经标定的原始 ADC 读数上报（`smoke_mv`），不换算 ppm、不触发烟雾报警，也不发送 `smoke_alarm`。SF1 蜂鸣器默认 OFF；N5-H 实板验证已完成单次约 500ms 发声与自动关闭，但现有 SDK/驱动 PWM group 释放限制导致第一次 OFF 后第二次启动返回 `START_FAILED`，连续多次触发和发声期间主动 `BUZZER_OFF` 尚未通过实板验证，不能视为完整蜂鸣器报警能力。N3 ADC 读取链路已通过 N3-H / N3-O / N3-S1 / N3-T 系列 SDK 补丁修复，并在正式固件上完成普通室内环境实板采样（`beep=OFF`）；烟雾、PPM 标定及电气参数仍未验证。
 
 > `firmware/esp32-s3-sensor/` 是项目书早期硬件方案留下的 ESP32-S3 骨架，不是当前实际运行硬件。
 
@@ -21,8 +21,8 @@ E53-SF1 的 MQ-2 当前仅按 ADC Channel 5 读取 `IoTAdcRead()` 返回的平�
 | 光照 | BH1750，7-bit I2C 地址 `0x23`（连续高分辨率模式，原始值 / 1.2 得 lux） |
 | PIR 活动检测 | E53-IS1 D_OUT 接 GPIO10，普通 GPIO 输入、内部上拉；高电平 `MOTION`，低电平 `IDLE` |
 | SF1 MQ-2 | 软件使用 ADC Channel 5（SDK 源码注释对应 GPIO12；旧资料 GPIO13/ADC6 为旧平台资料）；`IoTAdcRead()` 返回平均电压 mV（0–3600 mV，非原始 ADC 码）；物理 GPIO12 映射与电气兼容性待实板确认 |
-| SF1 蜂鸣器 | GPIO11 / PWM3，SDK 参数 50% 占空比、4000 Hz；驱动接口已实现，初始化后默认关闭，实物响声尚未验证 |
-| 扩展板其他器件 | E53_IA1 板载电机、E53_IS1 板载蜂鸣器（本项目不使用）；E53_SF1 蜂鸣器仅提供可控驱动接口 |
+| SF1 蜂鸣器 | GPIO11 / PWM3，SDK 参数 50% 占空比、4000 Hz；默认 OFF；N5-H 已验证单次约 500ms 发声/自动关闭，第二次启动受 PWM group 释放限制返回 `START_FAILED`，重复触发/中途关闭未验证 |
+| 扩展板其他器件 | E53_IA1 板载电机、E53_IS1 板载蜂鸣器（本项目不使用）；E53_SF1 蜂鸣器驱动默认关闭，不作为完整报警能力 |
 | 串口日志 | CH340，`COM3` / `COM4` / `COM5`，115200 bps（烧录时 BurnTool 使用 921600；COM 号仅代表本次 N4 测试环境） |
 | 网络 | 2.4 GHz 手机热点，手机、笔记本、开发板同一局域网 |
 
@@ -315,7 +315,7 @@ N4 四种板型正式固件归档为 `firmware/bearpi-hm-nano2/build/n4f/purrwat
 - Nano2 ADC 输入允许电压、E53-SF1 板载分压/钳位电路尚未确认；不能保证当前 VALUE_ADC 可安全直接接入 ADC。
 - GPIO12 与 ADC Channel 5 的实物映射尚未通过通断或响应测试确认；N1/N2/N3 多扩展板整合回归统一推迟至 N4。
 - MQ-2 预热时间、漂移、探测范围和响应特性未标定；未完成 PPM 标定，不将 ADC 电压当作烟雾浓度，也不宣称认证烟雾报警能力。
-- 蜂鸣器仅完成 GPIO11/PWM3 软件接口，实际响声尚未验证。
+- 蜂鸣器仅完成 GPIO11/PWM3 软件接口，实际响声尚未验证（N3 阶段历史结论；N5-H 后续已实板验证单次约 500ms 发声与自动关闭，但二次启动受 PWM group 限制返回 `START_FAILED`，重复触发/中途关闭仍未验证）。
 
 ## N4 统一采集帧、板型配置与实板验证记录
 
@@ -449,7 +449,7 @@ N4-F 在正式 SDK `/home/bearpi/project/bearpi-hm_nano_2` 中使用 `hb build -
 
 - 未做 24 小时连续运行、热点 IP 变化后的恢复测试。
 - 手机热点关闭移动数据导致 Wi-Fi 断开后，板子自身的 Wi-Fi 重连循环未能恢复连接（日志持续 `connect failed or timed out`），需短按 Reset 才重新上线；Wi-Fi 断线自恢复仍需后续单独修复（不属于本次 SNTP 重试改动）。
-- N1 本地采集固件已接入 E53_IA1 的 BH1750 光照（见上节）；N2 本地采集固件已接入 E53_IS1 PIR（见 N2 节）；N3 本地采集固件已实现 E53_SF1 MQ-2 ADC 读取与蜂鸣器驱动，ADC 普通室内空气连续读取已通过实板验证（见 N3 节），蜂鸣器响声、烟雾/PPM 及电气参数仍未验证；原 MQTT 节点尚未接入光照、PIR 和 SF1（N5 集成）；SC2 六轴等其他扩展板未写固件。
+- N1 本地采集固件已接入 E53_IA1 的 BH1750 光照（见上节）；N2 本地采集固件已接入 E53_IS1 PIR（见 N2 节）；N3 本地采集固件已实现 E53_SF1 MQ-2 ADC 读取与蜂鸣器驱动，ADC 普通室内空气连续读取已通过实板验证（见 N3 节），蜂鸣器响声、烟雾/PPM 及电气参数仍未验证（N5-H 后续补充单次发声验证及二次启动限制；N5/N6 已接入 IA1/PIR/SF1 联网与三节点联调）；SC2 六轴等其他扩展板未写固件。
 - 无称重传感器，`food_g`/`water_g` 为 `null`，进食饮水联动未在实物上实现。
 - 后台 main 已具备 MQTT 订阅和遥测入库（`PURRWATCH_MQTT_ENABLED=true`）；本次已验证真实节点遥测可入库并经 `/api/telemetry/latest` 查询，但前端页面展示、`status`/LWT 离线状态在后台侧的持久化行为尚未核对。
 - 当前时间戳来自公共 SNTP；若热点无外网，需要与后台约定局域网对时方式。

@@ -25,7 +25,7 @@
 | 后台 | （uvicorn 0.58.0，8000，`PURRWATCH_MQTT_ENABLED=true`） | |
 | 前端 | （Vite 6.4.6，5173） | |
 | 数据库 | （SQLite，`data/purrwatch.db`，种子数据） | |
-| 硬件 | （无 / 有，如实写：本轮无 ESP32 与摄像头，节点与 AI 事件用模拟器替代） | |
+| 硬件 | （无 / 有，如实写：例如 BearPi-HM Nano 2 三节点 E53-IA1/IS1/SF1 或模拟器；摄像头/AI 是否接入） | |
 
 ## 3. 测试范围
 

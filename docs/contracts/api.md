@@ -152,12 +152,25 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/telemetry/latest` | 当前用户最新一条传感器数据 |
-| GET | `/api/telemetry/series?hours=24` | 当前用户历史曲线数据 |
+| GET | `/api/telemetry/latest?node_id=<node_id>` | 当前用户指定节点的最新一条遥测；未找到返回 `404`；不传 `node_id` 时返回当前用户全局最新一条（前端三节点页面必须传 `node_id`） |
+| GET | `/api/telemetry/series?node_id=<node_id>&hours=24` | 当前用户指定节点在最近 `hours` 小时内的历史遥测，按 `ts_ms` 升序返回数组；`hours` 范围 `1..720`，越界返回 `422`；未找到返回空数组 |
 
-遥测字段：`node_id`、`ts_ms`、`food_g`、`water_g`、`temp_c`、`humidity`、`illuminance`（光照，可空）、`pir_motion`（人体活动，可空）、`smoke_mv`（烟感 MQ-2 ADC 电压 mV，可空）、`smoke_alarm`（烟感设备侧报警布尔值，可空）、`sampling_mode`。
+遥测字段（`TelemetryOut`）：`id`、`node_id`、`ts_ms`、`food_g`、`water_g`、`temp_c`、`humidity`、`illuminance`（光照，单位 lux，可空）、`pir_motion`（人体/热源活动，可空）、`smoke_mv`（MQ-2 原始 ADC mV，未标定，可空）、`smoke_alarm`（旧设备/后端规则字段，可空）、`sampling_mode`。
 
-烟感异常约定：烟感节点上报 `smoke_alarm=true` 或 `smoke_mv >= smoke_mv_threshold`（默认 `1500` mV，可按用户设置修改）时，后台生成 `critical` 告警“烟雾异常”，并生成 `event_type=anomaly_smoke`、`category=anomaly` 的事件，关联当前用户第一路摄像头（无摄像头时仅生成告警），`cat_id=null`、`identity=uncertain`、`clip_path=null`，`meta` 包含 `source=smoke_sensor`、`node_id`、`smoke_mv`、`smoke_alarm`、`threshold_mv`；事件可在回放时间轴自动显示“烟雾异常”标记。同一烟感节点 60 秒内重复烟雾读数去重，不重复生成告警和事件。
+### 当前三节点字段映射（N5/N6）
+
+| 节点 | 板型 | 有效字段 | 语义/限制 |
+|---|---|---|---|
+| `env-01` | E53-IA1 | `temp_c`、`humidity`、`illuminance` | 温度 ℃、相对湿度 %RH、光照 lux；其余传感器字段为 null |
+| `pir-01` | E53-IS1 | `pir_motion` | PIR 人体/热源活动检测；**不是猫识别/猫在场/猫行为识别**；null 表示暂无有效数据 |
+| `smoke-01` | E53-SF1 | `smoke_mv` | **未经标定的 MQ-2 原始 ADC 读数（mV），不代表 ppm 或准确烟雾浓度**；当前固件不发送 `smoke_alarm`（通常为 null） |
+
+- 三节点 `food_g`、`water_g` 固定为 `null`；软件模拟称重为 `SIMULATED`，不是真实硬件称重，也不参与真实硬件低重量告警。
+- 节点列表 `GET /api/sensor-nodes` 返回 `node_id`、`name`、`location`、`online`、`last_seen_ts_ms`、`sampling_mode`、`updated_ts_ms`；前端必须区分节点在线状态（ONLINE/OFFLINE/UNKNOWN）与数据更新时间，离线节点保留最后有效数据时应标注旧数据（STALE），不得表述为实时数据。
+- MQTT 身份/字段隔离：Topic 节点段必须与 payload `node_id` 一致；缺失/非法 `node_id` 被拒绝；`env-*`/`pir-*`/`smoke-*` 按板型字段白名单入库，旧无前缀节点保持兼容。
+- 前端当前通过 5 秒 HTTP 轮询刷新节点列表与各节点 latest；WebSocket `/ws/events` 不推送遥测和节点在线状态。前端正式页面默认只使用真实 API（`REAL`），401/403/404/500/网络错误不得静默回退 Mock。
+
+烟感旧规则兼容约定：旧设备/模拟器上报显式 `smoke_alarm=true`，或 `smoke_mv >= smoke_mv_threshold`（默认 `1500` mV，可按用户设置修改）时，后台生成 `critical` 告警“烟雾异常”，并生成 `event_type=anomaly_smoke`、`category=anomaly` 的事件，关联当前用户第一路摄像头（无摄像头时仅生成告警），`cat_id=null`、`identity=uncertain`、`clip_path=null`，`meta` 包含 `source=smoke_sensor`、`node_id`、`smoke_mv`、`smoke_alarm`、`threshold_mv`；事件可在回放时间轴自动显示“烟雾异常”标记。同一烟感节点 60 秒内重复烟雾读数去重。该 1500 mV 阈值是未标定 ADC 电压的启发式策略，不代表已标定烟雾浓度；SF1 固件只发原始 `smoke_mv`，普通室内读数不触发该告警。
 
 ## 录像与回放
 
@@ -313,4 +326,4 @@ ROI 配置示例：
 - 前端开发服务器通过 Vite 代理访问 `/api` 与 `/ws`
 - 首版摄像头为 1 路；`hls_url` 由 MediaMTX 提供；第 2～3 路与 5 口交换机作为后续扩展
 - 告警仅在 Web 页面打开时通过 WebSocket 展示，不做手机 App、小程序或锁屏推送；环境阈值告警去重按“告警标题 + 传感器节点”区分，水盆倾倒告警去重按摄像头区分，避免多节点/多摄像头互相吞告警
-- 首版不做主机断电主动提醒（仅设备离线/网络断开检测）；烟雾传感器已纳入第一版（烟感遥测 `smoke_mv`/`smoke_alarm` → critical 告警“烟雾异常” + `anomaly_smoke` 回放标记）；漏水传感器首版不实现，保留扩展接口
+- 首版不做主机断电主动提醒（仅设备离线/网络断开检测）；烟感接入按上文约定：当前 SF1 仅上送未标定的 MQ-2 原始 ADC mV（不代表 ppm/准确烟雾浓度，固件不发送 `smoke_alarm`），后端旧显式 `smoke_alarm=true`/1500 mV 启发式规则仅作旧协议兼容且未标定；漏水传感器首版不实现，保留扩展接口
