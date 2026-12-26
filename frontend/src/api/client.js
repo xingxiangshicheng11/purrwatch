@@ -63,6 +63,13 @@ export const auth = {
     other.removeItem(TOKEN_KEY)
     other.removeItem(USER_KEY)
     other.removeItem(LOGIN_AT_KEY)
+    if (session.token === 'mock-offline') {
+      localStorage.setItem('pw_mock', '1')
+      sessionStorage.removeItem('pw_mock')
+    } else {
+      localStorage.removeItem('pw_mock')
+      sessionStorage.removeItem('pw_mock')
+    }
   },
   /** 最近一次登录时间（毫秒） */
   get loginAt() {
@@ -75,6 +82,7 @@ export const auth = {
       store.removeItem(TOKEN_KEY)
       store.removeItem(USER_KEY)
       store.removeItem(LOGIN_AT_KEY)
+      store.removeItem('pw_mock')
     }
   }
 }

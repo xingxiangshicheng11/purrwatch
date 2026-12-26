@@ -5,7 +5,6 @@ export const consoleShell = `
       <div class="brand">
         <div class="brand-text">
           <strong>PurrWatch</strong>
-          <span class="brand-sub">居家智能监测 · 管理端</span>
         </div>
         <button class="sidebar-toggle" id="sidebarToggle" aria-label="收起侧栏" title="收起 / 展开侧栏">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
@@ -23,12 +22,10 @@ export const consoleShell = `
             <p id="sideSystemDesc">MQTT · 摄像头 · 存储 在线</p>
           </div>
         </div>
-        <div class="sidebar-foot">
-          <span class="status-dot"></span>
-          <span>遥测每 10 秒同步 · 后端 8000</span>
-        </div>
       </div>
+      <div class="sidebar-resizer" id="sidebarResizer" title="拖动调整侧栏宽度（双击恢复默认）"></div>
     </aside>
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
     <div class="main-column">
       <header class="topbar">
@@ -43,7 +40,7 @@ export const consoleShell = `
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
             <i class="badge" id="bellBadge">0</i>
           </button>
-          <button class="avatar-btn" id="avatarBtn" title="猫档案">
+          <button class="avatar-btn" id="avatarBtn" title="个人中心">
             <img src="" alt="猫咪头像" id="topAvatar" />
           </button>
           <span class="pw-user" id="pwUser"></span>

@@ -22,7 +22,7 @@ function doLogin(username, pwd) {
     })
     .catch((err) => {
       if (err.name === 'NetworkError') {
-        error.value = '连不上后台（127.0.0.1:8000），确认服务已启动'
+        error.value = '连不上后台服务，确认后端已启动（默认 8000 端口）且页面是通过 Vite/Nginx 代理访问'
       } else if (err.name === 'AuthError') {
         error.value = '用户名或密码不正确'
       } else {
@@ -52,6 +52,19 @@ function loginDemo() {
   password.value = 'demo123456'
   remember.value = true
   doLogin('demo', 'demo123456')
+}
+
+function enterOfflineDemo() {
+  error.value = ''
+  localStorage.setItem('pw_mock', '1')
+  auth.save(
+    {
+      access_token: 'mock-offline',
+      user: { id: 0, username: '离线演示', role: 'demo', created_ts_ms: Date.now() }
+    },
+    true
+  )
+  router.replace({ name: 'console' })
 }
 </script>
 
@@ -160,6 +173,9 @@ function loginDemo() {
             </button>
           </form>
           <button class="login-demo" type="button" @click="loginDemo">用演示账号直接进入 →</button>
+          <button class="login-demo login-demo-offline" type="button" @click="enterOfflineDemo">
+            后端未启动？进入离线演示（内置 Mock，只读）
+          </button>
           <p class="login-hint">当前演示环境账号为 <code>demo</code>，密码 <code>demo123456</code></p>
         </div>
       </div>
@@ -446,6 +462,12 @@ function loginDemo() {
 
 .login-demo:hover {
   text-decoration: underline;
+}
+
+.login-demo-offline {
+  margin-top: 10px;
+  color: var(--ink-3);
+  font-weight: 500;
 }
 
 .login-hint {
