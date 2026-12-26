@@ -873,7 +873,7 @@ function sensorCardsHtml() {
     .map((card) => {
       const latest = state.sensorLatest[card.node_id] || null;
       const err = state.sensorErrors[card.node_id] || '';
-      const stale = card.status_code !== 'ONLINE' || Boolean(err);
+      const stale = card.status_code !== 'ONLINE' || Boolean(err) || Boolean(state.sensorError);
       const metrics = latest ? buildSensorSummary(card.kind, latest) : [];
       let body = '<div class="empty" style="padding:14px 0">暂无有效遥测数据</div>';
       if (latest) {
@@ -2513,13 +2513,17 @@ function renderNav() {
 }
 
 function renderPage() {
+  /* 401 跳转登录页时外壳可能已卸载，异步请求收尾不得再操作旧 DOM */
+  const pageTitleEl = $('#pageTitle');
+  const pageAreaEl = $('#pageArea');
+  if (!pageTitleEl || !pageAreaEl) return;
   const nav = NAV.find(n => n.id === state.page) || NAV[0];
-  $('#pageTitle').textContent = nav.title;
+  pageTitleEl.textContent = nav.title;
   try {
-    $('#pageArea').innerHTML = renderers[state.page]();
+    pageAreaEl.innerHTML = renderers[state.page]();
   } catch (err) {
     /* 单个页面渲染失败不拖垮整个外壳：外壳照常渲染，内容区给出错误信息 */
-    $('#pageArea').innerHTML = `<div class="page"><div class="err-bar"><strong>页面渲染出错</strong><span>${esc(err.message)}</span></div></div>`;
+    pageAreaEl.innerHTML = `<div class="page"><div class="err-bar"><strong>页面渲染出错</strong><span>${esc(err.message)}</span></div></div>`;
     console.error('[console] render ' + state.page, err);
   }
   renderNav();
@@ -2577,7 +2581,7 @@ const actions = {
     renderPage();
     if (state.page === 'sensors' && !isMockMode()) {
       ensureSensorPoller();
-      loadSensors();
+      if (sensorPoller && !sensorPoller.isInFlight()) sensorPoller.refresh();
       loadSensorSeries();
     }
   },
@@ -3521,7 +3525,7 @@ loadBackend();
 connectWs();
 if (state.page === 'sensors' && !isMockMode()) {
   ensureSensorPoller();
-  loadSensors();
+  if (sensorPoller && !sensorPoller.isInFlight()) sensorPoller.refresh();
   loadSensorSeries();
 }
 
