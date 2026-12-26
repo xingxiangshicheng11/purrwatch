@@ -158,8 +158,8 @@
 
 ## 9. 已知限制与后续建议
 
-1. **未进行浏览器端人工 E2E**：本次完成了 API/工具层单测、静态检查与生产构建，但未在浏览器中实际点击验证三节点页面、登录/登出、离线 Mock 与 401 跳转；建议启动 Vite + 后端后用 demo 账号补一次人工冒烟，重点检查三节点卡片、历史图切换、离线 Mock 只读提示与顶部模式徽标。
-2. **真实硬件状态**：本次未触碰、未重连、未重烧任何 BearPi 板；N6-E 收尾时真实节点已离线，因此本次回归未验证实板实时上报（属于运行环境限制，不是代码失败）。
+1. **浏览器端轻量 E2E 已完成**：已在隔离临时后端（`8100` + 临时 DB/存储）与临时 Vite（`5174`）环境下完成登录、三节点展示、历史/5 秒轮询、断连 STALE、离线 Mock、401 跳转与主页面回归，详见 `docs/experiments/n6-g-lightweight-e2e-report.md`；期间发现并修复 3 处前端问题（断连 STALE、进入页面重复轮询、401 卸载后渲染空引用），修复后前端单测/构建通过。
+2. **真实硬件状态**：本次未触碰、未重连、未重烧任何 BearPi 板；E2E 使用人工种子遥测，未验证实板实时上报与 MediaMTX 视频流（属于运行环境限制，不是代码失败）。
 3. **Mock 策略**：`MOCK` 仅用于登录页用户主动选择的只读离线演示；真实 API 的 401/403/404/500/网络错误均显式报错或保留旧数据（STALE），不会自动回退 Mock。三节点页在 `MOCK` 模式下不伪造真实遥测。
 4. **传感器语义**：PIR 不用于猫识别/猫在场判断；SF1 仅展示未标定原始 ADC mV，不代表 ppm/准确浓度，固件不上报 `smoke_alarm`；三节点 `food_g`/`water_g` 为 `null`，模拟称重仅作软件演示标识 `SIMULATED`。
 5. **既有风险**：Token 存于浏览器 localStorage（`pw_token`/`pw_user`/`pw_login` 等），存在 XSS 风险；生产环境需设置随机 `PURRWATCH_SECRET_KEY`；Vite 构建存在大于 500 kB 的 chunk 体积警告（需求侧未拆分，属于既有前端限制）。
@@ -179,5 +179,5 @@
 - [x] 前端 test/lint/format/build 通过
 - [x] 后端 pytest/ruff check/ruff format 通过
 - [x] 文档（README/deploy/frontend-guide/contracts）合并更新
-- [ ] 浏览器人工冒烟（建议 PR 前补做）
+- [x] 浏览器轻量 E2E 冒烟（隔离环境完成，见 `docs/experiments/n6-g-lightweight-e2e-report.md`；发现的问题已修复并复测）
 - [ ] push 与 PR 创建（等待用户授权）
