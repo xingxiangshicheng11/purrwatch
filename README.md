@@ -31,7 +31,7 @@ BearPi A/B/C（E53-IA1/IS1/SF1）
 
 - 三节点 `food_g`、`water_g` 固定为 `null`；软件模拟称重（`SIMULATED`）不属于真实硬件数据，前端不展示为真实重量。
 - SF1 蜂鸣器驱动默认 OFF；N5-H 已实板验证单次约 500ms 发声与自动关闭，但现有 SDK/驱动 PWM group 释放限制导致第一次 OFF 后第二次启动返回 `START_FAILED`，连续多次触发和发声期间主动 `BUZZER_OFF` 尚未通过实板验证；不得视为完整报警能力。
-- 早期 `firmware/esp32-s3-sensor/` 仅为项目书历史硬件骨架；当前实际硬件固件为 `firmware/bearpi-hm-nano2/`。
+- 早期 ESP32-S3 遗留骨架已按最终决策移除；正式硬件平台为三块 BearPi-HM Nano2，固件位于 `firmware/bearpi-hm-nano2/`。
 
 ## 主要功能
 
@@ -88,9 +88,11 @@ $env:PURRWATCH_MQTT_PORT = "1883"
 npm --prefix frontend run dev
 ```
 
-- 访问：<http://127.0.0.1:5173>（需先登录；开发服务器将 `/api`、`/ws` 代理到 `http://127.0.0.1:8000`）。
-- 真实数据模式显示三节点卡片、在线/离线、`REAL` 数据来源与采样时间；无数据/失败时显示空状态或错误提示，不回退 Mock。
-- 需要生产静态构建可执行 `npm --prefix frontend run build`；Docker 部署使用 `frontend/Dockerfile` 与 `deploy/nginx/nginx.conf`。
+- 访问：<http://127.0.0.1:5173>（换端口可加 `-- --port 5174`；手机连同一热点后用 `http://<笔记本IP>:5174/login` 访问）。
+- 前端使用 `Console.vue` + `prototype/console.js` 管理端架构，统一通过同源相对地址 `/api`、`/ws` 由 Vite/Nginx 代理到后端；页面操作说明见 [docs/frontend-guide.md](docs/frontend-guide.md)。
+- 默认 `REAL` 真实数据模式：三节点监测页分别请求 `env-01`/`pir-01`/`smoke-01`，显示在线状态、最新数据与按节点历史曲线；真实 API 失败时显示错误/旧数据（STALE），不会静默回退 Mock。
+- 登录页提供用户主动选择的离线演示模式（`MOCK`，只读内置样例），页面顶部明确标识 `MOCK`，仅用于无后端演示，不冒充真实硬件数据。
+- 生产静态构建可执行 `npm --prefix frontend run build`；Docker 部署使用 `frontend/Dockerfile` 与 `deploy/nginx/nginx.conf`。
 
 ### 4. 真实 BearPi 三节点联网
 
@@ -135,8 +137,8 @@ npm --prefix frontend run build
 
 ```text
 backend/      FastAPI 后端、MQTT 消费、SQLite 模型、规则/告警、测试
-frontend/     Vue3 管理端（登录、三节点真实数据、历史曲线、事件/设备页面）
-firmware/     bearpi-hm-nano2 当前实际固件；esp32-s3-sensor 为历史骨架
+frontend/     Vue3 管理端（Console/prototype 架构，含登录、三节点真实数据、历史、事件/设备/设置页面）
+firmware/     bearpi-hm-nano2 当前实际固件（ESP32-S3 遗留骨架已移除）
 deploy/       Mosquitto/MediaMTX/Nginx/Compose 与演示脚本（使用说明见 deploy/README.md）
 docs/         contracts/（契约）、experiments/（N5/N6 报告与截图）、hardware/、datasets/、prototype/
 simulator/    MQTT 传感器/虚拟设备/AI 事件模拟器与测试
@@ -151,7 +153,7 @@ data/         运行时 SQLite 数据库目录（已忽略）
 - **实板语义**：PIR 不是猫识别/猫在场检测；SF1 仅为未标定的 MQ-2 原始 ADC mV，后端既有 1500 mV 阈值只是未标定启发式，不代表浓度/标定；禁止将普通 ADC 描述为准确烟雾浓度。
 - **称重**：`food_g`/`water_g` 对三块 BearPi 固定为 null；仅有软件模拟称重（`SIMULATED`），不作为真实重量、不触发真实低重量告警。
 - **蜂鸣器**：仅完成单次约 500ms 发声/自动关闭实板验证；PWM group 限制导致二次启动失败，重复触发与主动中途关闭未验证，不作为完整报警能力。
-- **前端**：三节点页面支持 `ONLINE`/`OFFLINE`/`STALE`/`REAL`/`SIMULATED` 区分；其他旧页面未全部提供同等粒度网络重试 UI；Token 存于浏览器 localStorage，存在 XSS 风险；生产需配置随机密钥；`frontend/src/mock/data.js` 为未引用遗留 Mock（正式页面不回退）；Vant 全局注册当前未使用。
+- **前端**：Console 架构包含三节点监测页，支持 `ONLINE`/`OFFLINE`/`UNKNOWN`/`STALE`/`REAL`/`MOCK`/`SIMULATED` 区分；真实 API 失败不回退 Mock，离线演示需用户主动选择且只读；Token 存于浏览器 `pw_token`/`pw_user`/`pw_login`（兼容旧键迁移），存在 XSS 风险；生产需配置随机密钥；`frontend/src/mock/data.js` 仅用于明确标识的 `MOCK` 离线演示。
 - **实时性**：遥测通过 5 秒 HTTP 轮询刷新，WebSocket 不推送遥测/节点在线状态；历史仅支持 `hours=1..720`，无任意时间范围/分页。
 - **设备/分支状态**：固件构建依赖 BearPi SDK/VMware 环境；当前功能分支基于旧 `main`，合并前需在授权下同步最新 `origin/main` 并解决冲突；N6-E 最终审查详见 `docs/experiments/n6-e-final-delivery-report.md`。
-- **历史文档**：`docs/experiments/` 下 N5/N6 历史报告保留当时测试环境与数据口径；当前统一术语与最终回归结果以本 README、`docs/contracts/` 和 N6-E 报告为准。
+- **历史文档**：`docs/experiments/` 下 N5/N6 历史报告保留当时测试环境与数据口径；当前统一术语、集成结果与最终回归以本 README、`docs/contracts/` 和 N6-E/N6-G 报告为准。

@@ -10,10 +10,11 @@
 |---|---|---|
 | POST | `/api/auth/register` | 用户自助注册，body: `{"username": "alice", "password": "pass123456"}`；用户名重复返回 409，返回 token 与用户信息 |
 | POST | `/api/auth/login` | 用户名密码登录，body 同上；失败返回 401 |
+| POST | `/api/auth/password` | 修改当前用户密码，body: `{"current_password": "旧密码", "new_password": "新密码"}`；旧密码错误返回 400，新密码长度 6～128 位不符合返回 422；修改成功后当前 Token 在有效期内仍可用，下次登录需使用新密码 |
 | GET | `/api/auth/me` | 获取当前登录用户信息 |
 
 - 登录响应：`{"access_token": "...", "token_type": "bearer", "user": {"id": 1, "username": "alice", "role": "user", "created_ts_ms": ...}}`
-- 请求认证：默认使用请求头 `Authorization: Bearer <token>`；WebSocket `/ws/events` 和录像/片段文件 URL 支持 `?token=<token>` 查询参数（方便浏览器 `<video>`/WebSocket 连接）。
+- 请求认证：默认使用请求头 `Authorization: Bearer <token>`；WebSocket `/ws/events`、录像/片段文件 URL 以及参考图读取 URL 支持 `?token=<token>` 查询参数（方便浏览器 `<img>`/`<video>`/WebSocket 连接）。
 - 默认演示账号：首次启动自动创建 `demo` / `demo123456`，原有演示数据（猫、摄像头、设备、事件、告警、录像、规则、设置）归属该账号。
 - 数据隔离：猫档案、摄像头、设备、传感器节点、事件、活动记录、告警、设置、ROI、录像/片段、自动规则、指令记录全部按当前用户隔离；普通用户不能查看或修改其他用户数据（越权访问返回 404）。
 - 用户角色字段 `role` 预留给后续管理员扩展；当前所有用户权限一致。
@@ -88,6 +89,8 @@
 | PUT / PATCH | `/api/cats/{cat_id}` | 编辑猫档案（名称、品种、年龄、体重等） |
 | DELETE | `/api/cats/{cat_id}` | 删除猫档案及其关联参考图记录 |
 | POST | `/api/cats/{cat_id}/reference-images` | 上传参考图片（`multipart/form-data`，字段 `files`，可多张）；保留给后续个体识别扩展，第一版不参与识别 |
+| GET | `/api/cats/{cat_id}/reference-images/{filename}` | 读取已上传的参考图片文件流；需登录且猫档案属于当前用户，支持 `?token=<token>`；仅允许读取已登记在 `reference_images` 中且位于该猫目录下的图片文件（jpg/jpeg/png/webp/gif），文件不存在、越权或路径非法返回 404 |
+| DELETE | `/api/cats/{cat_id}/reference-images/{filename}` | 删除单张参考图片（同时移除磁盘文件和 `reference_images` 记录并返回更新后的猫档案）；安全校验与 GET 相同，未登记或不存在返回 404 |
 | POST | `/api/cats/{cat_id}/register` | 特征注册预留接口：第一版固定返回 `status=deferred`，仅返回已存储的参考图数量，不触发识别 |
 
 新增/编辑请求示例：
@@ -217,7 +220,8 @@
 | PATCH | `/api/devices/{device_id}/authorization` | 设置自动控制授权，body: `{"authorized": true}` |
 | POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；MQTT 启用时发布控制指令并先返回 `pending`，收到回执后更新为 `success`/`failed`；MQTT 未启用时保持演示模式立即成功 |
 | GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录、执行回执与失败信息 |
-| PATCH | `/api/devices/{device_id}/limits` | 设置现有智能宠物设备操作限制，body 示例：`{"daily_operation_limit": 5, "single_feed_limit": 1}`；超限指令拒绝并返回失败原因 |
+| GET | `/api/devices/{device_id}/limits` | 查询设备操作限制及今日已执行次数 `used_today`（按北京时间当天统计 `pending` 和 `success` 指令） |
+| PATCH | `/api/devices/{device_id}/limits` | 设置现有智能宠物设备操作限制，body 示例：`{"daily_operation_limit": 5, "single_feed_limit": 1}`；返回包含 `used_today`；超限指令拒绝并返回失败原因 |
 | GET | `/api/auto-rules` | 自动控制规则列表 |
 | POST | `/api/auto-rules` | 新增自动控制规则 |
 | PATCH | `/api/auto-rules/{rule_id}` | 修改规则条件或启用/停用规则 |
@@ -281,10 +285,16 @@ ROI 配置示例：
   "zones": {
     "food": [0.1, 0.45, 0.35, 0.4],
     "water": [0.55, 0.45, 0.35, 0.4],
-    "forbidden": []
+    "forbidden": [[0.05, 0.05, 0.2, 0.2], [0.72, 0.1, 0.2, 0.25]]
   }
 }
 ```
+
+ROI 结构约定（前后端与 AI 统一）：
+
+- `food`、`water`：单个归一化矩形 `[x, y, w, h]`，坐标范围 0～1；
+- `forbidden`：多个归一化矩形组成的数组 `[[x, y, w, h], ...]`，可以为空数组；AI 判断目标锚点命中任意一个禁区矩形即视为进入禁区；
+- 前端按此结构保存多个禁区矩形，AI 端按“任一禁区命中”处理，不能把 `forbidden` 当成单个矩形解析。
 
 ## WebSocket
 

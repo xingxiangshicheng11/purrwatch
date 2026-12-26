@@ -1,0 +1,287 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>登录 · PurrWatch 居家智能监测</title>
+<style>
+  :root {
+    --bg: #FBFCFE;
+    --surface: #FFFFFF;
+    --surface-soft: #F6F9FC;
+    --line: #E6EDF5;
+    --line-strong: #CFDCEB;
+    --ink: #1B2B3D;
+    --ink-2: #5A7086;
+    --ink-3: #8FA3B8;
+    --orange: #2B82C9;
+    --orange-deep: #1A68AA;
+    --rose: #E06C7A;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; padding: 0; }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+  svg { display: block; }
+  [hidden] { display: none !important; }
+
+  .login-screen { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; padding: 28px; }
+  .login-layout {
+    width: 100%; max-width: 1020px; min-height: 540px;
+    display: grid; grid-template-columns: 1fr 1fr;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 16px; overflow: hidden;
+    box-shadow: 0 12px 40px rgba(27, 43, 61, .06);
+  }
+  .login-aside {
+    position: relative; overflow: hidden; background: #F4F9FD;
+    border-right: 1px solid var(--line);
+    padding: 36px 34px 30px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .login-aside::before {
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(circle at 58% 42%, rgba(255,255,255,.95) 0%, rgba(228,241,252,.35) 48%, transparent 76%);
+    pointer-events: none;
+  }
+  .login-scene { position: relative; z-index: 1; flex: 1; display: flex; align-items: center; justify-content: center; gap: 26px; padding: 20px 0; }
+  .login-window { width: min(300px, 62%); height: auto; flex: 0 1 300px; }
+  .lw-sun { animation: sunDrift 9s ease-in-out infinite; }
+  .lw-beam { animation: beamBreathe 9s ease-in-out infinite; }
+  .lw-tail { transform-origin: 204px 278px; animation: tailSway 4s ease-in-out infinite; }
+  @keyframes sunDrift { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-30px, 18px); } }
+  @keyframes beamBreathe { 0%, 100% { opacity: .65; } 50% { opacity: 1; } }
+  @keyframes tailSway { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-7deg); } }
+
+  .login-day { position: relative; display: flex; flex-direction: column; gap: 46px; padding-left: 24px; }
+  .login-day::before { content: ""; position: absolute; left: 7px; top: 12px; bottom: 12px; width: 1px; background: var(--line-strong); }
+  .login-day-row { display: flex; align-items: center; gap: 11px; font-size: 14px; color: var(--ink-3); position: relative; }
+  .login-day-row .num { font-size: 17px; color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  .login-day-row > span:last-child { writing-mode: vertical-rl; letter-spacing: .22em; font-size: 13px; }
+  .login-day-dot { position: absolute; left: -21px; top: 50%; transform: translateY(-50%); width: 9px; height: 9px; border-radius: 50%; background: var(--line-strong); border: 2px solid #F4F9FD; }
+  .login-day-row:nth-child(2) .login-day-dot { animation: dotCycle 2.8s ease-in-out infinite; }
+  @keyframes dotCycle {
+    0%, 100% { background: var(--line-strong); box-shadow: none; }
+    50% { background: var(--orange); box-shadow: 0 0 0 4px rgba(43,130,201,.16); }
+  }
+
+  .login-panel { display: grid; place-items: center; padding: 40px; }
+  .login-card { width: 100%; max-width: 320px; }
+  .login-card h2 { margin: 0 0 4px; font-size: 24px; font-weight: 700; letter-spacing: .01em; }
+  .login-sub { margin: 0 0 26px; font-size: 12px; color: var(--ink-3); }
+  .login-field { margin-bottom: 16px; }
+  .login-field label { display: block; font-size: 12px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
+  .login-field input {
+    width: 100%; border: 1px solid var(--line-strong); border-radius: 8px;
+    padding: 10px 12px; background: var(--surface-soft); outline: none;
+    font-size: 13px; transition: .16s;
+  }
+  .login-field input:focus { border-color: var(--orange); background: #fff; }
+  .login-remember { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink-2); margin-bottom: 18px; cursor: pointer; }
+  .login-remember input { accent-color: var(--orange); }
+  .login-error { margin: -6px 0 14px; font-size: 12px; color: var(--rose); }
+  .login-submit {
+    width: 100%; padding: 11px; border-radius: 8px;
+    background: var(--orange); color: #fff; font-size: 14px; font-weight: 600;
+    letter-spacing: .04em; transition: .16s;
+  }
+  .login-submit:hover { background: var(--orange-deep); }
+  .login-submit:disabled { opacity: .62; cursor: default; }
+  .login-demo { display: block; margin: 18px auto 0; font-size: 12px; color: var(--orange-deep); font-weight: 600; }
+  .login-demo:hover { text-decoration: underline; }
+  .login-hint { margin: 14px 0 0; font-size: 11px; line-height: 1.7; color: var(--ink-3); text-align: center; }
+  .login-hint code { font-family: inherit; color: var(--ink-2); }
+
+  @media (max-width: 860px) {
+    .login-screen { padding: 18px; align-items: start; }
+    .login-layout { grid-template-columns: 1fr; min-height: 0; max-width: 420px; margin: 24px auto; }
+    .login-aside { display: none; }
+    .login-panel { padding: 30px 26px 26px; }
+  }
+</style>
+</head>
+<body>
+  <div class="login-screen">
+    <div class="login-layout">
+      <div class="login-aside">
+        <div class="login-scene" aria-hidden="true">
+          <svg class="login-window" viewBox="0 0 260 320" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="lwSky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#DCECFB"/>
+                <stop offset="1" stop-color="#F5FAFE"/>
+              </linearGradient>
+              <linearGradient id="lwBeam" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#FFFFFF" stop-opacity=".9"/>
+                <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+              </linearGradient>
+              <clipPath id="lwClip"><path d="M26 282V132a104 104 0 0 1 208 0v150Z"/></clipPath>
+            </defs>
+            <g clip-path="url(#lwClip)">
+              <path d="M26 282V132a104 104 0 0 1 208 0v150Z" fill="url(#lwSky)"/>
+              <circle class="lw-sun" cx="176" cy="96" r="24" fill="#FFFFFF" fill-opacity=".92"/>
+              <path class="lw-beam" d="M96 28h88L126 282H42Z" fill="url(#lwBeam)"/>
+              <path d="M26 246h42v-22h30v22h34v-32h38v32h64v36H26Z" fill="#E4EEF8"/>
+              <path d="M62 74c8-7 18-7 26 0 7-5 15-5 22 0" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity=".75"/>
+              <path d="M130 28v254M26 178h208" stroke="#CFDCEB" stroke-width="1.2"/>
+            </g>
+            <path d="M26 282V132a104 104 0 0 1 208 0v150Z" stroke="#B5CBE0" stroke-width="1.6"/>
+            <rect x="14" y="282" width="232" height="9" rx="4.5" fill="#DCE8F3"/>
+            <path d="M14 292h232" stroke="#C6D8E9" stroke-width="1"/>
+            <path d="M56 282l3-19h24l3 19Z" fill="#CFE0EF"/>
+            <path d="M71 263c-2-14-11-20-16-25 12 0 19 7 19 19M71 263c3-13 11-18 17-21-2 12-8 18-17 21" fill="#A8D3C6"/>
+            <path class="lw-tail" d="M204 278c15-3 22-16 13-27" stroke="#7D9CB8" stroke-width="3" stroke-linecap="round"/>
+            <path d="M170 282c0-23 10-38 25-38s25 15 25 38Z" fill="#FFFFFF" stroke="#7D9CB8" stroke-width="1.5"/>
+            <circle cx="195" cy="238" r="16" fill="#FFFFFF" stroke="#7D9CB8" stroke-width="1.5"/>
+            <path d="M182 227l-2-13 11 7m17 6 2-13-11 7" fill="#FFFFFF" stroke="#7D9CB8" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M189 238h.01M201 238h.01" stroke="#5A7086" stroke-width="2" stroke-linecap="round"/>
+            <path d="M193 244c1.2 1.2 2.8 1.2 4 0" stroke="#5A7086" stroke-width="1.2" stroke-linecap="round"/>
+          </svg>
+          <div class="login-day">
+            <div class="login-day-row"><i class="login-day-dot"></i><span class="num">07:30</span><span>出粮</span></div>
+            <div class="login-day-row"><i class="login-day-dot"></i><span class="num">11:40</span><span>睡眠</span></div>
+            <div class="login-day-row"><i class="login-day-dot"></i><span class="num">18:30</span><span>晚餐</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="login-panel">
+        <div class="login-card">
+          <h2>登录</h2>
+          <p class="login-sub">登录后进入居家监测管理端</p>
+          <form id="loginForm" novalidate>
+            <div class="login-field">
+              <label for="loginAccount">手机号 / 邮箱</label>
+              <input id="loginAccount" type="text" placeholder="138 0000 0000" autocomplete="username" spellcheck="false" />
+            </div>
+            <div class="login-field">
+              <label for="loginPassword">密码</label>
+              <input id="loginPassword" type="password" placeholder="至少 6 位" autocomplete="current-password" />
+            </div>
+            <label class="login-remember"><input id="loginRemember" type="checkbox" checked /> 记住我</label>
+            <p class="login-error" id="loginError" hidden></p>
+            <button class="login-submit" id="loginSubmit" type="submit">登录</button>
+          </form>
+          <button class="login-demo" id="loginDemo" type="button">用演示账号直接进入 →</button>
+          <p class="login-hint">当前演示环境账号为 <code>demo</code>，密码 <code>demo123456</code></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  var API = 'http://127.0.0.1:8000';
+  var ACCOUNT = 'demo';
+  var PASSWORD = 'demo123456';
+
+  var form = document.getElementById('loginForm');
+  var account = document.getElementById('loginAccount');
+  var password = document.getElementById('loginPassword');
+  var remember = document.getElementById('loginRemember');
+  var submit = document.getElementById('loginSubmit');
+  var demoBtn = document.getElementById('loginDemo');
+  var errorEl = document.getElementById('loginError');
+
+  function showError(msg) {
+    errorEl.textContent = msg;
+    errorEl.hidden = !msg;
+  }
+
+  function saveSession(payload) {
+    var info = {
+      user: (payload.user && payload.user.username) || account.value.trim(),
+      token: payload.access_token,
+      tokenType: payload.token_type || 'bearer',
+      at: Date.now(),
+      mode: 'api'
+    };
+    var raw = JSON.stringify(info);
+    try {
+      if (remember.checked) {
+        localStorage.setItem('pw_login', raw);
+        sessionStorage.removeItem('pw_login');
+      } else {
+        sessionStorage.setItem('pw_login', raw);
+        localStorage.removeItem('pw_login');
+      }
+    } catch (e) {
+      localStorage.setItem('pw_login', raw);
+    }
+  }
+
+  function login(username, pwd) {
+    showError('');
+    submit.disabled = true;
+    submit.textContent = '登录中…';
+
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 8000);
+
+    return fetch(API + '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: username, password: pwd }),
+      signal: ctrl.signal
+    })
+      .then(function (res) {
+        clearTimeout(timer);
+        return res.json().catch(function () { return {}; }).then(function (body) {
+          return { ok: res.ok, status: res.status, body: body };
+        });
+      })
+      .then(function (r) {
+        if (!r.ok) {
+          showError(r.status === 401 ? '用户名或密码不正确' : '登录失败（HTTP ' + r.status + '），请稍后重试');
+          return;
+        }
+        if (!r.body || !r.body.access_token) {
+          showError('后台返回的数据里没有 token，检查后端版本');
+          return;
+        }
+        saveSession(r.body);
+        location.href = './index.html#home';
+      })
+      .catch(function (err) {
+        if (err && err.name === 'AbortError') {
+          showError('请求超时，后台没响应（127.0.0.1:8000）');
+        } else {
+          showError('连不上后台（127.0.0.1:8000），确认服务已启动');
+        }
+      })
+      .then(function () {
+        submit.disabled = false;
+        submit.textContent = '登录';
+      });
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var u = account.value.trim();
+    var p = password.value;
+    if (!u) { showError('请输入账号'); account.focus(); return; }
+    if (!p) { showError('请输入密码'); password.focus(); return; }
+    login(u, p);
+  });
+
+  demoBtn.addEventListener('click', function () {
+    account.value = ACCOUNT;
+    password.value = PASSWORD;
+    remember.checked = true;
+    login(ACCOUNT, PASSWORD);
+  });
+
+  account.focus();
+})();
+</script>
+</body>
+</html>

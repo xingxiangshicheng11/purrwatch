@@ -28,7 +28,7 @@
 
 ## 第 4 页 总体架构
 
-- 四层：感知层（BearPi-HM Nano 2 + E53-IA1/IS1/SF1 三节点；早期 ESP32-S3 骨架；摄像头）→ 传输层（MQTT + RTSP/HLS）→ 服务层（FastAPI + SQLite + AI 服务）→ 展示层（Vue3）
+- 四层：感知层（BearPi-HM Nano 2 + E53-IA1/IS1/SF1 三节点；早期 ESP32-S3 骨架已移除；摄像头）→ 传输层（MQTT + RTSP/HLS）→ 服务层（FastAPI + SQLite + AI 服务）→ 展示层（Vue3）
 - 关键设计：**所有数据走契约**（`docs/contracts/mqtt_topics.md`），前后端与硬件解耦
 - 视觉：一张分层架构图（用真实模块名：`backend/app`、`simulator/`、`frontend/src`、`deploy/`）
 

@@ -8,7 +8,7 @@ E53-IS1 PIR 用于感知监测区域内的人体/热源活动，是 PurrWatch �
 
 E53-SF1 的 MQ-2 当前仅按 ADC Channel 5 读取 `IoTAdcRead()` 返回的平均电压值（mV，非原始 ADC 码），作为未经标定的原始 ADC 读数上报（`smoke_mv`），不换算 ppm、不触发烟雾报警，也不发送 `smoke_alarm`。SF1 蜂鸣器默认 OFF；N5-H 实板验证已完成单次约 500ms 发声与自动关闭，但现有 SDK/驱动 PWM group 释放限制导致第一次 OFF 后第二次启动返回 `START_FAILED`，连续多次触发和发声期间主动 `BUZZER_OFF` 尚未通过实板验证，不能视为完整蜂鸣器报警能力。N3 ADC 读取链路已通过 N3-H / N3-O / N3-S1 / N3-T 系列 SDK 补丁修复，并在正式固件上完成普通室内环境实板采样（`beep=OFF`）；烟雾、PPM 标定及电气参数仍未验证。
 
-> `firmware/esp32-s3-sensor/` 是项目书早期硬件方案留下的 ESP32-S3 骨架，不是当前实际运行硬件。
+> 项目书早期硬件方案留下的 ESP32-S3 遗留骨架已按 N6-G 最终决策移除；当前实际运行硬件为三块 BearPi-HM Nano2。
 
 ## 硬件与接线
 

@@ -23,7 +23,14 @@
 - AI 进食场景（zone + 称重下降）融合出 eating 事件并带片段路径；
 - 进入禁区 → zone_intrusion 事件 + "进入禁区"告警；
 - 多猫同框 → 两条 identity=uncertain 的活动记录；
-- 异常事件上报 → 入库 + 对应告警。
+- 异常事件上报 → 入库 + 对应告警；
+- 未带 token 访问 → 401（多用户改造后的硬约束）；
+- 同 node_id + 同 ts_ms 重复遥测 → 只落一行（幂等）；
+- 烟感超阈值 → 1 条「烟雾异常」告警 + anomaly_smoke 事件（同节点 60 秒去重）；
+- tracking 推送 → 快照有框，停推 3 秒后 stale=true。
+
+前置条件除了 Broker 和后台，还要先登录（`helpers_api.login_client()`，默认演示账号 demo/demo123456），
+并且给要用的 node_id / camera_id 建记录，否则后台会静默丢弃消息。
 """
 
 import os
@@ -42,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ai_event_sim
 import sensor_sim
 import virtual_devices as vdev
+from helpers_api import ensure_camera, ensure_sensor_node, login_client, publish
 
 API_BASE = os.environ.get("PURRWATCH_API_BASE", "http://127.0.0.1:8000")
 MQTT_HOST = os.environ.get("PURRWATCH_MQTT_HOST", "127.0.0.1")
@@ -76,8 +84,12 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(scope="module")
 def api() -> httpx.Client:
-    with httpx.Client(base_url=API_BASE, timeout=5.0) as client:
+    """已登录的客户端：后台多用户改造后，所有接口都要 Bearer token。"""
+    client = login_client()
+    try:
         yield client
+    finally:
+        client.close()
 
 
 @pytest.fixture(autouse=True)
@@ -123,7 +135,7 @@ def _new_alerts(api: httpx.Client, before: set[int]) -> list[dict]:
 
 
 def test_sensor_telemetry_is_persisted(api: httpx.Client):
-    node_id = f"e2e-node-{uuid.uuid4().hex[:8]}"
+    node_id = ensure_sensor_node(api, f"e2e-node-{uuid.uuid4().hex[:8]}")
     sensor_sim.run_mqtt(MQTT_HOST, MQTT_PORT, node_id, count=2, interval=0.2, run_seconds=5)
 
     reading = _wait_until(
@@ -239,12 +251,9 @@ def test_failed_command_creates_alert(api: httpx.Client, baseline_alert_ids):
         thread.join(timeout=20)
 
 
-def _unique_camera(prefix: str = "e2e-cam") -> str:
-    return f"{prefix}-{uuid.uuid4().hex[:8]}"
-
-
 def test_ai_feeding_event_fused_from_zone_and_weight(api: httpx.Client):
-    camera_id = _unique_camera("e2e-feed")
+    # 固定 camera_id：后台没有删除摄像头接口，用唯一 id 会让演示库里堆一堆 e2e 摄像头
+    camera_id = ensure_camera(api, "e2e-feed-cam")
     ai_event_sim.run_scenario("feed", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id, step_delay=0.4)
 
     events = _wait_until(
@@ -261,7 +270,7 @@ def test_ai_feeding_event_fused_from_zone_and_weight(api: httpx.Client):
 
 
 def test_ai_forbidden_zone_creates_event_and_alert(api: httpx.Client, baseline_alert_ids):
-    camera_id = _unique_camera("e2e-forbid")
+    camera_id = ensure_camera(api, "e2e-forbid-cam")
     ai_event_sim.run_scenario("forbidden", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id, step_delay=0.4)
 
     events = _wait_until(
@@ -279,11 +288,20 @@ def test_ai_forbidden_zone_creates_event_and_alert(api: httpx.Client, baseline_a
 
 
 def test_ai_multi_cat_records_are_uncertain(api: httpx.Client):
-    camera_id = _unique_camera("e2e-multi")
+    camera_id = ensure_camera(api, "e2e-multi-cam")
+    started_ms = int(time.time() * 1000)
     ai_event_sim.run_scenario("multi-cat", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id, step_delay=0.4)
 
+    # 同一摄像头会被多次运行复用，只取本次写入的记录
     records = _wait_until(
-        lambda: api.get(f"/api/activity/records?camera_id={camera_id}").json(),
+        lambda: (
+            [
+                record
+                for record in api.get(f"/api/activity/records?camera_id={camera_id}").json()
+                if record["created_ts_ms"] >= started_ms
+            ]
+            or None
+        ),
         message="多猫同框没有写入活动记录",
     )
     assert len(records) == 2, f"两只猫应各有一条记录，实际 {records}"
@@ -294,7 +312,7 @@ def test_ai_multi_cat_records_are_uncertain(api: httpx.Client):
 
 
 def test_ai_anomaly_event_creates_alert(api: httpx.Client, baseline_alert_ids):
-    camera_id = _unique_camera("e2e-anom")
+    camera_id = ensure_camera(api, "e2e-anom-cam")
     ai_event_sim.run_scenario(
         "anomaly",
         host=MQTT_HOST,
@@ -316,3 +334,84 @@ def test_ai_anomaly_event_creates_alert(api: httpx.Client, baseline_alert_ids):
         message="异常事件没有生成告警",
     )
     assert any(camera_id in alert["message"] for alert in alerts)
+
+
+def test_unauthenticated_request_is_rejected():
+    """鉴权是这一版新增的硬约束：没 token 一律 401，健康检查除外。"""
+    assert httpx.get(f"{API_BASE}/health", timeout=5.0).status_code == 200
+    assert httpx.get(f"{API_BASE}/api/events", timeout=5.0).status_code == 401
+    assert httpx.get(f"{API_BASE}/api/devices", timeout=5.0).status_code == 401
+
+
+def test_duplicate_telemetry_is_idempotent(api: httpx.Client):
+    """同 node_id + 同 ts_ms 的重复遥测只落一行（契约要求幂等）。"""
+    node_id = ensure_sensor_node(api, f"e2e-dup-{uuid.uuid4().hex[:8]}")
+    ts_ms = int(time.time() * 1000)
+    payload = ai_event_sim.build_telemetry_payload(node_id, 380.0, 1250.0, ts_ms=ts_ms)
+    topic = f"pet/sensor/{node_id}/telemetry"
+    publish(MQTT_HOST, MQTT_PORT, topic, payload)
+    publish(MQTT_HOST, MQTT_PORT, topic, payload)
+
+    matched = _wait_until(
+        lambda: (
+            [
+                row
+                for row in api.get("/api/telemetry/series", params={"node_id": node_id, "hours": 1}).json()
+                if row["ts_ms"] == ts_ms
+            ]
+            or None
+        ),
+        message="重复遥测没有入库",
+    )
+    assert len(matched) == 1, f"同 ts 的遥测应只有一行，实际 {matched}"
+
+
+def test_smoke_threshold_creates_one_alert_and_event(api: httpx.Client, baseline_alert_ids):
+    """smoke_mv 超阈值 → critical「烟雾异常」+ anomaly_smoke 事件，且同节点 60 秒去重。"""
+    node_id = ensure_sensor_node(api, f"e2e-smoke-{uuid.uuid4().hex[:6]}")
+    before_events = {item["id"] for item in api.get("/api/events").json()}
+
+    ai_event_sim.run_scenario("smoke", host=MQTT_HOST, port=MQTT_PORT, node_id=node_id, step_delay=0.2)
+
+    alerts = _wait_until(
+        lambda: [a for a in _new_alerts(api, baseline_alert_ids) if a["title"] == "烟雾异常"],
+        message="烟感超阈值没有生成告警",
+    )
+    assert len(alerts) == 1, f"两帧烟感应被 60 秒去重成 1 条告警，实际 {len(alerts)}"
+    assert any(node_id in (alert["message"] or "") for alert in alerts)
+
+    events = _wait_until(
+        lambda: (
+            [
+                item
+                for item in api.get("/api/events").json()
+                if item["id"] not in before_events and item["event_type"] == "anomaly_smoke"
+            ]
+            or None
+        ),
+        message="烟感告警没有关联 anomaly_smoke 事件（回放时间轴要靠它标记）",
+    )
+    assert all(item["category"] == "anomaly" for item in events)
+
+
+def test_tracking_snapshot_then_stale(api: httpx.Client):
+    """tracking 只保留最新一帧，超过 3 秒没有新帧就 stale=true。"""
+    camera_id = ensure_camera(api, "e2e-track-cam")
+    ai_event_sim.run_scenario("tracking", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id, step_delay=0.2)
+
+    snapshot = _wait_until(
+        lambda: api.get(f"/api/cameras/{camera_id}/tracking").json()["detections"] or None,
+        message="tracking 快照里没有检测框",
+    )
+    assert len(snapshot) == 2, f"应有两路检测框，实际 {snapshot}"
+    for detection in snapshot:
+        assert detection["cat_id"] is None
+        assert detection["identity"] == "uncertain"
+        assert len(detection["bbox"]) == 4
+
+    stale = _wait_until(
+        lambda: api.get(f"/api/cameras/{camera_id}/tracking").json().get("stale") is True,
+        timeout=8.0,
+        message="停止推送 3 秒后 tracking 没有被标记为 stale",
+    )
+    assert stale
