@@ -171,7 +171,7 @@
 - 三节点 `food_g`、`water_g` 固定为 `null`；软件模拟称重为 `SIMULATED`，不是真实硬件称重，也不参与真实硬件低重量告警。
 - 节点列表 `GET /api/sensor-nodes` 返回 `node_id`、`name`、`location`、`online`、`last_seen_ts_ms`、`sampling_mode`、`updated_ts_ms`；前端必须区分节点在线状态（ONLINE/OFFLINE/UNKNOWN）与数据更新时间，离线节点保留最后有效数据时应标注旧数据（STALE），不得表述为实时数据。
 - MQTT 身份/字段隔离：Topic 节点段必须与 payload `node_id` 一致；缺失/非法 `node_id` 被拒绝；`env-*`/`pir-*`/`smoke-*` 按板型字段白名单入库，旧无前缀节点保持兼容。
-- 前端当前通过 5 秒 HTTP 轮询刷新节点列表与各节点 latest；WebSocket `/ws/events` 不推送遥测和节点在线状态。前端正式页面默认只使用真实 API（`REAL`），401/403/404/500/网络错误不得静默回退 Mock。
+- 前端当前通过 5 秒 HTTP 轮询刷新节点列表与各节点 latest；WebSocket `/ws/events` 也会推送 `type="telemetry"` 遥测和 `type="sensor_state"` 节点在线状态，前端可用轮询兜底。前端正式页面默认只使用真实 API（`REAL`），401/403/404/500/网络错误不得静默回退 Mock。
 
 烟感旧规则兼容约定：旧设备/模拟器上报显式 `smoke_alarm=true`，或 `smoke_mv >= smoke_mv_threshold`（默认 `1500` mV，可按用户设置修改）时，后台生成 `critical` 告警“烟雾异常”，并生成 `event_type=anomaly_smoke`、`category=anomaly` 的事件，关联当前用户第一路摄像头（无摄像头时仅生成告警），`cat_id=null`、`identity=uncertain`、`clip_path=null`，`meta` 包含 `source=smoke_sensor`、`node_id`、`smoke_mv`、`smoke_alarm`、`threshold_mv`；事件可在回放时间轴自动显示“烟雾异常”标记。同一烟感节点 60 秒内重复烟雾读数去重。该 1500 mV 阈值是未标定 ADC 电压的启发式策略，不代表已标定烟雾浓度；SF1 固件只发原始 `smoke_mv`，普通室内读数不触发该告警。
 
@@ -299,7 +299,7 @@ ROI 结构约定（前后端与 AI 统一）：
 ## WebSocket
 
 - 路径：`/ws/events?token=<token>`
-- 用途：向当前登录用户推送新事件、异常提醒、设备状态变化、摄像头状态变化（`type="camera_state"`，包含 `camera_id`、`status`、`online`、`last_seen_ts_ms`）和实时跟踪结果；未带有效 token 的连接会被拒绝，推送按用户隔离
+- 用途：向当前登录用户推送新事件、异常提醒、设备状态变化、摄像头状态变化（`type="camera_state"`，包含 `camera_id`、`status`、`online`、`last_seen_ts_ms`）、传感器遥测（`type="telemetry"`，包含 `node_id`、`ts_ms`、各测量字段与 `sampling_mode`）、传感器节点状态（`type="sensor_state"`，包含 `node_id`、`online`、`last_seen_ts_ms`、`sampling_mode`）和实时跟踪结果；未带有效 token 的连接会被拒绝，推送按用户隔离
 
 实时跟踪消息示例：
 
