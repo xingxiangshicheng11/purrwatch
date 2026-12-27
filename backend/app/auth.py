@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from .database import get_db
 from .models import User
-from .services.auth import decode_access_token
+from .services.auth import decode_access_token_claims
 
 
 def extract_request_token(request: Request) -> str | None:
@@ -19,10 +19,14 @@ def extract_request_token(request: Request) -> str | None:
 def get_user_from_token(db: Session, token: str | None) -> User | None:
     if not token:
         return None
-    user_id = decode_access_token(token)
-    if user_id is None:
+    claims = decode_access_token_claims(token)
+    if claims is None:
         return None
-    return db.get(User, user_id)
+    user_id, token_version = claims
+    user = db.get(User, user_id)
+    if user is None or int(user.token_version or 0) != token_version:
+        return None
+    return user
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:

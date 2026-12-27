@@ -46,10 +46,11 @@ def _sign(body: str) -> str:
     return _b64encode(signature)
 
 
-def create_access_token(user_id: int, now_ms: int | None = None) -> str:
+def create_access_token(user_id: int, now_ms: int | None = None, token_version: int = 0) -> str:
     issued_ms = int(now_ms if now_ms is not None else time.time() * 1000)
     payload: dict[str, Any] = {
         "sub": user_id,
+        "ver": int(token_version),
         "iat": issued_ms,
         "exp": issued_ms + settings.auth_token_ttl_s * 1000,
     }
@@ -57,7 +58,7 @@ def create_access_token(user_id: int, now_ms: int | None = None) -> str:
     return f"{body}.{_sign(body)}"
 
 
-def decode_access_token(token: str, now_ms: int | None = None) -> int | None:
+def decode_access_token_claims(token: str, now_ms: int | None = None) -> tuple[int, int] | None:
     try:
         body, signature = token.split(".", 1)
     except ValueError:
@@ -71,6 +72,12 @@ def decode_access_token(token: str, now_ms: int | None = None) -> int | None:
     now = int(now_ms if now_ms is not None else time.time() * 1000)
     exp = payload.get("exp")
     sub = payload.get("sub")
-    if not isinstance(exp, int) or exp < now or not isinstance(sub, int):
+    ver = payload.get("ver", 0)
+    if not isinstance(exp, int) or exp < now or not isinstance(sub, int) or not isinstance(ver, int):
         return None
-    return sub
+    return sub, ver
+
+
+def decode_access_token(token: str, now_ms: int | None = None) -> int | None:
+    claims = decode_access_token_claims(token, now_ms=now_ms)
+    return None if claims is None else claims[0]

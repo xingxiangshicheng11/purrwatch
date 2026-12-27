@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 def _to_token_out(user: User) -> TokenOut:
     return TokenOut(
-        access_token=create_access_token(user.id),
+        access_token=create_access_token(user.id, token_version=int(user.token_version or 0)),
         token_type="bearer",
         user=UserOut(
             id=user.id,
@@ -70,6 +70,7 @@ def change_password(
     if not verify_password(payload.current_password, current_user.password_hash):
         raise HTTPException(status_code=400, detail="current password is incorrect")
     current_user.password_hash = hash_password(payload.new_password)
+    current_user.token_version = int(current_user.token_version or 0) + 1
     db.commit()
     return PasswordChangeOut()
 

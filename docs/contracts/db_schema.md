@@ -12,6 +12,7 @@
 | username | TEXT UNIQUE | 登录用户名 |
 | password_hash | TEXT | 加盐密码哈希（PBKDF2-SHA256） |
 | role | TEXT | 角色，默认 `user`（预留给后续管理员扩展） |
+| token_version | INTEGER | Token 版本号，默认 0；修改密码时递增，使旧 Token 立即失效 |
 | created_ts_ms | INTEGER | 创建时间 |
 
 默认演示账号：`demo` / `demo123456`。

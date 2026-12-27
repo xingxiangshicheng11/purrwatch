@@ -49,9 +49,11 @@ def test_change_password_validates_and_updates_login(client):
     )
     assert changed.status_code == 200
     assert changed.json()["status"] == "ok"
-    assert client.get("/api/auth/me", headers=headers).status_code == 200
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
 
     old_login = client.post("/api/auth/login", json={"username": username, "password": old_password})
     assert old_login.status_code == 401
     new_login = client.post("/api/auth/login", json={"username": username, "password": new_password})
     assert new_login.status_code == 200
+    new_headers = {"Authorization": f"Bearer {new_login.json()['access_token']}"}
+    assert client.get("/api/auth/me", headers=new_headers).status_code == 200

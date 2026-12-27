@@ -10,7 +10,7 @@
 |---|---|---|
 | POST | `/api/auth/register` | 用户自助注册，body: `{"username": "alice", "password": "pass123456"}`；用户名重复返回 409，返回 token 与用户信息 |
 | POST | `/api/auth/login` | 用户名密码登录，body 同上；失败返回 401 |
-| POST | `/api/auth/password` | 修改当前用户密码，body: `{"current_password": "旧密码", "new_password": "新密码"}`；旧密码错误返回 400，新密码长度 6～128 位不符合返回 422；修改成功后当前 Token 在有效期内仍可用，下次登录需使用新密码 |
+| POST | `/api/auth/password` | 修改当前用户密码，body: `{"current_password": "旧密码", "new_password": "新密码"}`；旧密码错误返回 400，新密码长度 6～128 位不符合返回 422；修改成功后该用户此前签发的 Token 立即失效，需重新登录，登录后使用新密码 |
 | GET | `/api/auth/me` | 获取当前登录用户信息 |
 
 - 登录响应：`{"access_token": "...", "token_type": "bearer", "user": {"id": 1, "username": "alice", "role": "user", "created_ts_ms": ...}}`
