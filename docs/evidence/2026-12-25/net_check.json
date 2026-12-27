@@ -1,0 +1,38 @@
+{
+  "port": 1883,
+  "checks": [
+    {
+      "name": "broker 存活（127.0.0.1）",
+      "status": "pass",
+      "detail": "connected",
+      "fix": ""
+    },
+    {
+      "name": "Broker 对外开放（监听 0.0.0.0）",
+      "status": "pass",
+      "detail": "监听地址 ['0.0.0.0']",
+      "fix": ""
+    },
+    {
+      "name": "局域网 IP 连 1883（10.61.230.99）",
+      "status": "pass",
+      "detail": "connected",
+      "fix": ""
+    },
+    {
+      "name": "系统时间与 NTP 偏差（ntp.aliyun.com）",
+      "status": "pass",
+      "detail": "偏差 +0.073 秒，阈值 2.0 秒",
+      "fix": ""
+    }
+  ],
+  "local_ips": [
+    "10.61.230.99"
+  ],
+  "listening": [
+    "0.0.0.0"
+  ],
+  "target_ip": "10.61.230.99",
+  "ntp_offset_s": 0.073,
+  "w32time": "w32time 未运行/未配置（returncode 2147943462）"
+}

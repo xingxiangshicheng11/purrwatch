@@ -1,0 +1,129 @@
+{
+  "camera_id": "cam_bowls",
+  "segments": [
+    {
+      "file": "cam_bowls_20261224_123453.mp4",
+      "start_ts_ms": 1798086893127,
+      "duration_s": 30.0,
+      "size_mb": 2.51,
+      "bitrate_mbps": 0.703
+    },
+    {
+      "file": "cam_bowls_20261224_123523.mp4",
+      "start_ts_ms": 1798086923207,
+      "duration_s": 30.0,
+      "size_mb": 2.53,
+      "bitrate_mbps": 0.707
+    },
+    {
+      "file": "cam_bowls_20261224_123553.mp4",
+      "start_ts_ms": 1798086953207,
+      "duration_s": 30.0,
+      "size_mb": 2.51,
+      "bitrate_mbps": 0.702
+    },
+    {
+      "file": "cam_bowls_20261224_123623.mp4",
+      "start_ts_ms": 1798086983207,
+      "duration_s": 30.0,
+      "size_mb": 2.53,
+      "bitrate_mbps": 0.709
+    },
+    {
+      "file": "cam_bowls_20261225_095950.mp4",
+      "start_ts_ms": 1798163990174,
+      "duration_s": 10.0,
+      "size_mb": 0.83,
+      "bitrate_mbps": 0.697
+    },
+    {
+      "file": "cam_bowls_20261225_100000.mp4",
+      "start_ts_ms": 1798164000254,
+      "duration_s": 10.0,
+      "size_mb": 0.85,
+      "bitrate_mbps": 0.715
+    },
+    {
+      "file": "cam_bowls_20261225_100158.mp4",
+      "start_ts_ms": 1798164118481,
+      "duration_s": 10.0,
+      "size_mb": 0.83,
+      "bitrate_mbps": 0.697
+    },
+    {
+      "file": "cam_bowls_20261225_100208.mp4",
+      "start_ts_ms": 1798164128561,
+      "duration_s": 10.0,
+      "size_mb": 0.85,
+      "bitrate_mbps": 0.715
+    },
+    {
+      "file": "cam_bowls_20261225_160005.mp4",
+      "start_ts_ms": 1798185605728,
+      "duration_s": 20.0,
+      "size_mb": 1.68,
+      "bitrate_mbps": 0.704
+    },
+    {
+      "file": "cam_bowls_20261225_160033.mp4",
+      "start_ts_ms": 1798185633768,
+      "duration_s": 12.04,
+      "size_mb": 1.01,
+      "bitrate_mbps": 0.704
+    },
+    {
+      "file": "cam_bowls_20261225_160456.mp4",
+      "start_ts_ms": 1798185896399,
+      "duration_s": 40.0,
+      "size_mb": 3.36,
+      "bitrate_mbps": 0.704
+    },
+    {
+      "file": "cam_bowls_20261225_160543.mp4",
+      "start_ts_ms": 1798185943719,
+      "duration_s": 40.0,
+      "size_mb": 3.36,
+      "bitrate_mbps": 0.705
+    },
+    {
+      "file": "cam_bowls_20261225_160623.mp4",
+      "start_ts_ms": 1798185983719,
+      "duration_s": 32.76,
+      "size_mb": 2.76,
+      "bitrate_mbps": 0.708
+    },
+    {
+      "file": "cam_bowls_20261225_161948.mp4",
+      "start_ts_ms": 1798186788103,
+      "duration_s": 60.0,
+      "size_mb": 5.04,
+      "bitrate_mbps": 0.705
+    },
+    {
+      "file": "cam_bowls_20261225_162051.mp4",
+      "start_ts_ms": 1798186851103,
+      "duration_s": 60.0,
+      "size_mb": 5.04,
+      "bitrate_mbps": 0.704
+    },
+    {
+      "file": "cam_bowls_20261225_162151.mp4",
+      "start_ts_ms": 1798186911103,
+      "duration_s": 57.08,
+      "size_mb": 4.79,
+      "bitrate_mbps": 0.704
+    }
+  ],
+  "runs": 6,
+  "gaps": [],
+  "storage": {
+    "recordings_files": 16,
+    "recordings_mb": 40.49,
+    "clips_files": 2,
+    "clips_mb": 10.51
+  },
+  "avg_bitrate_mbps": 0.705,
+  "max_bitrate_mbps": 3.0,
+  "pass": true,
+  "problems": []
+}

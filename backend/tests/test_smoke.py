@@ -77,6 +77,21 @@ def test_telemetry(client):
 
 
 def test_recordings(client):
+    # 种子不再造录像（只登记 storage 下真实存在的分段），用例自己登记一条再查，
+    # 免得在没有录像文件的环境（CI）里依赖演示库状态。
+    start_ms = 1798086893127
+    created = client.post(
+        "/api/recordings",
+        json={
+            "camera_id": "cam_bowls",
+            "file_path": "storage/recordings/cam_bowls/2026-12-24/cam_bowls_20261224_123453.mp4",
+            "start_ts_ms": start_ms,
+            "end_ts_ms": start_ms + 30_000,
+            "size_mb": 2.51,
+        },
+    )
+    assert created.status_code == 201, created.text
+
     response = client.get("/api/recordings", params={"camera_id": "cam_bowls"})
     assert response.status_code == 200
     recordings = response.json()

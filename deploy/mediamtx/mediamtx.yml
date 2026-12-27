@@ -7,7 +7,8 @@
 #
 # 网页播放地址：http://127.0.0.1:8888/cam_bowls/index.m3u8
 #
-# 启动：mediamtx.exe -config deploy/mediamtx/mediamtx.yml
+# 启动：D:\cat\tools\mediamtx\mediamtx.exe deploy\mediamtx\mediamtx.yml
+# （v1.23 配置路径是位置参数，写成 -config xxx 只会打印 Usage 然后退出，8888 不会起来）
 #
 # 注意：hlsAlwaysRemux 必须有，否则没人打开网页时 MediaMTX 不会生成 HLS，
 # 后台取 m3u8 做"回放/实时"时会 404。

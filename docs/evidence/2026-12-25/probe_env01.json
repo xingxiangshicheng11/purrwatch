@@ -1,0 +1,18 @@
+{
+  "node": "env-01",
+  "duration_s": 20.4,
+  "expect": [
+    "illuminance",
+    "pir_motion"
+  ],
+  "pass": true,
+  "problems": [],
+  "frames": 20,
+  "statuses": 5,
+  "first_ts_ms": 1798187687258,
+  "last_ts_ms": 1798187706565,
+  "median_interval_ms": 1018,
+  "max_gap_ms": 1020,
+  "ts_regressions": 0,
+  "missing_fields": []
+}
