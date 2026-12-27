@@ -1,0 +1,29 @@
+{
+  "cat": {
+    "visibility": [
+      "unknown",
+      "visible",
+      "partial",
+      "heavy"
+    ],
+    "occluded_by": [
+      "unknown",
+      "none",
+      "cat_01",
+      "cat_02",
+      "cat_03",
+      "cat_04",
+      "cat_05",
+      "cat_06",
+      "cat_07",
+      "cat_08",
+      "other"
+    ]
+  },
+  "__widget_types__": {
+    "cat": {
+      "visibility": "combobox",
+      "occluded_by": "combobox"
+    }
+  }
+}

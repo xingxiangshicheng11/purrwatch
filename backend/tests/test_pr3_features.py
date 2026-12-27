@@ -86,7 +86,7 @@ def _zone_payload(
     }
 
 
-def test_shared_food_zone_generates_single_aggregate_event(shared_zone_env):
+def test_shared_food_zone_closes_activities_without_weight_event(shared_zone_env):
     camera_id, node_id, owner_id = shared_zone_env
     base = 1_700_000_000_000 + (uuid.uuid4().int % 100_000_000)
     t0 = base
@@ -123,18 +123,8 @@ def test_shared_food_zone_generates_single_aggregate_event(shared_zone_env):
         ingest.ingest_ai_zone(db, _zone_payload(camera_id, t1, "food", "enter", 2, "cat_b"))
         assert ingest.ingest_ai_zone(db, _zone_payload(camera_id, t2, "food", "leave", 1, "cat_a")) is None
         event = ingest.ingest_ai_zone(db, _zone_payload(camera_id, t3, "food", "leave", 2, "cat_b"))
-        assert event is not None
-        assert event.event_type == "suspected_eating"
-        assert event.category == "eating"
-        assert event.cat_id is None
-        assert event.identity == "uncertain"
-        assert event.weight_change_g == -20.0
-        assert event.start_ts_ms == t0
-        assert event.end_ts_ms == t3
-        assert event.meta["shared"] is True
-        assert event.meta["track_ids"] == [1, 2]
-        assert event.meta["duration_s"] == 30.0
-        assert db.query(Event).filter(Event.camera_id == camera_id).count() == 1
+        assert event is None
+        assert db.query(Event).filter(Event.camera_id == camera_id).count() == 0
 
         activities = (
             db.query(ActivityRecord).filter(ActivityRecord.camera_id == camera_id).order_by(ActivityRecord.id).all()
@@ -146,7 +136,7 @@ def test_shared_food_zone_generates_single_aggregate_event(shared_zone_env):
         assert [item.duration_s for item in activities] == [20.0, 20.0]
 
 
-def test_shared_water_zone_creates_single_tipped_event(shared_zone_env):
+def test_shared_water_zone_no_weight_tipped_event(shared_zone_env):
     camera_id, node_id, owner_id = shared_zone_env
     base = 1_700_100_000_000 + (uuid.uuid4().int % 100_000_000)
     t0 = base
@@ -183,17 +173,10 @@ def test_shared_water_zone_creates_single_tipped_event(shared_zone_env):
         ingest.ingest_ai_zone(db, _zone_payload(camera_id, t1, "water", "enter", 4, "cat_b"))
         assert ingest.ingest_ai_zone(db, _zone_payload(camera_id, t2, "water", "leave", 3, "cat_a")) is None
         event = ingest.ingest_ai_zone(db, _zone_payload(camera_id, t3, "water", "leave", 4, "cat_b"))
-        assert event is not None
-        assert event.event_type == "anomaly_bowl_tipped"
-        assert event.category == "anomaly"
-        assert event.cat_id is None
-        assert event.identity == "uncertain"
-        assert event.weight_change_g == -200.0
-        assert event.meta["shared"] is True
-        assert event.meta["track_ids"] == [3, 4]
-        assert db.query(Event).filter(Event.camera_id == camera_id).count() == 1
-        alert = db.query(Alert).filter(Alert.event_id == event.id, Alert.title == "疑似水盆倾倒").one()
-        assert alert.level == "critical"
+        assert event is None
+        assert db.query(Event).filter(Event.camera_id == camera_id).count() == 0
+        assert db.query(ActivityRecord).filter(ActivityRecord.camera_id == camera_id,
+                                              ActivityRecord.leave_ts_ms.isnot(None)).count() == 2
 
 
 def test_generic_ai_event_ignores_cat_identity(shared_zone_env):

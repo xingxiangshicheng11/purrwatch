@@ -114,7 +114,7 @@ def _zone_payload(camera_id: str, ts_ms: int, zone: str, state: str, track_id: i
     }
 
 
-def test_water_zone_bowl_tipped_fusion_and_activity_record(zone_env):
+def test_water_zone_no_weight_fusion_and_activity_record(zone_env):
     camera_id, node_id = zone_env
     now = int(time.time() * 1000)
     t1 = now + 30_000
@@ -130,27 +130,14 @@ def test_water_zone_bowl_tipped_fusion_and_activity_record(zone_env):
         assert activity.leave_ts_ms is None
 
         event = ingest.ingest_ai_zone(db, _zone_payload(camera_id, t2, "water", "leave"))
-        assert event is not None
-        assert event.event_type == "anomaly_bowl_tipped"
-        assert event.category == "anomaly"
-        assert event.weight_change_g == -150.0
-        assert event.cat_id is None
-        assert event.identity == "uncertain"
-        assert event.start_ts_ms == t1
-        assert event.end_ts_ms == t2
-
+        assert event is None
         db.refresh(activity)
         assert activity.leave_ts_ms == t2
         assert activity.duration_s == 30.0
-
-        alerts = db.query(Alert).filter(Alert.title == "疑似水盆倾倒", Alert.event_id == event.id).all()
-        assert len(alerts) == 1
-        assert alerts[0].level == "critical"
-        assert "150.0" in (alerts[0].message or "")
-        assert db.query(Event).filter(Event.camera_id == camera_id).count() == 1
+        assert db.query(Event).filter(Event.camera_id == camera_id).count() == 0
 
 
-def test_water_zone_normal_drinking_still_works(zone_env):
+def test_vision_drinking_event_is_only_source(zone_env):
     camera_id, node_id = zone_env
     now = int(time.time() * 1000)
     t1 = now + 90_000
@@ -159,11 +146,16 @@ def test_water_zone_normal_drinking_still_works(zone_env):
         _add_readings(db, node_id, t1, t2, 1200.0, 1170.0)
         ingest.ingest_ai_zone(db, _zone_payload(camera_id, t1, "water", "enter"))
         event = ingest.ingest_ai_zone(db, _zone_payload(camera_id, t2, "water", "leave"))
-        assert event is not None
+        assert event is None
+        payload = {"event_id": f"evt-{camera_id}", "camera_id": camera_id,
+                   "event_type": "suspected_drinking", "category": "drinking",
+                   "ts_ms": t2, "start_ts_ms": t1, "end_ts_ms": t2,
+                   "weight_change_g": -30, "confidence": 0.8}
+        event = ingest.ingest_ai_event(db, payload)
         assert event.event_type == "suspected_drinking"
-        assert event.category == "drinking"
-        assert event.weight_change_g == -30.0
-        assert db.query(Alert).filter(Alert.event_id == event.id).count() == 0
+        assert event.weight_change_g is None
+        assert ingest.ingest_ai_event(db, payload).id == event.id
+        assert db.query(Event).filter(Event.camera_id == camera_id).count() == 1
 
 
 def test_water_zone_small_drop_creates_no_event(zone_env):

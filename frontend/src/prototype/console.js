@@ -24,7 +24,6 @@ import {
   formatSmokeAlarm,
   getNodeDef,
   resolveLastActivityTs,
-  SIMULATED_WEIGHT_NOTICE,
   SMOKE_DISCLAIMER
 } from '../utils/sensors.js'
 
@@ -290,7 +289,7 @@ const NAV = [
   { id: 'replay', label: '回放与标记', icon: 'replay', title: '回放与标记' },
   { id: 'alerts', label: '事件与告警', icon: 'alert', title: '事件与告警' },
   { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' },
-  { id: 'env', label: '环境与盆重', icon: 'env', title: '环境与盆重' },
+  { id: 'env', label: '环境监测', icon: 'env', title: '环境监测' },
   { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' },
   { id: 'settings', label: '阈值与 ROI', icon: 'gear', title: '阈值与 ROI' },
   { id: 'profile', label: '个人中心', icon: 'user', title: '个人中心' }
@@ -305,17 +304,11 @@ const TYPE_COLOR = { '进食': '#2AA37E', '饮水': '#2B82C9', '异常': '#E06C7
 
 /* 录像分段与缺口：不再写死，由 GET /api/recordings 的片段按天算（见 daySegments / dayGaps） */
 
-/* 环境与盆重：温湿度（SHT31）+ 食盆/水盆称重平台，数值由 GET /api/telemetry 填 */
-const SIMULATED_WEIGHT_ENV_NOTICE = '食盆/水盆重量来自 bowls-01 模拟节点（SIMULATED，非真实硬件称重），仅用于界面演示，不代表实测称重，也不写入真实 BearPi 三节点。';
 const ENV_METRICS = {
   temp: { name: '客厅温度', unit: '°C', color: '#2B82C9', band: [18, 30], min: 12, max: 36,
     good: '阈值 18–30 °C', data: [] },
   humi: { name: '客厅湿度', unit: '%', color: '#4E86C4', band: [30, 70], min: 20, max: 85,
     good: '阈值 30–70 %', data: [] },
-  food: { name: '食盆重量（模拟）', unit: 'g', color: '#2AA37E', band: [80, 260], min: 0, max: 260,
-    good: '模拟称重 · 低粮阈值 80 g', data: [] },
-  water:{ name: '水盆重量（模拟）', unit: 'g', color: '#D89B32', band: [150, 1400], min: 1000, max: 1400,
-    good: '模拟称重 · 低水阈值 150 g', data: [] }
 };
 
 /* 设备：枚举对齐 mqtt_topics.md（无摄像头/传感器；摄像头与传感器单独显示）
@@ -330,8 +323,6 @@ const CMD_LABEL = { ok: '已确认', wait: '已发送', fail: '超时', reject: 
 const RULE_KIND = {
   temp: ['温度', '°C', 30, '持续 10 分钟'],
   humi: ['湿度', '%', 70, ''],
-  food: ['食盆重量', 'g', 80, ''],
-  water: ['水盆重量', 'g', 150, '']
 };
 const RULE_ACT = {
   ac_cool: ['空调制冷 26 °C', '需空调已授权'],
@@ -391,7 +382,7 @@ function limitsModal(d) {
 /* 阈值与 ROI（默认值对齐 contracts） */
 const THRESHOLDS = {
   temp_min: 18, temp_max: 30, humi_min: 30, humi_max: 70,
-  food_low: 80, water_low: 150, offline: 30, retention: 7, bitrate: 3.0, smoke: 1500
+  offline: 30, retention: 7, bitrate: 3.0, smoke: 1500
 };
 const ROI = {
   feeder: { x: 14, y: 66, w: 18, h: 22 },
@@ -426,10 +417,6 @@ const state = {
   envMetric: 'temp',
   envRange: 'today',
   envSeries: [],
-  envWeightSeries: [],
-  envWeightLatest: null,
-  envWeightError: '',
-  envWeightSeriesError: '',
   envSeriesRange: '',
   envSeriesLoading: false,
   envSeriesError: '',
@@ -609,7 +596,7 @@ function histRecords(date) {
     date, time: e.time, sec: e.sec,
     kind: e.type === '异常' ? 'alert' : e.type === '进食' ? 'eat' : 'water',
     cat: e.cat,
-    text: e.type === '异常' ? (e.title || '异常') : `疑似${e.type} · 重量 ${e.weight}`,
+    text: e.type === '异常' ? (e.title || '异常') : `疑似${e.type}`,
     sub: e.type === '异常' ? (e.tag || '') : (e.cat ? '已确认' : '身份不确定'),
     evId: e.id, bad: e.type === '异常'
   }));
@@ -666,7 +653,7 @@ function healthChip(key) {
 }
 
 /* ---------- 图表 ---------- */
-const METRIC_FIELD = { temp: 'temp_c', humi: 'humidity', food: 'food_g', water: 'water_g' };
+const METRIC_FIELD = { temp: 'temp_c', humi: 'humidity' };
 const ENV_RANGE_HOURS = { today: 24, '7d': 168, '30d': 720 };
 const ENV_TODAY_SLOTS = 1440; /* 今日按 1 分钟分桶，便于看到当前小时内趋势 */
 /* 按时间槽取监控数据：今天 1 分钟一格，7 天 / 30 天按天，没读数的格子留 null */
@@ -698,8 +685,7 @@ function goodText(key) {
   const th = state.thresholds || {};
   if (key === 'temp') return `阈值 ${th.temp_min}–${th.temp_max} °C`;
   if (key === 'humi') return `阈值 ${th.humi_min}–${th.humi_max} %`;
-  if (key === 'food') return `低粮阈值 ${th.food_low} g`;
-  return `低水阈值 ${th.water_low} g`;
+  return '';
 }
 function envLatest() {
   return isMockMode() ? state.latest || null : state.sensorLatest['env-01'] || null;
@@ -709,16 +695,10 @@ function envSmokeLatest() {
 }
 function envMetricSeries(metric, range) {
   if (isMockMode()) return metricSeries(metric, range, state.telemetry);
-  const rows = metric === 'food' || metric === 'water' ? state.envWeightSeries : state.envSeries;
+  const rows = state.envSeries;
   return metricSeries(metric, range, rows);
 }
-function envWeightLatest() {
-  return isMockMode() ? state.latest || null : state.envWeightLatest || null;
-}
-function envGoodText(key) {
-  if (!isMockMode() && (key === 'food' || key === 'water')) return `模拟称重（SIMULATED）· ${goodText(key)}`;
-  return goodText(key);
-}
+function envGoodText(key) { return goodText(key); }
 function metricLabels(range) {
   if (range === 'today') {
     return Array.from({ length: ENV_TODAY_SLOTS }, (_, i) => `${pad(Math.floor(i / 60))}:${pad(i % 60)}`);
@@ -735,7 +715,6 @@ function lineChart(metric, range) {
   if (!mock && state.envSeriesLoading && state.envSeriesRange !== range) {
     return '<div class="empty" style="padding:44px 0">加载历史数据中...</div>';
   }
-  const weightMetric = metric === 'food' || metric === 'water';
   const values = envMetricSeries(metric, range);
   const real = values.filter(v => v !== null);
   if (real.length < 2) {
@@ -743,9 +722,7 @@ function lineChart(metric, range) {
       ? (mock ? '这个区间只有 1 个读数，画不出趋势' : '这个区间只有 1 个时间点有读数，至少需要 2 个时间点才能画趋势')
       : (mock
           ? '后端还没有这一时段的遥测数据（/api/telemetry/series 返回空）'
-          : weightMetric
-            ? 'bowls-01 模拟称重节点在这一时段暂无数据（SIMULATED）'
-            : 'env-01 在这一时段暂无温湿度数据（/api/telemetry/series 返回空）');
+          : 'env-01 在这一时段暂无温湿度数据（/api/telemetry/series 返回空）');
     return `<div class="empty" style="padding:44px 0">${msg}</div>`;
   }
   return '<div class="chart-wrap" style="position:relative"><div id="envChart" style="width:100%;height:280px"></div></div>';
@@ -768,8 +745,7 @@ function renderEnvChart() {
   const lowHigh = {
     temp: [th.temp_min, th.temp_max],
     humi: [th.humi_min, th.humi_max],
-    food: [0, th.food_low],
-    water: [0, th.water_low]
+
   }[metric] || m.band;
   const decimals = metric === 'temp' ? 1 : 0;
   envChart.setOption(
@@ -874,7 +850,7 @@ function momentBody(date, evs, sec) {
             <span class="chip ${MARK_TYPES[near.type]}">${near.type}</span>
             <span class="chip chip-gray">猫 · 身份不确定</span></div>
           <p class="muted" style="margin:6px 0 0;font-size:12.5px;line-height:1.6">${esc(near.desc)}</p>
-          <div class="ev-meta" style="margin-top:8px"><span>重量 ${near.weight}</span><span>置信度 ${Math.round(near.conf * 100)}%</span>${near.clip ? `<button class="link-btn" data-action="event-clip" data-id="${near.id}">▶ ${esc(near.clip)}</button>` : '<span>无片段</span>'}</div>
+          <div class="ev-meta" style="margin-top:8px"><span>置信度 ${Math.round(near.conf * 100)}%</span>${near.clip ? `<button class="link-btn" data-action="event-clip" data-id="${near.id}">▶ ${esc(near.clip)}</button>` : '<span>无片段</span>'}</div>
         </article>`
       : `<div class="moment-empty"><strong>${t} 没有记录到事件</strong><p>画面继续往下走，出现异常时这里会自动换掉。</p></div>`;
   return `<div class="section-head"><div><h3>此刻 ${t}</h3></div>${headChip}</div>
@@ -1008,13 +984,10 @@ async function loadSensors({ signal, manual = false } = {}) {
   }
   if (manual) state.sensorRefreshing = true;
   if (!state.sensorUpdatedAt) state.sensorLoading = true;
-  const wantWeight = state.page === 'env';
   try {
     const nodeData = await apiGet('/api/sensor-nodes', { signal });
     const list = buildSensorCards(Array.isArray(nodeData) ? nodeData : []);
     const requests = list.map((node) => apiGet('/api/telemetry/latest?node_id=' + encodeURIComponent(node.node_id), { signal }));
-    const weightSignal = wantWeight ? apiGet('/api/telemetry/latest?node_id=bowls-01', { signal }) : null;
-    if (weightSignal) requests.push(weightSignal);
     const results = await Promise.allSettled(requests);
     if (signal?.aborted) return;
     const nextLatest = { ...state.sensorLatest };
@@ -1039,20 +1012,6 @@ async function loadSensors({ signal, manual = false } = {}) {
     state.sensorLatest = nextLatest;
     state.sensorErrors = nextErrors;
     state.lastActivityByNode = nextActivity;
-    if (weightSignal) {
-      const weightResult = results[list.length];
-      if (weightResult.status === 'fulfilled') {
-        state.envWeightLatest = weightResult.value;
-        state.envWeightError = '';
-      } else if (weightResult.reason?.name !== 'AbortError') {
-        if (weightResult.reason?.status === 404) {
-          state.envWeightLatest = null;
-          state.envWeightError = '';
-        } else {
-          state.envWeightError = weightResult.reason?.message || '模拟称重最新数据获取失败';
-        }
-      }
-    }
     state.sensorError = '';
     state.sensorUpdatedAt = Date.now();
     state.sensorLoading = false;
@@ -1132,10 +1091,8 @@ function ensureEnvData() {
 async function loadEnvSeries() {
   if (!authToken() || isMockMode()) {
     state.envSeries = [];
-    state.envWeightSeries = [];
     state.envSeriesRange = '';
     state.envSeriesError = '';
-    state.envWeightSeriesError = '';
     state.envSeriesLoading = false;
     return;
   }
@@ -1144,7 +1101,6 @@ async function loadEnvSeries() {
   const same = state.envSeriesRange === range;
   if (!same) {
     state.envSeries = [];
-    state.envWeightSeries = [];
     state.envSeriesRange = '';
   }
   if (envSeriesController) envSeriesController.abort();
@@ -1153,14 +1109,10 @@ async function loadEnvSeries() {
   const seq = ++envSeriesSeq;
   state.envSeriesLoading = true;
   state.envSeriesError = '';
-  state.envWeightSeriesError = '';
   if (state.page === 'env') renderPage();
   try {
-    const [envResult, weightResult] = await Promise.allSettled([
+    const [envResult] = await Promise.allSettled([
       apiGet(`/api/telemetry/series?node_id=env-01&hours=${encodeURIComponent(hours)}`, {
-        signal: controller.signal
-      }),
-      apiGet(`/api/telemetry/series?node_id=bowls-01&hours=${encodeURIComponent(hours)}`, {
         signal: controller.signal
       })
     ]);
@@ -1170,17 +1122,6 @@ async function loadEnvSeries() {
       state.envSeriesError = '';
     } else if (envResult.reason?.name !== 'AbortError') {
       state.envSeriesError = envResult.reason?.message || '历史数据加载失败，请稍后重试';
-    }
-    if (weightResult.status === 'fulfilled') {
-      state.envWeightSeries = Array.isArray(weightResult.value) ? weightResult.value : [];
-      state.envWeightSeriesError = '';
-    } else if (weightResult.reason?.name !== 'AbortError') {
-      if (weightResult.reason?.status === 404) {
-        state.envWeightSeries = [];
-        state.envWeightSeriesError = '';
-      } else {
-        state.envWeightSeriesError = weightResult.reason?.message || '模拟称重历史加载失败';
-      }
     }
     state.envSeriesRange = range;
     state.envSeriesUpdatedAt = Date.now();
@@ -1225,7 +1166,6 @@ renderers.sensors = () => {
         <div><h2>三节点监测 <span class="chip chip-amber">MOCK</span></h2><div class="sub">当前离线演示模式；真实数据需要登录后端并以 REAL 模式使用。</div></div>
       </div>
       <div class="card"><div class="empty" style="padding:36px 0">MOCK 离线演示模式不生成或展示 BearPi 三节点遥测；请启动后端并使用真实账号登录查看 env-01 / pir-01 / smoke-01 的 REAL 数据。</div></div>
-      <p class="faint" style="margin-top:12px">${esc(SIMULATED_WEIGHT_NOTICE)}</p>
     </div>`;
   }
   const options = state.sensorNodes.length
@@ -1262,7 +1202,6 @@ renderers.sensors = () => {
     </div>
     <div id="sensorErrorBanner">${sensorErrorBannerHtml()}</div>
     <div id="sensorCards" class="sensor-grid">${sensorCardsHtml()}</div>
-    <div class="sensor-sim-note">${esc(SIMULATED_WEIGHT_NOTICE)}</div>
     <section class="card" style="margin-top:16px">
       <div class="section-head" style="margin-bottom:10px">
         <div><h2 style="font-size:16px">${esc(getNodeDef(state.sensorSelected).name)}历史数据</h2><div class="sub">按 node_id 独立查询 /api/telemetry/series，不混合其他节点字段</div></div>
@@ -1292,9 +1231,6 @@ renderers.home = () => {
   const badCnt = sysKeys.filter(k => SYSTEM[k].ok === false).length;
   const naCnt = sysKeys.filter(k => SYSTEM[k].ok === null).length;
   const allOk = badCnt === 0;
-  const latest = state.latest || null;
-  const foodNow = latest && latest.food_g != null ? Math.round(latest.food_g) : null;
-  const waterNow = latest && latest.water_g != null ? Math.round(latest.water_g) : null;
   return `<div class="page">
     <section class="hero">
       <div class="hero-copy">
@@ -1302,8 +1238,8 @@ renderers.home = () => {
         <div class="hero-stats">
           <div class="hero-stat"><strong class="num">${todayEvs.length}</strong><span>事件</span></div>
           <div class="hero-stat"><strong class="num">${nUncertain}</strong><span>身份不确定</span></div>
-          <div class="hero-stat"><strong class="num">${foodNow === null ? '—' : foodNow}<small style="font-size:12px"> g</small></strong><span>食盆（模拟）</span></div>
-          <div class="hero-stat"><strong class="num">${waterNow === null ? '—' : waterNow}<small style="font-size:12px"> g</small></strong><span>水盆（模拟）</span></div>
+          <div class="hero-stat"><strong class="num">${nEat}</strong><span>疑似进食</span></div>
+          <div class="hero-stat"><strong class="num">${nWater}</strong><span>疑似饮水</span></div>
         </div>
         <div class="hero-chart">
           <div class="hero-chart-head"><b>今日进食 / 饮水</b><span>进食 ${nEat} · 饮水 ${nWater} · 异常 ${nAbn}</span></div>
@@ -1351,7 +1287,7 @@ renderers.home = () => {
           ${feed.length ? feed.map(e => `<button class="tl-item ${e.type === '进食' ? 'blue' : e.type === '饮水' ? 'blue' : 'rose'}" style="background:none;text-align:left;width:100%;padding:0 0 20px" data-action="open-event" data-id="${e.id}">
             <div class="tl-time num">${e.time} · ${e.type}${e.identity === '不确定' ? ' · 身份不确定' : ''}</div>
             <div class="tl-title" style="display:flex;gap:10px;align-items:center">${esc(e.desc.split('；')[0])}</div>
-            <div class="tl-desc">猫 · 身份不确定 · 重量 ${e.weight} · 置信度 ${Math.round(e.conf * 100)}%</div>
+            <div class="tl-desc">猫 · 身份不确定 · 置信度 ${Math.round(e.conf * 100)}%</div>
           </button>`).join('') : '<div class="empty">后端暂无事件记录（/api/events 返回 0 条）</div>'}
         </div></div>`)}
       </section>
@@ -1436,7 +1372,7 @@ renderers.live = () => {
           <div class="section-head"><div><h3>AI 实时播报</h3><div class="sub">${online ? s.state : '摄像头离线，事件流暂停'}</div></div><span class="chip ${online ? 'chip-sage' : 'chip-gray'}">${online ? '识别中' : '已暂停'}</span></div>
           <div class="scroll-y" style="max-height:300px">
           ${feed.map(e => `<div class="ai-feed-item"><span class="t num">${e.time}</span><p>${esc(e.title || e.type)} · 猫 · 身份不确定 · ${Math.round(e.conf * 100)}%
-            ${e.identity === '不确定' ? '<br><span class="faint" style="font-size:11px">身份不确定，仅记录整体重量</span>' : ''}</p></div>`).join('') || '<div class="empty" style="padding:12px 0">暂无事件</div>'}
+            ${e.identity === '不确定' ? '<br><span class="faint" style="font-size:11px">身份不确定，仅记录疑似行为</span>' : ''}</p></div>`).join('') || '<div class="empty" style="padding:12px 0">暂无事件</div>'}
           </div>
         </section>
       </div>
@@ -1738,7 +1674,7 @@ renderers.alerts = () => {
           <span class="alert-ico">${e.type === '进食' ? '🍚' : e.type === '饮水' ? '💧' : '⚠️'}</span>
           <h3>${esc(e.title || e.type)}</h3>
           ${e.identity === '不确定' ? '<span class="chip chip-amber">身份不确定</span>' : ''}
-          ${e.shared ? '<span class="chip chip-blue">共用容器 · 仅整体重量</span>' : ''}
+          ${e.shared ? '<span class="chip chip-blue">共用容器</span>' : ''}
           <span class="alert-time num">${e.time}${e.type === '异常' && !e.read ? ' · 未读' : ''}</span>
           <span class="chip ${MARK_TYPES[e.type]}">${e.type}</span>
           <div class="alert-actions">
@@ -1820,7 +1756,6 @@ function envNoticeHtml() {
   if (state.sensorError) errs.push(state.sensorError);
   if (state.sensorErrors['env-01']) errs.push(`env-01：${state.sensorErrors['env-01']}`);
   if (state.sensorErrors['smoke-01']) errs.push(`smoke-01：${state.sensorErrors['smoke-01']}`);
-  if (state.envWeightError) errs.push(`bowls-01（模拟称重）：${state.envWeightError}`);
   if (!errs.length) return '';
   return `<div class="sensor-error-banner"><strong>REAL 数据加载失败</strong><span>${esc(errs.join('；'))}（保留上次有效数据，不是实时数据）</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
 }
@@ -1828,29 +1763,23 @@ function envNoticeHtml() {
 function envKpisHtml() {
   const mock = isMockMode();
   const latest = envLatest();
-  const weightLatest = envWeightLatest();
   const th = state.thresholds || THRESHOLDS;
   const pick = key => {
-    const src = key === 'food_g' || key === 'water_g' ? weightLatest : latest;
+    const src = latest;
     return src && src[key] != null ? src[key] : null;
   };
   const pending = !mock && !latest && !state.sensorUpdatedAt && !state.sensorError;
   const kpiList = [
     ['temp', '🌡️', ENV_METRICS.temp, pick('temp_c'), '°C', v => (+v).toFixed(1)],
     ['humi', '💧', ENV_METRICS.humi, pick('humidity'), '%', v => Math.round(v)],
-    ['food', '🍚', ENV_METRICS.food, pick('food_g'), 'g', v => Math.round(v)],
-    ['water', '🥣', ENV_METRICS.water, pick('water_g'), 'g', v => Math.round(v)]
   ];
   const kpiBadge = (key, v) => {
     if (v === null) {
       if (pending) return ['加载中', 'chip-gray'];
-      if (!mock && (key === 'food' || key === 'water')) return ['模拟节点无数据', 'chip-gray'];
       return ['无读数', 'chip-gray'];
     }
     if (key === 'temp') return v > th.temp_max ? [`高于 ${th.temp_max} °C`, 'chip-rose'] : v < th.temp_min ? [`低于 ${th.temp_min} °C`, 'chip-blue'] : ['正常', 'chip-sage'];
     if (key === 'humi') return v > th.humi_max ? [`高于 ${th.humi_max} %`, 'chip-rose'] : v < th.humi_min ? [`低于 ${th.humi_min} %`, 'chip-blue'] : ['正常', 'chip-sage'];
-    if (key === 'food') return v < th.food_low ? [`低于 ${th.food_low} g`, 'chip-amber'] : ['正常', 'chip-sage'];
-    return v < th.water_low ? [`低于 ${th.water_low} g`, 'chip-amber'] : ['正常', 'chip-sage'];
   };
   return kpiList.map(([key, ico, metric, val, unit, fmt]) => {
     const badge = kpiBadge(key, val);
@@ -1882,12 +1811,6 @@ function envSmokeHtml() {
 
 function envTrendFootHtml() {
   const mock = isMockMode();
-  const metric = state.envMetric;
-  if (!mock && (metric === 'food' || metric === 'water')) {
-    const latest = envWeightLatest();
-    if (!latest) return state.envWeightError ? 'bowls-01 模拟称重最新数据加载失败' : '等待 bowls-01 模拟称重数据';
-    return `模拟称重最新读数 ${tsParts(latest.ts_ms).time} · 节点 bowls-01（SIMULATED）`;
-  }
   if (!mock) {
     const latest = envLatest();
     if (!latest) return state.sensorError ? 'env-01 最新数据加载失败' : '等待 env-01 实时数据';
@@ -1922,20 +1845,14 @@ renderers.env = () => {
   const ranges = [['today', '今日'], ['7d', '近 7 天'], ['30d', '近 30 天']];
   const th = state.thresholds || THRESHOLDS;
   const latest = envLatest();
-  const weightLatest = envWeightLatest();
   const smokeLatest = envSmokeLatest();
-  const realWeightMetric = !mock && (state.envMetric === 'food' || state.envMetric === 'water');
-  const seriesError = mock ? '' : realWeightMetric ? state.envWeightSeriesError : state.envSeriesError;
-  const dataSource = mock
-    ? 'Mock 样例'
-    : realWeightMetric
-      ? '模拟称重 /api/telemetry/series?node_id=bowls-01（SIMULATED）'
-      : '/api/telemetry/series?node_id=env-01';
-  /* 盆重与进食联动：用当天真实的进食 / 饮水事件，没有就空态 */
+  const seriesError = mock ? '' : state.envSeriesError;
+  const dataSource = mock ? 'Mock 样例' : '/api/telemetry/series?node_id=env-01';
+  /* 视觉进食记录：用当天真实的进食 / 饮水事件，没有就空态 */
   const todayEvs = dayEvents(TODAY);
   const eatEvs = todayEvs.filter(e => e.type !== '异常');
   const bowlRows = eatEvs.length
-    ? eatEvs.map(e => `<div class="tip-item"><span class="tip-emoji">${e.type === '进食' ? '🍚' : '🥣'}</span><div><strong>${e.time} ${e.type} · ${e.weight}</strong><p>${esc(e.desc)}${e.identity === '不确定' ? '（身份不确定，只记整体重量）' : ''}</p></div></div>`).join('')
+    ? eatEvs.map(e => `<div class="tip-item"><span class="tip-emoji">${e.type === '进食' ? '🍚' : '🥣'}</span><div><strong>${e.time} ${e.type}</strong><p>${esc(e.desc)}${e.identity === '不确定' ? '（身份不确定）' : ''}</p></div></div>`).join('')
     : '<div class="empty" style="padding:12px 0">今天没有进食 / 饮水事件记录</div>';
   /* 环境提示：只有超阈值才提示；真实模式下温湿度取 env-01，烟感取 smoke-01 */
   const envTips = [];
@@ -1943,17 +1860,13 @@ renderers.env = () => {
     if (latest.temp_c != null && (latest.temp_c > th.temp_max || latest.temp_c < th.temp_min)) envTips.push(`<div class="tip-item"><span class="tip-emoji">☀️</span><div><strong>客厅温度 ${(+latest.temp_c).toFixed(1)} °C</strong><p>超出 ${th.temp_min}–${th.temp_max} °C 阈值；持续越界才触发空调 / 加湿规则（需设备已授权）。</p></div></div>`);
     if (latest.humidity != null && (latest.humidity > th.humi_max || latest.humidity < th.humi_min)) envTips.push(`<div class="tip-item"><span class="tip-emoji">💧</span><div><strong>客厅湿度 ${Math.round(latest.humidity)} %</strong><p>超出 ${th.humi_min}–${th.humi_max} % 阈值。</p></div></div>`);
   }
-  if (weightLatest) {
-    if (weightLatest.food_g != null && weightLatest.food_g < th.food_low) envTips.push(`<div class="tip-item"><span class="tip-emoji">🍚</span><div><strong>食盆（模拟） ${Math.round(weightLatest.food_g)} g</strong><p>低于低粮阈值 ${th.food_low} g，只提示，不自动补粮。</p></div></div>`);
-    if (weightLatest.water_g != null && weightLatest.water_g < th.water_low) envTips.push(`<div class="tip-item"><span class="tip-emoji">🥣</span><div><strong>水盆（模拟） ${Math.round(weightLatest.water_g)} g</strong><p>低于低水阈值 ${th.water_low} g，只提示，不自动补水。</p></div></div>`);
-  }
   if (smokeLatest && (smokeLatest.smoke_alarm === true || (smokeLatest.smoke_mv != null && smokeLatest.smoke_mv >= th.smoke))) envTips.push(`<div class="tip-item"><span class="tip-emoji">🔔</span><div><strong>烟感 ${smokeLatest.smoke_mv != null ? Math.round(smokeLatest.smoke_mv) + ' mV' : '设备侧报警'}</strong><p>达到烟感阈值 ${th.smoke} mV，后台会生成 critical「烟雾异常」告警与 anomaly_smoke 回放标记，请人工确认现场。</p></div></div>`);
   const envTipHtml = envTips.length ? envTips.join('') : `<div class="empty" style="padding:12px 0">${latest ? (mock ? '最新读数在阈值内' : 'env-01 最新温湿度读数在阈值内') : (mock ? '后端暂无遥测读数' : '等待 env-01 实时数据')}</div>`;
   return `<div class="page">
     <div class="section-head">
       <div>
-        <h2>环境与盆重 <span class="chip ${mock ? 'chip-amber' : 'chip-blue'}">${mock ? 'MOCK' : 'REAL'}</span></h2>
-        <div class="sub">${mock ? '离线演示模式，显示内置样例数据。' : '温湿度按 node_id=env-01，烟感按 node_id=smoke-01；称重来自 bowls-01 模拟节点（SIMULATED），不写入真实三节点字段。'}</div>
+        <h2>环境监测 <span class="chip ${mock ? 'chip-amber' : 'chip-blue'}">${mock ? 'MOCK' : 'REAL'}</span></h2>
+        <div class="sub">${mock ? '离线演示模式，显示内置样例数据。' : '温湿度按 node_id=env-01，烟感按 node_id=smoke-01。'}</div>
       </div>
       <div class="row" style="gap:10px">
         <span class="faint" id="envUpdatedAt" style="font-size:11.5px">最近刷新：${state.sensorUpdatedAt ? fmtTs(state.sensorUpdatedAt) : '—'}</span>
@@ -1963,7 +1876,6 @@ renderers.env = () => {
     <div id="envSensorNotice">${envNoticeHtml()}</div>
     <div id="envKpis" class="env-kpis">${envKpisHtml()}</div>
     <div id="envSmoke">${envSmokeHtml()}</div>
-    <p class="sensor-sim-note">${esc(SIMULATED_WEIGHT_ENV_NOTICE)}</p>
     <section class="card card-focus" style="margin-top:14px">
       <div class="section-head"><div><h2>${m.name}趋势</h2><div class="sub">${envGoodText(state.envMetric)} · 数据来自 ${dataSource} · 鼠标移到曲线上看具体数值</div></div>
         <div class="tabs">${ranges.map(([k, v]) => `<button class="${state.envRange === k ? 'active' : ''}" data-action="env-range" data-range="${k}">${v}</button>`).join('')}</div>
@@ -1971,14 +1883,13 @@ renderers.env = () => {
       ${seriesError ? `<div class="sensor-note danger" style="margin-bottom:10px">历史数据加载失败：${esc(seriesError)} <button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>` : ''}
       ${lineChart(state.envMetric, state.envRange)}
       <div class="row wrap" style="gap:16px;margin-top:12px;font-size:11.5px;color:var(--ink-2)">
-        <span><i class="dot" style="background:${m.color}"></i> ${realWeightMetric ? '模拟称重曲线（SIMULATED）' : '实测曲线'}</span>
+        <span><i class="dot" style="background:${m.color}"></i> 实测曲线</span>
         <span><i class="dot" style="background:${m.color};opacity:.25"></i> 阈值区间（可在「阈值与 ROI」改）</span>
         <span id="envTrendFoot" style="margin-left:auto">${envTrendFootHtml()}</span>
       </div>
     </section>
     <div class="stack" style="gap:0">
-      ${fold('env-bowl', '盆重与进食联动', eatEvs.length ? `今日 ${eatEvs.filter(e => e.type === '进食').length} 次进食 · ${eatEvs.filter(e => e.type === '饮水').length} 次饮水` : '今日暂无记录', `${bowlRows}
-        <div class="tip-item"><span class="tip-emoji">⚖️</span><div><strong>称重平台</strong><p>${mock ? '盆放在称重平台上，扣掉盆自重后得到净重量；不做专用盆，用户现有容器即可。多猫共用一个盆时只记整体重量，不分摊到单只猫。' : '真实 BearPi 三节点不含称重硬件；当前食盆/水盆重量来自 bowls-01 模拟节点（SIMULATED），仅用于界面演示，不代表实测称重。'}</p></div></div>`)}
+      ${fold('env-bowl', '疑似进食与饮水', eatEvs.length ? `今日 ${eatEvs.length} 条疑似记录` : '今日暂无记录', bowlRows)}
       ${fold('env-tips', '环境提示', envTips.length ? `${envTips.length} 条` : '无', envTipHtml)}
     </div>
   </div>`;
@@ -2038,13 +1949,11 @@ renderers.settings = () => {
 
     <div class="grid-2" style="grid-template-columns:1.15fr 1fr">
       <section>
-        <div class="section-head"><h3>环境与盆重阈值</h3></div>
+        <div class="section-head"><h3>环境监测阈值</h3></div>
         ${row('temp_min', '温度下限', '低于此值提示偏冷，不自动开取暖', '°C', 5, 30)}
         ${row('temp_max', '温度上限', '超过并持续 10 分钟触发空调规则', '°C', 20, 40)}
         ${row('humi_min', '湿度下限', '低于此值触发加湿器规则', '%', 10, 60)}
         ${row('humi_max', '湿度上限', '高于此值触发除湿机规则', '%', 50, 95)}
-        ${row('food_low', '食盆低粮阈值', '只提示，不自动补粮', 'g', 0, 300)}
-        ${row('water_low', '水盆低水阈值', '只提示，不自动补水', 'g', 0, 500)}
         <div class="section-head" style="margin-top:24px"><h3>录像与离线</h3></div>
         ${row('offline', '设备离线判定', '设备/摄像头 MQTT 心跳超时多久算离线', 's', 10, 300, 5)}
         ${row('retention', '录像保留', '本地循环覆盖；调大后回放能选的日期更早，磁盘占用同比增加', '天', 1, 365)}
@@ -2262,14 +2171,14 @@ const DEV_UI = {
   humidifier: { icon: '💦', action: '切到低档' },
   dehumidifier: { icon: '🌫️', action: '开启除湿' }
 };
-const RULE_METRIC = { temp_c: 'temp', temp: 'temp', humidity: 'humi', humi: 'humi', food_g: 'food', food: 'food', water_g: 'water', water: 'water' };
+const RULE_METRIC = { temp_c: 'temp', temp: 'temp', humidity: 'humi', humi: 'humi' };
 const RULE_DEVICE_ACT = { ac: 'ac_cool', fan: 'fan1', humidifier: 'humi_low', dehumidifier: 'dehumi' };
 /* 写接口要用的反向映射：界面 kind → 契约 metric / 默认设备 / 动作命令 */
-const RULE_DEVICE = { temp: 'ac', humi: 'humidifier', food: 'pet_feeder', water: 'water_fountain' };
+const RULE_DEVICE = { temp: 'ac', humi: 'humidifier' };
 const RULE_CMD = { ac_cool: 'turn_on', fan1: 'turn_on', humi_low: 'turn_on', dehumi: 'turn_on', notice: 'notify' };
 const SETTINGS_MAP = {
   temp_min: 'temp_min_c', temp_max: 'temp_max_c', humi_min: 'humidity_min', humi_max: 'humidity_max',
-  food_low: 'food_low_g', water_low: 'water_low_g', offline: 'offline_threshold_s',
+  offline: 'offline_threshold_s',
   retention: 'recording_retention_days', bitrate: 'recording_bitrate_limit_mbps', smoke: 'smoke_mv_threshold'
 };
 const CMD_ACTION = {
@@ -2334,7 +2243,7 @@ function buildCare(list) {
     const c = CATS[id];
     const items = [];
     if (!c.refs) {
-      items.push({ id: id + '-ref0', title: '还没有参考图', date: '0 张 · 个体识别不可用，事件只记整体重量', done: false });
+      items.push({ id: id + '-ref0', title: '还没有参考图', date: '0 张 · 个体识别不可用，事件不归因到具体猫', done: false });
     } else if (c.refs < 3) {
       items.push({ id: id + '-ref', title: `参考图补到 3 张以上`, date: `当前 ${c.refs} 张 · 不足 3 张不出个体结论`, done: false });
     }
@@ -2351,15 +2260,13 @@ function mapEvent(ev, alertByEvent) {
   const cat = mapCat(ev.cat_id);
   const type = ev.category === 'eating' ? '进食' : ev.category === 'drinking' ? '饮水' : '异常';
   const label = EV_LABEL[ev.event_type] || (type === '异常' ? '异常事件' : type + '事件');
-  const w = ev.weight_change_g;
   const meta = ev.meta || {};
   const durS = meta.duration_s ? meta.duration_s : null;
   const zone = meta.zone === 'water' ? '水盆' : meta.zone === 'forbidden' ? '禁区' : '食盆';
   const shared = !!meta.shared;
-  const weight = (w === null || w === undefined) ? '—' : `${w < 0 ? '−' : '+'}${Math.abs(w).toFixed(1)} g`;
   const desc = type === '异常'
     ? `${label}（${ev.event_type}），读数与画面同时记录，标注为疑似，需人工确认`
-    : `${zone}重量 ${weight}${durS ? `，持续 ${Math.floor(durS / 60)} 分 ${durS % 60} 秒` : ''}${shared ? '；多猫共用容器，仅记录整体重量变化' : ''}`;
+    : `${zone}区域出现疑似${type}行为${durS ? `，持续 ${Math.floor(durS / 60)} 分 ${durS % 60} 秒` : ''}${shared ? '；多猫共用容器' : ''}`;
   const alert = alertByEvent ? alertByEvent.get(ev.id) : null;
   return {
     id: ev.id, date: p.date, time: p.time, sec: p.sec, type,
@@ -2367,7 +2274,7 @@ function mapEvent(ev, alertByEvent) {
     title: type === '异常' ? label : `${label} · 猫 · 身份不确定`,
     cat,
     identity: ev.identity === 'confirmed' ? '确定' : ev.identity === 'uncertain' ? '不确定' : '不适用',
-    conf: ev.confidence, weight,
+    conf: ev.confidence,
     shared,
     trackIds: Array.isArray(meta.track_ids) ? meta.track_ids : [],
     tag: type === '异常' ? '画面事件' : null,
@@ -2555,10 +2462,6 @@ function loadMockData() {
   state.latest = MOCK.latestTelemetry || null;
   state.telemetry = Array.isArray(MOCK.telemetrySeries) ? MOCK.telemetrySeries : [];
   state.envSeries = [];
-  state.envWeightSeries = [];
-  state.envWeightLatest = null;
-  state.envWeightError = '';
-  state.envWeightSeriesError = '';
   state.envSeriesRange = '';
   state.envSeriesLoading = false;
   state.envSeriesError = '';
@@ -2701,10 +2604,6 @@ async function loadBackend() {
     state.commands = [];
     state.telemetry = [];
     state.envSeries = [];
-    state.envWeightSeries = [];
-    state.envWeightLatest = null;
-    state.envWeightError = '';
-    state.envWeightSeriesError = '';
     state.envSeriesRange = '';
     state.envSeriesError = '';
     state.recordings = [];
@@ -2942,12 +2841,11 @@ const actions = {
         </div>`);
       return;
     }
-    const sharedText = e.shared ? '仅记录整体重量变化（多猫共用容器，不分别分摊）' : '';
+    const sharedText = e.shared ? '多猫共用容器，无法归因到具体猫' : '';
     openModal(`<div class="modal-head"><h3>${esc(e.title || e.type)}</h3><button class="icon-btn" data-action="close-modal" aria-label="关闭">✕</button></div>
       <div class="modal-sub num">${e.time} · ${e.type}${e.read ? '' : ' · 未读'}${e.cameraId ? ' · ' + esc(e.cameraId) : ''}</div>
       <div class="detail-list">
         <div><span>疑似对象</span><strong>猫 · 身份不确定${e.shared ? ' · 共用容器' : ''}</strong></div>
-        <div><span>重量变化</span><strong class="num">${e.weight}</strong></div>
         <div><span>置信度</span><strong class="num">${Math.round(e.conf * 100)}%${e.identity === '不确定' ? ' · 身份不确定' : ''}</strong></div>
 ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.length ? ' · 跟踪 ID ' + e.trackIds.join(' / ') : ''}</strong></div>` : ''}
         <div><span>事件片段</span><strong>${esc(e.clip || '无')}</strong></div>

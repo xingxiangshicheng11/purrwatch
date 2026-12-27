@@ -114,8 +114,9 @@
 - `zone`: `food`、`water`、`forbidden`
 - `state`: `enter`、`leave`
 - 第一版只识别“猫”这一类别，不区分个体；AI 上报 `cat_id`/`identity` 时后端也会忽略并统一记录为 `cat_id=null`、`identity=uncertain`；`cat_id`/`identity` 字段保留给后续个体识别扩展
-- 后台根据 `enter`/`leave` 记录活动时长，用于水盆倾倒融合判断与无活动/活动量下降关注提醒
-- 同一摄像头同一区域同时有多只猫（多个 `track_id` 重叠）时，后台等全部离开后生成一条共享整体事件；重复的同一 `enter` 消息会被忽略
+- 后台根据 `enter`/`leave` 仅记录活动时长；不依据称重生成视觉事件
+- AI tracking QoS0、不保留、不补发；zone/event QoS1、不保留，断线时有限内存缓存。
+- 同一摄像头同一区域同时有多只猫（多个 `track_id` 重叠）时，AI 等全部离开后生成一条共享整体事件；重复的同一 `enter` 消息会被忽略
 - 相同时间戳的重复遥测消息按幂等处理，不会重复入库或让节点最近在线时间倒退
 
 ## AI tracking
@@ -161,7 +162,7 @@
   "confidence": 0.82,
   "start_ts_ms": 1797839900000,
   "end_ts_ms": 1797840020000,
-  "weight_change_g": -18.0,
+  "weight_change_g": null,
   "meta": {
     "zone": "food",
     "duration_s": 120
@@ -171,7 +172,7 @@
 
 - `category`: `eating`、`drinking`、`anomaly`
 - 事件类型示例：`suspected_eating`、`suspected_drinking`、`cat_conflict`、`zone_intrusion`、`prolonged_stay`、`abnormal_activity`
-- 第一版所有事件统一 `identity: uncertain`、`cat_id: null`（或 `"unknown"`）；多猫共用容器时后端只生成一条整体事件并附带 `meta.shared=true`、`meta.track_ids`
+- 第一版所有事件统一 `identity: uncertain`、`cat_id: null`（或 `"unknown"`）；多猫共用容器时 AI 只生成一条整体事件并附带 `meta.shared=true`、`meta.track_ids`
 - 个体识别（把事件归因到某只猫）为后续扩展，第一版验收不要求
 - 异常事件统一作为“疑似/需关注”，不作为疾病诊断
 
@@ -193,7 +194,7 @@
 ```
 
 - AI 服务可订阅 `pet/ai/+/config/roi` 或单个摄像头主题，收到后刷新对应摄像头 ROI
-- AI 服务启动、断线重连或未收到推送时，可调用 `GET /api/settings/roi` 主动拉取配置
+- P1 使用 QoS1 retained 最新 ROI；后台重连时重发数据库快照，AI 重连时重新订阅并忽略旧版本；未收到 ROI 时仅 tracking，不判定区域
 - `zones` 结构与 `GET /api/settings/roi` 返回的 `zones` 一致：`food`/`water` 为单个归一化矩形 `[x, y, w, h]`；`forbidden` 为多个归一化矩形数组 `[[x, y, w, h], ...]`，AI 命中任意禁区矩形即判定进入禁区
 
 ## 智能设备
