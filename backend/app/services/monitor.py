@@ -64,6 +64,7 @@ def check_offline_sensor_nodes(
 ) -> list[Alert]:
     cutoff_ms = now_ms - threshold_s * 1000
     alerts: list[Alert] = []
+    offline_nodes: list[SensorNode] = []
     changed = False
     query = db.query(SensorNode).filter(SensorNode.online.is_(True))
     if owner_id is not None:
@@ -74,6 +75,7 @@ def check_offline_sensor_nodes(
             continue
         node.online = False
         node.updated_ts_ms = now_ms
+        offline_nodes.append(node)
         alert = Alert(
             owner_id=node.owner_id,
             event_id=None,
@@ -91,6 +93,20 @@ def check_offline_sensor_nodes(
         for alert in alerts:
             db.refresh(alert)
             _broadcast_alert(alert)
+        for node in offline_nodes:
+            db.refresh(node)
+            manager.broadcast_sync(
+                {
+                    "type": "sensor_state",
+                    "data": {
+                        "node_id": node.node_id,
+                        "online": bool(node.online),
+                        "last_seen_ts_ms": node.last_seen_ts_ms,
+                        "sampling_mode": node.sampling_mode,
+                    },
+                },
+                node.owner_id,
+            )
     return alerts
 
 

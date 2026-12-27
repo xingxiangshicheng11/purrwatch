@@ -111,6 +111,44 @@ def _broadcast_alert(alert: Alert) -> None:
     )
 
 
+def _broadcast_telemetry(reading: SensorReading, owner_id: int) -> None:
+    manager.broadcast_sync(
+        {
+            "type": "telemetry",
+            "data": {
+                "id": reading.id,
+                "node_id": reading.node_id,
+                "ts_ms": reading.ts_ms,
+                "food_g": reading.food_g,
+                "water_g": reading.water_g,
+                "temp_c": reading.temp_c,
+                "humidity": reading.humidity,
+                "illuminance": reading.illuminance,
+                "pir_motion": reading.pir_motion,
+                "smoke_mv": reading.smoke_mv,
+                "smoke_alarm": reading.smoke_alarm,
+                "sampling_mode": reading.sampling_mode,
+            },
+        },
+        owner_id,
+    )
+
+
+def _broadcast_sensor_state(node: SensorNode, owner_id: int | None = None) -> None:
+    manager.broadcast_sync(
+        {
+            "type": "sensor_state",
+            "data": {
+                "node_id": node.node_id,
+                "online": bool(node.online),
+                "last_seen_ts_ms": node.last_seen_ts_ms,
+                "sampling_mode": node.sampling_mode,
+            },
+        },
+        owner_id if owner_id is not None else node.owner_id,
+    )
+
+
 def _handle_smoke_alarm(
     db: Session,
     reading: SensorReading,
@@ -197,12 +235,16 @@ def ingest_telemetry(
         return None
     existing = db.query(SensorReading).filter(SensorReading.node_id == node_id, SensorReading.ts_ms == ts_ms).first()
     if existing is not None:
+        was_online = bool(node.online)
         node.online = True
         if node.last_seen_ts_ms is None or ts_ms > node.last_seen_ts_ms:
             node.last_seen_ts_ms = ts_ms
         node.updated_ts_ms = now
         db.commit()
+        db.refresh(node)
         db.refresh(existing)
+        if not was_online:
+            _broadcast_sensor_state(node, owner_id)
         return existing
     allowed_fields = _allowed_sensor_fields(node_id)
 
@@ -243,6 +285,7 @@ def ingest_telemetry(
         smoke_alarm=smoke_alarm,
         sampling_mode=str(payload.get("sampling_mode") or "normal"),
     )
+    was_online = bool(node.online)
     db.add(reading)
     node.online = True
     if node.last_seen_ts_ms is None or ts_ms >= node.last_seen_ts_ms:
@@ -251,6 +294,10 @@ def ingest_telemetry(
     node.updated_ts_ms = now
     db.commit()
     db.refresh(reading)
+    db.refresh(node)
+    _broadcast_telemetry(reading, owner_id)
+    if not was_online:
+        _broadcast_sensor_state(node, owner_id)
 
     settings = get_settings(db, owner_id)
     alerts: list[Alert] = []
@@ -842,6 +889,7 @@ def ingest_sensor_status(
         db.add(alert)
     db.commit()
     db.refresh(node)
+    _broadcast_sensor_state(node, owner_id)
     if alert is not None:
         db.refresh(alert)
         _broadcast_alert(alert)
