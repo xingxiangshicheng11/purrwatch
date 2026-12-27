@@ -1,0 +1,5 @@
+occlusion_none
+occlusion_low
+occlusion_medium
+occlusion_high
+occlusion_unknown
