@@ -78,6 +78,10 @@ docker exec -i purrwatch-mosquitto mosquitto_pub -h 127.0.0.1 -t "pet/sensor/bow
 | `--focus-interval` | `0.2` | `focus` 上报周期（秒） |
 | `--status-interval` | `10.0` | 在线状态心跳周期（秒） |
 | `--keepalive` | `30` | MQTT keepalive（秒） |
+| `--food-g` / `--water-g` | `380.0` / `1250.0` | 模拟食盆/水盆初始重量（克） |
+| `--temp-c` / `--humidity` | `24.5` / `52.0` | 模拟初始温度（℃）/ 湿度（%） |
+| `--food-rate` / `--water-rate` | `1.5` / `2.0` | 模拟食盆/水盆每秒减少克数；设为 `0` 可保持稳定 |
+| `--temp-rate` / `--humidity-rate` | `0.1` / `0.2` | 模拟温度/湿度每秒漂移量；设为 `0` 可保持稳定 |
 | `--count` | `0` | 遥测条数，`0` 表示持续运行；`--dry-run` 时 `0` 等价于 1 |
 | `--run-seconds` | `0` | 运行指定秒数后正常退出；`0` 表示不限制 |
 | `--simulate-crash-after` | `0` | 发完 N 条遥测后直接退出，用于测试 LWT；`0` 表示关闭 |
