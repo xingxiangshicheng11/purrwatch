@@ -53,7 +53,7 @@ zone_rules:
   track_lost_s: 3.0               # 轨迹连续丢失超过该时长则清理该 track 状态
   emit_leave_on_lost: true        # track 丢失时补发未关闭区域的 leave 事件
 
-# 疑似进食/饮水：离开区域时生成候选事件；weight_change_g 由后台结合称重遥测回填，AI 固定输出 null
+# 疑似进食/饮水：离开区域时生成候选事件；weight_change_g 始终为 null，不依赖称重
 feeding:
   enabled: true
   zones:

@@ -5,7 +5,6 @@ from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
-from ..config import settings as app_settings
 from ..models import (
     ActivityRecord,
     Alert,
@@ -17,12 +16,6 @@ from ..models import (
     SensorReading,
 )
 from ..ws_manager import manager
-from .event_engine import (
-    WATER_TIP_ZONE_DROP_G,
-    build_feeding_event,
-    detect_water_bowl_tipped_in_zone,
-    should_confirm_feeding,
-)
 from .rule_engine import execute_auto_rules
 from .settings_manager import get_settings
 from .tracking import set_latest_tracking
@@ -327,18 +320,6 @@ def ingest_telemetry(
             f"{source}：当前湿度 {reading.humidity}% 低于下限 {settings['humidity_min']}%",
             "warning",
         ),
-        (
-            reading.food_g is not None and reading.food_g < settings["food_low_g"],
-            "食盆重量偏低",
-            f"{source}：当前食盆重量 {reading.food_g}g 低于提醒值 {settings['food_low_g']}g",
-            "warning",
-        ),
-        (
-            reading.water_g is not None and reading.water_g < settings["water_low_g"],
-            "水盆重量偏低",
-            f"{source}：当前水盆重量 {reading.water_g}g 低于提醒值 {settings['water_low_g']}g",
-            "warning",
-        ),
     ]
     for condition, title, message, level in checks:
         if condition and not _alert_exists(db, title, ts_ms - 60_000, source=source):
@@ -375,8 +356,6 @@ def ingest_telemetry(
         {
             "temp_c": reading.temp_c,
             "humidity": reading.humidity,
-            "food_g": reading.food_g,
-            "water_g": reading.water_g,
             "illuminance": reading.illuminance,
             "pir_motion": reading.pir_motion,
             "activity_count": activity_count,
@@ -410,7 +389,7 @@ def ingest_ai_event(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         confidence=float(payload.get("confidence") or 0.0),
         start_ts_ms=int(payload.get("start_ts_ms") or payload.get("ts_ms") or now),
         end_ts_ms=int(payload.get("end_ts_ms") or payload.get("ts_ms") or now),
-        weight_change_g=payload.get("weight_change_g"),
+        weight_change_g=None,
         clip_path=payload.get("clip_path")
         or (f"storage/clips/{event_id}.mp4" if category in {"eating", "drinking", "anomaly"} else None),
         meta=payload.get("meta") or {},
@@ -426,6 +405,7 @@ def ingest_ai_event(db: Session, payload: dict[str, Any]) -> Optional[Event]:
             "anomaly_temp_high": "室内温度异常",
             "anomaly_bowl_tipped": "疑似水盆倾倒",
             "anomaly_cat_conflict": "疑似猫冲突",
+            "cat_conflict": "疑似猫冲突",
             "anomaly_leak": "漏水异常",
             "anomaly_smoke": "烟雾异常",
             "anomaly_device_offline": "设备离线",
@@ -452,49 +432,6 @@ def ingest_ai_event(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     return event
 
 
-def _zone_weight_change(
-    db: Session,
-    zone: str,
-    start_ts_ms: int,
-    end_ts_ms: int,
-    sensor_node_id: Any = None,
-) -> Optional[float]:
-    if zone not in {"food", "water"}:
-        return None
-    field = "food_g" if zone == "food" else "water_g"
-    field_column = getattr(SensorReading, field)
-    target_node_id = str(sensor_node_id or app_settings.sensor_node_id)
-    readings = (
-        db.query(SensorReading)
-        .filter(
-            SensorReading.node_id == target_node_id,
-            SensorReading.ts_ms >= start_ts_ms,
-            SensorReading.ts_ms <= end_ts_ms,
-            field_column.isnot(None),
-        )
-        .order_by(SensorReading.ts_ms.asc())
-        .all()
-    )
-    if not readings:
-        readings = (
-            db.query(SensorReading)
-            .filter(
-                SensorReading.ts_ms >= start_ts_ms,
-                SensorReading.ts_ms <= end_ts_ms,
-                field_column.isnot(None),
-            )
-            .order_by(SensorReading.ts_ms.asc())
-            .all()
-        )
-    if len(readings) < 2:
-        return None
-    before = getattr(readings[0], field)
-    after = getattr(readings[-1], field)
-    if before is None or after is None:
-        return None
-    return round(float(after) - float(before), 1)
-
-
 def _add_zone_group_member(
     db: Session,
     group: dict[str, Any],
@@ -511,132 +448,6 @@ def _add_zone_group_member(
         activity.identity = "uncertain"
 
 
-def _finalize_shared_zone_event(
-    db: Session,
-    owner_id: int,
-    camera_id: str,
-    zone: str,
-    group: dict[str, Any],
-    ts_ms: int,
-    now: int,
-    payload: dict[str, Any],
-) -> Optional[Event]:
-    start_ts = int(group["start_ts_ms"])
-    duration_s = round(max(0, ts_ms - start_ts) / 1000.0, 1)
-    track_ids = list(group["track_ids"])
-    shared_meta = {
-        "zone": zone,
-        "shared": True,
-        "track_ids": track_ids,
-        "duration_s": duration_s,
-    }
-    if zone == "forbidden":
-        event_id = f"evt-{uuid.uuid4().hex[:10]}"
-        event = Event(
-            id=event_id,
-            owner_id=owner_id,
-            camera_id=camera_id,
-            event_type="zone_intrusion",
-            category="anomaly",
-            cat_id=None,
-            identity="uncertain",
-            confidence=float(payload.get("confidence") or 0.7),
-            start_ts_ms=start_ts,
-            end_ts_ms=ts_ms,
-            weight_change_g=None,
-            clip_path=f"storage/clips/{event_id}.mp4",
-            meta=shared_meta,
-            created_ts_ms=now,
-        )
-        db.add(event)
-        alert = Alert(
-            owner_id=owner_id,
-            event_id=event_id,
-            level="warning",
-            title="进入禁区",
-            message=f"摄像头 {camera_id} 检测到多猫/共享进入禁止区域",
-            created_ts_ms=now,
-            read=False,
-        )
-        db.add(alert)
-        db.commit()
-        db.refresh(event)
-        db.refresh(alert)
-        _broadcast_event(event)
-        _broadcast_alert(alert)
-        return event
-    if zone not in {"food", "water"}:
-        return None
-    weight_change = _zone_weight_change(db, zone, start_ts, ts_ms)
-    if weight_change is None:
-        return None
-    if zone == "water" and detect_water_bowl_tipped_in_zone(weight_change, threshold_g=WATER_TIP_ZONE_DROP_G):
-        event_id = f"evt-{uuid.uuid4().hex[:10]}"
-        event = Event(
-            id=event_id,
-            owner_id=owner_id,
-            camera_id=camera_id,
-            event_type="anomaly_bowl_tipped",
-            category="anomaly",
-            cat_id=None,
-            identity="uncertain",
-            confidence=float(payload.get("confidence") or 0.8),
-            start_ts_ms=start_ts,
-            end_ts_ms=ts_ms,
-            weight_change_g=weight_change,
-            clip_path=f"storage/clips/{event_id}.mp4",
-            meta=shared_meta,
-            created_ts_ms=now,
-        )
-        db.add(event)
-        alert = None
-        alert_source = f"摄像头 {camera_id}"
-        if not _alert_exists(db, "疑似水盆倾倒", ts_ms - 60_000, source=alert_source):
-            alert = Alert(
-                owner_id=owner_id,
-                event_id=event_id,
-                level="critical",
-                title="疑似水盆倾倒",
-                message=(f"{alert_source} 检测到多猫/共享水盆区域重量下降 {abs(weight_change)}g，疑似水盆倾倒"),
-                created_ts_ms=now,
-                read=False,
-            )
-            db.add(alert)
-        db.commit()
-        db.refresh(event)
-        _broadcast_event(event)
-        if alert is not None:
-            db.refresh(alert)
-            _broadcast_alert(alert)
-        return event
-    if not should_confirm_feeding(weight_change, threshold_g=3.0):
-        return None
-    category = "eating" if zone == "food" else "drinking"
-    event_type = "suspected_eating" if category == "eating" else "suspected_drinking"
-    event_id = f"evt-{uuid.uuid4().hex[:10]}"
-    event = Event(
-        id=event_id,
-        owner_id=owner_id,
-        camera_id=camera_id,
-        event_type=event_type,
-        category=category,
-        cat_id=None,
-        identity="uncertain",
-        confidence=float(payload.get("confidence") or 0.8),
-        start_ts_ms=start_ts,
-        end_ts_ms=ts_ms,
-        weight_change_g=weight_change,
-        clip_path=f"storage/clips/{event_id}.mp4",
-        meta=shared_meta,
-        created_ts_ms=now,
-    )
-    db.add(event)
-    db.commit()
-    db.refresh(event)
-    _broadcast_event(event)
-    return event
-
-
 def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     now = _now_ms()
     camera_id = str(payload.get("camera_id") or "cam_bowls")
@@ -649,9 +460,24 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     ts_ms = int(payload.get("ts_ms") or now)
     track_id = payload.get("track_id")
     key = (camera_id, zone, track_id)
+    if zone not in {"food", "water", "forbidden"} or state not in {"enter", "leave"}:
+        return None
 
     if state == "enter":
-        if key in _active_zones:
+        previous = _active_zones.get(key)
+        if previous:
+            if previous.get("session_id") == payload.get("session_id") or ts_ms <= previous["enter_ts_ms"]:
+                return None
+            # A restarted edge may reuse temporary track IDs. End stale record
+            # at its last known time; do not claim unseen dwell duration.
+            stale = db.get(ActivityRecord, previous["activity_id"])
+            if stale is not None:
+                stale.leave_ts_ms = previous["enter_ts_ms"]
+                stale.duration_s = 0.0
+            _active_zones.pop(key, None)
+        duplicate = db.query(ActivityRecord).filter_by(camera_id=camera_id, zone=zone,
+                    track_id=None if track_id is None else str(track_id), enter_ts_ms=ts_ms).first()
+        if duplicate is not None:
             return None
         activity = ActivityRecord(
             owner_id=owner_id,
@@ -673,6 +499,7 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
             "cat_id": None,
             "identity": "uncertain",
             "activity_id": activity.id,
+            "session_id": payload.get("session_id"),
             "owner_id": owner_id,
         }
         zone_key = (camera_id, zone)
@@ -698,20 +525,12 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
             _add_zone_group_member(db, group, track_id, activity.id)
             _active_zones[key]["shared"] = True
             db.commit()
-        try:
-            from ..mqtt_client import publish_message
-
-            publish_message(
-                "pet/sensor/bowls-01/cmd/sampling",
-                {"ts_ms": ts_ms, "mode": "focus", "duration_s": 15},
-            )
-        except Exception:
-            pass
         return None
 
-    started = _active_zones.pop(key, None)
-    if not started:
+    started = _active_zones.get(key)
+    if not started or ts_ms < started["enter_ts_ms"] or started.get("session_id") != payload.get("session_id"):
         return None
+    _active_zones.pop(key, None)
     enter_ts = int(started["enter_ts_ms"])
     duration_s = round(max(0, ts_ms - enter_ts) / 1000.0, 1)
 
@@ -729,127 +548,9 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         if remaining:
             return None
         _zone_groups.pop(zone_key, None)
-        return _finalize_shared_zone_event(db, owner_id, camera_id, zone, group, ts_ms, now, payload)
-
-    if zone == "forbidden":
-        event_id = f"evt-{uuid.uuid4().hex[:10]}"
-        event = Event(
-            id=event_id,
-            owner_id=owner_id,
-            camera_id=camera_id,
-            event_type="zone_intrusion",
-            category="anomaly",
-            cat_id=None,
-            identity="uncertain",
-            confidence=float(payload.get("confidence") or 0.7),
-            start_ts_ms=enter_ts,
-            end_ts_ms=ts_ms,
-            weight_change_g=None,
-            clip_path=f"storage/clips/{event_id}.mp4",
-            meta={"zone": zone, "track_id": track_id, "duration_s": duration_s},
-            created_ts_ms=now,
-        )
-        db.add(event)
-        alert = Alert(
-            owner_id=owner_id,
-            event_id=event_id,
-            level="warning",
-            title="进入禁区",
-            message=f"摄像头 {camera_id} 检测到进入禁止区域",
-            created_ts_ms=now,
-            read=False,
-        )
-        db.add(alert)
-        db.commit()
-        db.refresh(event)
-        db.refresh(alert)
-        _broadcast_event(event)
-        _broadcast_alert(alert)
-        return event
-
-    if zone not in {"food", "water"}:
-        return None
-    weight_change = _zone_weight_change(db, zone, enter_ts, ts_ms, sensor_node_id=payload.get("sensor_node_id"))
-    if weight_change is None:
-        return None
-
-    if zone == "water" and detect_water_bowl_tipped_in_zone(weight_change, threshold_g=WATER_TIP_ZONE_DROP_G):
-        event_id = f"evt-{uuid.uuid4().hex[:10]}"
-        event = Event(
-            id=event_id,
-            owner_id=owner_id,
-            camera_id=camera_id,
-            event_type="anomaly_bowl_tipped",
-            category="anomaly",
-            cat_id=None,
-            identity="uncertain",
-            confidence=float(payload.get("confidence") or 0.8),
-            start_ts_ms=enter_ts,
-            end_ts_ms=ts_ms,
-            weight_change_g=weight_change,
-            clip_path=f"storage/clips/{event_id}.mp4",
-            meta={"zone": zone, "track_id": track_id, "duration_s": duration_s},
-            created_ts_ms=now,
-        )
-        db.add(event)
-        alert = None
-        alert_source = f"摄像头 {camera_id}"
-        if not _alert_exists(db, "疑似水盆倾倒", ts_ms - 60_000, source=alert_source):
-            alert = Alert(
-                owner_id=owner_id,
-                event_id=event_id,
-                level="critical",
-                title="疑似水盆倾倒",
-                message=f"{alert_source} 检测到水盆区域重量下降 {abs(weight_change)}g，疑似水盆倾倒",
-                created_ts_ms=now,
-                read=False,
-            )
-            db.add(alert)
-        db.commit()
-        db.refresh(event)
-        _broadcast_event(event)
-        if alert is not None:
-            db.refresh(alert)
-            _broadcast_alert(alert)
-        return event
-
-    if not should_confirm_feeding(weight_change, threshold_g=3.0):
-        return None
-    category = "eating" if zone == "food" else "drinking"
-    event_id = f"evt-{uuid.uuid4().hex[:10]}"
-    data = build_feeding_event(
-        event_id=event_id,
-        camera_id=camera_id,
-        category=category,
-        start_ts_ms=enter_ts,
-        end_ts_ms=ts_ms,
-        weight_change_g=weight_change,
-        cat_id=None,
-        identity="uncertain",
-        confidence=float(payload.get("confidence") or 0.8),
-        meta={"zone": zone, "track_id": track_id, "duration_s": duration_s},
-    )
-    event = Event(
-        id=data["id"],
-        owner_id=owner_id,
-        camera_id=data["camera_id"],
-        event_type=data["event_type"],
-        category=data["category"],
-        cat_id=None,
-        identity="uncertain",
-        confidence=data["confidence"],
-        start_ts_ms=data["start_ts_ms"],
-        end_ts_ms=data["end_ts_ms"],
-        weight_change_g=data["weight_change_g"],
-        clip_path=f"storage/clips/{event_id}.mp4",
-        meta=data["meta"],
-        created_ts_ms=now,
-    )
-    db.add(event)
-    db.commit()
-    db.refresh(event)
-    _broadcast_event(event)
-    return event
+    # P1: zone messages maintain activity only. AI event is the sole
+    # source of visual feeding/drinking/intrusion events.
+    return None
 
 
 def ingest_sensor_status(

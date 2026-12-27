@@ -60,7 +60,7 @@ def _print_config_summary(cfg) -> None:
         "infer_fps": cfg.inference.infer_fps,
         "zones": {k: len(v) for k, v in cfg.zones.items()},
         "feeding_enabled": cfg.feeding.enabled,
-        "identity_enabled": cfg.identity.enabled,
+        "identity_enabled": False,
         "anomalies": {
             name: getattr(cfg.anomalies, name).enabled
             for name in ("zone_intrusion", "prolonged_stay", "cat_conflict", "abnormal_activity")

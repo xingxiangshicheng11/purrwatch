@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import CameraConfig
+from .roi_sync import RoiMailbox
 
 logger = logging.getLogger(__name__)
 
@@ -56,14 +57,18 @@ class Publisher:
     ) -> None:
         self.cfg = cfg
         self.dry_run = bool(dry_run)
-        self.zone_topic = cfg.zone_topic()
-        self.event_topic = cfg.event_topic()
+        self.zone_topic = f"pet/ai/{cfg.camera_id}/zone"
+        self.event_topic = f"pet/ai/{cfg.camera_id}/event"
+        self.tracking_topic = f"pet/ai/{cfg.camera_id}/tracking"
+        self.roi_topic = f"pet/ai/{cfg.camera_id}/config/roi"
+        self.roi = RoiMailbox(cfg.camera_id)
         self.published_count = 0
 
         self._pending: deque[tuple[str, dict[str, Any]]] = deque(maxlen=max_pending)
-        self._pending_lock = threading.Lock()
+        self._pending_lock = threading.RLock()
         self._connected = False
         self._client: Any = None
+        self._acks = deque(maxlen=max_pending)
 
         # 记录开关：显式给了 jsonl / dry-run / 未启用 MQTT 时至少有一个输出
         if jsonl_path is not None or self.dry_run or not cfg.mqtt.enabled:
@@ -105,22 +110,36 @@ class Publisher:
             if getattr(reason_code, "is_failure", False):
                 logger.warning("MQTT 连接被拒绝: %s", reason_code)
                 return
-            self._connected = True
+            client.subscribe(self.roi_topic, qos=1)
+            with self._pending_lock:
+                self._connected = True
+                self._flush_pending(client)
             logger.info("MQTT 已连接 %s:%s (client_id=%s)", mq.host, mq.port, mq.client_id)
-            self._flush_pending(client)
 
         def on_disconnect(client, userdata, disconnect_flags, reason_code, properties=None):  # noqa: ANN001
             was_connected = self._connected
-            self._connected = False
+            with self._pending_lock:
+                self._connected = False
             if was_connected:
                 logger.warning("MQTT 连接断开: %s，paho 将自动重连", reason_code)
 
+        def on_message(client, userdata, message):
+            if message.topic != self.roi_topic:
+                return
+            try:
+                self.roi.offer(json.loads(message.payload))
+            except (ValueError, TypeError, UnicodeError):
+                logger.warning("Rejected invalid ROI configuration")
+
+        client.on_message = on_message
         client.on_connect = on_connect
         client.on_disconnect = on_disconnect
         try:
+            self._client = client
             client.connect_async(mq.host, mq.port, keepalive=mq.keepalive)
             client.loop_start()
         except Exception as exc:  # noqa: BLE001
+            self._client = None
             logger.warning("MQTT 启动失败（%s），将仅输出 JSONL", exc)
             if self._recorder is None:
                 self._recorder = JsonlRecorder(None)
@@ -132,21 +151,27 @@ class Publisher:
             with self._pending_lock:
                 if not self._pending:
                     return
-                topic, payload = self._pending.popleft()
-            self._publish_mqtt(client, topic, payload)
+                topic, payload = self._pending[0]
+                if not self._publish_mqtt(client, topic, payload):
+                    return
+                self._pending.popleft()
 
-    def _publish_mqtt(self, client: Any, topic: str, payload: dict[str, Any]) -> None:
-        mq = self.cfg.mqtt
+    def _publish_mqtt(self, client: Any, topic: str, payload: dict[str, Any]) -> bool:
         data = json.dumps(payload, ensure_ascii=False)
         try:
-            info = client.publish(topic, data, qos=mq.qos, retain=mq.retain)
+            info = client.publish(topic, data, qos=0 if topic == self.tracking_topic else 1, retain=False)
+            if topic != self.tracking_topic and info.rc in (0, 4):
+                self._acks.append(info)
             if info.rc != 0:
                 logger.warning("MQTT publish 返回错误 rc=%s topic=%s", info.rc, topic)
+                return info.rc == 4 and topic != self.tracking_topic
             else:
                 self.published_count += 1
                 logger.debug("MQTT -> %s %s", topic, data)
+                return True
         except Exception as exc:  # noqa: BLE001
             logger.warning("MQTT publish 异常 topic=%s: %s", topic, exc)
+            return False
 
     # ------------------------------------------------------------------
     def _emit(self, topic: str, payload: dict[str, Any]) -> None:
@@ -154,13 +179,22 @@ class Publisher:
             self._recorder.write(topic, payload)
         if self._client is None:
             return
-        if not self._connected:
-            with self._pending_lock:
-                if len(self._pending) == self._pending.maxlen:
-                    logger.warning("MQTT 未连接且暂存队列已满，丢弃最旧消息")
-                self._pending.append((topic, payload))
-            return
-        self._publish_mqtt(self._client, topic, payload)
+        with self._pending_lock:
+            if topic == self.tracking_topic:
+                if self._connected:
+                    self._publish_mqtt(self._client, topic, payload)
+                return
+            if len(self._pending) == self._pending.maxlen:
+                logger.warning("MQTT pending queue full; dropping oldest message")
+            self._pending.append((topic, payload))
+            if self._connected:
+                self._flush_pending(self._client)
+
+    def take_roi(self):
+        return self.roi.take()
+
+    def publish_tracking(self, payload: dict[str, Any]) -> None:
+        self._emit(self.tracking_topic, payload)
 
     def publish_zone(self, payload: dict[str, Any]) -> None:
         self._emit(self.zone_topic, payload)
@@ -174,6 +208,18 @@ class Publisher:
     def close(self) -> None:
         if self._client is not None:
             try:
+                import time
+                deadline = time.monotonic() + 2
+                with self._pending_lock:
+                    pending = list(self._acks)
+                for info in pending:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    try:
+                        info.wait_for_publish(timeout=remaining)
+                    except (RuntimeError, ValueError):
+                        pass
                 self._client.disconnect()
                 self._client.loop_stop()
             except Exception:  # noqa: BLE001

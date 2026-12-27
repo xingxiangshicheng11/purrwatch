@@ -5,7 +5,7 @@
 
 场景说明：
 
-- ``feed``：猫进入食物区 → 期间称重下降 → 离开，后台应融合出 ``suspected_eating`` 事件
+- ``feed``：猫进入食物区并停留 → 离开，AI 上报 ``suspected_eating`` 事件
 - ``drink``：同上，换成饮水区与 ``suspected_drinking``
 - ``forbidden``：进入禁区后离开 → ``zone_intrusion`` 事件 + "进入禁区"告警
 - ``multi-cat``：两只不同 track 的猫同时进食物区且身份不确定 → 两条 ``identity=uncertain`` 的活动记录
@@ -160,7 +160,7 @@ def scenario_steps(
     """返回 [(消息类别, payload), ...]，按顺序发布。
 
     时间戳按 ``base_ts + n * step_ms`` 递推，保证后台按 ts 排序时顺序和语义一致
-    （先进区、再基准称重、再下降、最后离开）。
+    （先进入，再离开并上报视觉事件）。
     """
     base = base_ts if base_ts is not None else _now_ms()
 
@@ -171,28 +171,24 @@ def scenario_steps(
 
     if scenario in {"feed", "drink"}:
         zone = "food" if scenario == "feed" else "water"
-        base_food, base_water = 380.0, 1250.0
-        drop = 18.0 if scenario == "feed" else 25.0
-        steps.append(("zone", build_zone_payload(camera_id, zone, "enter", cat_id=cat_id, ts_ms=ts(0))))
-        steps.append(("sensor", build_telemetry_payload(node_id, base_food, base_water, ts_ms=ts(1))))
-        steps.append(
-            (
-                "sensor",
-                build_telemetry_payload(
-                    node_id,
-                    base_food - drop if scenario == "feed" else base_food,
-                    base_water - drop if scenario == "drink" else base_water,
-                    ts_ms=ts(2),
-                ),
-            )
-        )
-        steps.append(("zone", build_zone_payload(camera_id, zone, "leave", cat_id=cat_id, ts_ms=ts(3))))
-        return steps
+        category = "eating" if scenario == "feed" else "drinking"
+        event = build_event_payload(camera_id, "suspected_"+category, category,
+                                    duration_s=3*step_ms/1000)
+        event.update(ts_ms=ts(3), start_ts_ms=ts(0), end_ts_ms=ts(3))
+        event["meta"].update(zone=zone, source="vision")
+        return [
+            ("zone", build_zone_payload(camera_id, zone, "enter", ts_ms=ts(0))),
+            ("zone", build_zone_payload(camera_id, zone, "leave", ts_ms=ts(3))),
+            ("event", event),
+        ]
 
     if scenario == "forbidden":
+        event = build_event_payload(camera_id, "zone_intrusion", "anomaly", duration_s=step_ms/1000)
+        event.update(ts_ms=ts(1), start_ts_ms=ts(0), end_ts_ms=ts(1))
         return [
-            ("zone", build_zone_payload(camera_id, "forbidden", "enter", cat_id=cat_id, ts_ms=ts(0))),
-            ("zone", build_zone_payload(camera_id, "forbidden", "leave", cat_id=cat_id, ts_ms=ts(2))),
+            ("zone", build_zone_payload(camera_id, "forbidden", "enter", ts_ms=ts(0))),
+            ("event", event),
+            ("zone", build_zone_payload(camera_id, "forbidden", "leave", ts_ms=ts(2))),
         ]
 
     if scenario == "multi-cat":

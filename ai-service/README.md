@@ -12,7 +12,7 @@ PurrWatch 的猫检测跟踪与事件识别模块：读取测试视频或 RTSP �
 | 视频文件 / RTSP 读取，抽帧到 `infer_fps`，RTSP 断线重连（`app/sources.py`） | ✅ 已完成 |
 | YOLO 猫检测 + ByteTrack 跟踪（`app/detector.py`） | ✅ 已完成，每路独立 tracker |
 | 多边形 ROI + 区域状态机（进入确认、离开宽限、共享区域不确定）（`app/zones.py`） | ✅ 已完成 |
-| 疑似进食/饮水候选事件（离开区域时生成，`weight_change_g=null` 待后台回填） | ✅ 已完成 |
+| 疑似进食/饮水候选事件（离开区域时生成，`weight_change_g=null` 不使用称重） | ✅ 已完成 |
 | 个体识别原型（ResNet50 外观特征 + 参考图库，多帧 EMA、阈值+间隔双条件）（`app/identity.py`） | ✅ 已实现，默认关闭，待参考图与真实素材标定阈值 |
 | 异常规则：禁入区 / 长时间停留 / 多猫冲突 / 剧烈活动（`app/rules.py`） | ✅ 已实现，阈值待素材标定 |
 | MQTT 发布（QoS1、断线重连、未连接时内存暂存）（`app/publisher.py`） | ✅ 已完成 |
@@ -92,7 +92,7 @@ python -m app.main --config configs\cam_bowls.yaml --dry-run --max-frames 30
   - `zone` 为 `food` / `water` / `forbidden`；`state` 为 `enter` / `leave`
   - 身份未确认 / 多猫同时在同区域：`cat_id="unknown"`, `identity="uncertain"`
 - `pet/ai/{camera_id}/event`：`event_id, camera_id, ts_ms, event_type, category, cat_id, identity, confidence, start_ts_ms, end_ts_ms, weight_change_g, meta`
-  - 进食/饮水候选：`suspected_eating` / `suspected_drinking`，`weight_change_g` 固定 `null`，由后台结合称重遥测回填；`meta` 含 `zone, duration_s, track_id, closed_by`
+  - 进食/饮水候选：`suspected_eating` / `suspected_drinking`，`weight_change_g` 固定 `null`，后台不回填；`meta` 含 `zone, duration_s, track_id, closed_by`
   - 异常：`zone_intrusion` / `prolonged_stay` / `cat_conflict` / `abnormal_activity`，`category="anomaly"`；多猫事件（冲突）`cat_id="unknown"`, `identity="uncertain"`，`meta.track_ids` 列出涉及轨迹
   - `event_id` 规则：`evt-{camera_id}-{ts_ms}-{seq:03d}`（同毫秒多个事件递增序号）
 
@@ -194,5 +194,5 @@ E:\miniconda3\envs\purrwatch\python.exe -m app.tracking_main --config configs\tr
 - 真实猫视频/摄像头尚未接入：所有阈值（ROI 坐标、`conf`、识别阈值、异常阈值）目前是示例值，需用 `assets/clips_index.csv` 的素材回归标定。
 - 个体识别原型用整图/裁剪图与参考图直接比对，参考图偏场景照时相似度会偏低；阈值未标定前保持 `identity.enabled: false`。
 - 目前只实现 `resnet50` 外观特征模型；`osnet_x0_25` 等更轻量方案留待 P3 视效果决定。
-- “猫碰倒物品”未做自动识别；食物/饮水最终确认依赖后台的重量融合与 ≥3g 过滤。
+- “猫碰倒物品”未做自动识别；进食/饮水只标记为疑似视觉事件，不确认实际摄入量。
 - 多路摄像头压测、24h 稳定性、与后台/前端的端到端联调待 P4 执行。

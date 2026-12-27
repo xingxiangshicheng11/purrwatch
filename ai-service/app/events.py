@@ -95,7 +95,7 @@ def build_feeding_payload(
     min_dwell_s: float = 5.0,
     confidence_weight: float = 0.5,
 ) -> dict[str, Any]:
-    """疑似进食/疑似饮水候选事件。weight_change_g 固定为 null，由后台结合称重遥测回填。"""
+    """疑似进食/疑似饮水候选事件。weight_change_g 固定为 null，不依赖称重，后台不回填。"""
     if event.state != "leave":
         raise ValueError("feeding candidate event 只能在 zone leave 时生成")
     if event_type not in ("suspected_eating", "suspected_drinking"):

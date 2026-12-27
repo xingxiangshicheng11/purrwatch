@@ -257,7 +257,7 @@ def test_n5_null_weights_do_not_trigger_weight_alerts():
         _cleanup_node(node_id)
 
 
-def test_explicit_low_weights_still_trigger_low_weight_alerts_with_boundary():
+def test_explicit_low_weights_do_not_trigger_retired_alerts():
     node_id = _unique("weight-test")
     owner_id = None
     base = 1_700_740_000_000 + (uuid.uuid4().int % 100_000_000)
@@ -275,8 +275,8 @@ def test_explicit_low_weights_still_trigger_low_weight_alerts_with_boundary():
                 db, {"node_id": node_id, "ts_ms": base + 1000, "food_g": 79.9, "water_g": 149.9}
             )
             assert below is not None
-            assert db.query(Alert).filter(Alert.owner_id == owner_id, Alert.title == "食盆重量偏低").count() == 1
-            assert db.query(Alert).filter(Alert.owner_id == owner_id, Alert.title == "水盆重量偏低").count() == 1
+            assert db.query(Alert).filter(Alert.owner_id == owner_id, Alert.title == "食盆重量偏低").count() == 0
+            assert db.query(Alert).filter(Alert.owner_id == owner_id, Alert.title == "水盆重量偏低").count() == 0
     finally:
         if owner_id is not None:
             _cleanup_user(owner_id)

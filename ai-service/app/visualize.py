@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .identity import IdentityResult
-from .zones import Observation
+from .zones import Observation, zone_polygons
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class Visualizer:
         canvas = frame.copy()
         height, width = canvas.shape[:2]
 
-        for zone, polygon in zones.items():
+        for zone, polygon in ((name, poly) for name, value in zones.items() for poly in zone_polygons(value)):
             points = [[int(round(x * width)), int(round(y * height))] for x, y in polygon]
             if len(points) < 3:
                 continue

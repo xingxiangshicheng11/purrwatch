@@ -20,7 +20,7 @@
 - 手动下发指令 → MQTT → 设备执行 → ack 回写 control_commands；
 - 指令执行失败 → 生成"智能设备控制失败"告警；
 - 设备从在线转离线 → 生成"智能设备离线"告警；
-- AI 进食场景（zone + 称重下降）融合出 eating 事件并带片段路径；
+- AI 进食场景（仅视觉）生成 eating 事件并带片段路径；
 - 进入禁区 → zone_intrusion 事件 + "进入禁区"告警；
 - 多猫同框 → 两条 identity=uncertain 的活动记录；
 - 异常事件上报 → 入库 + 对应告警；
@@ -251,21 +251,21 @@ def test_failed_command_creates_alert(api: httpx.Client, baseline_alert_ids):
         thread.join(timeout=20)
 
 
-def test_ai_feeding_event_fused_from_zone_and_weight(api: httpx.Client):
+def test_ai_feeding_event_from_vision(api: httpx.Client):
     # 固定 camera_id：后台没有删除摄像头接口，用唯一 id 会让演示库里堆一堆 e2e 摄像头
     camera_id = ensure_camera(api, "e2e-feed-cam")
     ai_event_sim.run_scenario("feed", host=MQTT_HOST, port=MQTT_PORT, camera_id=camera_id, step_delay=0.4)
 
     events = _wait_until(
         lambda: api.get(f"/api/events?camera_id={camera_id}").json(),
-        message="AI 进食场景没有融合出事件",
+        message="AI 进食场景没有收到视觉事件",
     )
     event = events[0]
     assert event["category"] == "eating"
     assert event["event_type"] == "suspected_eating"
     assert event["cat_id"] is None
     assert event["identity"] == "uncertain"
-    assert event["weight_change_g"] <= -3.0
+    assert event["weight_change_g"] is None
     assert event["clip_path"], "进食事件应带片段路径，前端跳转回放要靠它"
 
 

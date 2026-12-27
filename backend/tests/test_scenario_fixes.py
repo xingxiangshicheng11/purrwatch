@@ -62,7 +62,7 @@ def _cleanup_camera(camera_id: str) -> None:
         db.commit()
 
 
-def test_zone_weight_uses_configured_sensor_node(monkeypatch):
+def test_zone_ignores_all_weight_sources(monkeypatch):
     target_node = f"test-weight-{uuid.uuid4().hex[:6]}"
     other_node = f"test-env-{uuid.uuid4().hex[:6]}"
     camera_id = f"test-zone-cam-{uuid.uuid4().hex[:8]}"
@@ -140,9 +140,8 @@ def test_zone_weight_uses_configured_sensor_node(monkeypatch):
             }
             ingest.ingest_ai_zone(db, enter)
             event = ingest.ingest_ai_zone(db, {**enter, "ts_ms": t2, "state": "leave"})
-            assert event is not None
-            assert event.event_type == "suspected_drinking"
-            assert event.weight_change_g == -30.0
+            assert event is None
+            assert db.query(Event).filter(Event.camera_id == camera_id).count() == 0
     finally:
         with SessionLocal() as db:
             db.query(SensorReading).filter(SensorReading.node_id.in_([target_node, other_node])).delete(
@@ -179,12 +178,12 @@ def test_alert_dedupe_scoped_by_node_and_camera(monkeypatch):
                         "ts_ms": ts,
                         "food_g": 10.0,
                         "water_g": 1500.0,
-                        "temp_c": 24.0,
+                        "temp_c": 99.0,
                         "humidity": 50.0,
                     },
                 )
-            alerts_a = db.query(Alert).filter(Alert.title == "食盆重量偏低", Alert.message.like(f"%{node_a}%")).all()
-            alerts_b = db.query(Alert).filter(Alert.title == "食盆重量偏低", Alert.message.like(f"%{node_b}%")).all()
+            alerts_a = db.query(Alert).filter(Alert.title == "室内温度过高", Alert.message.like(f"%{node_a}%")).all()
+            alerts_b = db.query(Alert).filter(Alert.title == "室内温度过高", Alert.message.like(f"%{node_b}%")).all()
             assert len(alerts_a) == 1
             assert len(alerts_b) == 1
 
@@ -246,12 +245,15 @@ def test_alert_dedupe_scoped_by_node_and_camera(monkeypatch):
                     }
                     ingest.ingest_ai_zone(db, payload)
                     event = ingest.ingest_ai_zone(db, {**payload, "ts_ms": t2, "state": "leave"})
-                    assert event is not None
-                    assert event.event_type == "anomaly_bowl_tipped"
+                    assert event is None
+                    assertion_payload = {"event_id": f"evt-{camera_id}", "camera_id": camera_id,
+                                         "category": "anomaly", "event_type": "zone_intrusion", "ts_ms": t2}
+                    event = ingest.ingest_ai_event(db, assertion_payload)
+                    assert ingest.ingest_ai_event(db, assertion_payload).id == event.id
                 for camera_id in (camera_a, camera_b):
                     count = (
                         db.query(Alert)
-                        .filter(Alert.title == "疑似水盆倾倒", Alert.message.like(f"%{camera_id}%"))
+                        .filter(Alert.title == "进入禁区", Alert.message.like(f"%{camera_id}%"))
                         .count()
                     )
                     assert count == 1

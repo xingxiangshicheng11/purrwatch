@@ -90,7 +90,9 @@ def test_pipeline_emits_zone_and_feeding_event(monkeypatch, tmp_path):
     assert stats.events == 1
     assert stats.event_types == {"suspected_eating": 1}
 
-    lines = read_jsonl(out)
+    all_lines = read_jsonl(out)
+    assert len([m for m in all_lines if m["topic"].endswith("/tracking")]) == stats.frames
+    lines = [m for m in all_lines if not m["topic"].endswith("/tracking")]
     assert [m["topic"] for m in lines] == [
         "pet/ai/cam_bowls/zone",
         "pet/ai/cam_bowls/zone",
@@ -100,7 +102,7 @@ def test_pipeline_emits_zone_and_feeding_event(monkeypatch, tmp_path):
     assert enter["state"] == "enter" and enter["zone"] == "food"
     assert enter["ts_ms"] == 1_000_333
     assert enter["track_id"] == 1
-    assert enter["cat_id"] == "unknown" and enter["identity"] == "uncertain"
+    assert enter["cat_id"] is None and enter["identity"] == "uncertain"
 
     assert leave["state"] == "leave" and leave["zone"] == "food"
     assert leave["ts_ms"] == 1_003_333
@@ -111,7 +113,7 @@ def test_pipeline_emits_zone_and_feeding_event(monkeypatch, tmp_path):
     assert event["start_ts_ms"] == 1_000_000
     assert event["end_ts_ms"] == 1_003_333
     assert event["weight_change_g"] is None
-    assert event["cat_id"] == "unknown" and event["identity"] == "uncertain"
+    assert event["cat_id"] is None and event["identity"] == "uncertain"
     assert event["meta"]["zone"] == "food"
     assert event["meta"]["closed_by"] == "normal"
     assert event["meta"]["duration_s"] == 3.33
@@ -124,7 +126,9 @@ def test_pipeline_flush_at_end_of_stream_keeps_feeding_event(monkeypatch, tmp_pa
     out = tmp_path / "eos.jsonl"
     stats = pipeline.run(make_cfg(), dry_run=True, jsonl_path=out)
     assert stats.events == 1
-    lines = read_jsonl(out)
+    all_lines = read_jsonl(out)
+    assert len([m for m in all_lines if m["topic"].endswith("/tracking")]) == stats.frames
+    lines = [m for m in all_lines if not m["topic"].endswith("/tracking")]
     topics = [m["topic"] for m in lines]
     assert topics == ["pet/ai/cam_bowls/zone", "pet/ai/cam_bowls/zone", "pet/ai/cam_bowls/event"]
     leave = lines[1]["payload"]
@@ -142,7 +146,7 @@ def test_pipeline_short_stay_emits_no_feeding_event(monkeypatch, tmp_path):
     stats = pipeline.run(make_cfg(min_dwell_s=10.0), dry_run=True, jsonl_path=out)
     assert stats.events == 0
     assert stats.zone_events == 2  # enter + leave 仍然上报，只是不生成进食候选事件
-    assert all(m["topic"].endswith("/zone") for m in read_jsonl(out))
+    assert all(m["topic"].endswith(("/zone", "/tracking")) for m in read_jsonl(out))
 
 
 def test_pipeline_realtime_override_passed_to_source(monkeypatch, tmp_path):

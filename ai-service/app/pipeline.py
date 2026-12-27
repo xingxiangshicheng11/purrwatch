@@ -1,4 +1,4 @@
-"""AI 视觉主流水线：视频源 → 检测跟踪 → 身份 → 区域状态机 → 异常规则 → MQTT/JSONL。"""
+"""AI 视觉主流水线：视频源 → 检测跟踪 → 区域状态机 → 异常规则 → MQTT/JSONL。"""
 
 from __future__ import annotations
 
@@ -10,13 +10,12 @@ from typing import Any
 
 from .config import CameraConfig
 from .detector import Detector
-from .events import EventIdGenerator, build_anomaly_payload, build_feeding_payload, build_zone_payload
-from .identity import IdentityRecognizer, IdentityResult
+from .edge_adapter import EdgeAdapter
+from .identity import DEFAULT_UNKNOWN
 from .publisher import Publisher
-from .rules import AnomalyEngine
-from .sources import FramePacket, VideoSource
+from .sources import VideoSource
 from .visualize import Visualizer
-from .zones import Observation, ZoneEvent, ZoneTracker
+from .zones import Observation
 
 logger = logging.getLogger("app.pipeline")
 
@@ -77,6 +76,9 @@ def run(
     source_override: str | None = None,
     realtime: bool | None = None,
     max_frames: int | None = None,
+    frame_source=None,
+    detector_backend=None,
+    display=None,
 ) -> RunStats:
     """运行一次分析。异常由调用方（main）处理；本函数保证释放视频/发布器/视频写入器。"""
     started = time.monotonic()
@@ -88,7 +90,7 @@ def run(
         source_type = "rtsp"
     effective_realtime = cfg.realtime if realtime is None else bool(realtime)
 
-    source = VideoSource(
+    source = frame_source if frame_source is not None else VideoSource(
         source_value,
         source_type,
         infer_fps=cfg.inference.infer_fps,
@@ -96,7 +98,7 @@ def run(
         rtsp_transport=cfg.rtsp_transport,
         reconnect=True,
     )
-    detector = Detector(
+    detector = detector_backend if detector_backend is not None else Detector(
         weights=_resolve_weights(cfg),
         device=cfg.device_arg,
         imgsz=cfg.model.imgsz,
@@ -107,81 +109,15 @@ def run(
         min_box_px=cfg.model.min_box_px,
         tracker=cfg.inference.tracker,
     )
-    identity = IdentityRecognizer(
-        cfg.resolve_path(cfg.identity.gallery_dir),
-        enabled=cfg.identity.enabled,
-        model_name=cfg.identity.model,
-        top1_threshold=cfg.identity.top1_threshold,
-        margin=cfg.identity.margin,
-        min_frames=cfg.identity.min_frames,
-        ema_alpha=cfg.identity.ema_alpha,
-        min_box_px=cfg.identity.min_box_px,
-        blur_laplacian_min=cfg.identity.blur_laplacian_min,
-        device=cfg.model.device,
-    )
-    zone_tracker = ZoneTracker(
-        cfg.zones,
-        anchor=cfg.zone_rules.anchor,
-        enter_confirm_s=cfg.zone_rules.enter_confirm_s,
-        leave_grace_s=cfg.zone_rules.leave_grace_s,
-        track_lost_s=cfg.zone_rules.track_lost_s,
-        emit_leave_on_lost=cfg.zone_rules.emit_leave_on_lost,
-    )
-    anomalies = AnomalyEngine(cfg.anomalies)
-    id_generator = EventIdGenerator(cfg.camera_id)
-
     jsonl_target = Path(jsonl_path) if jsonl_path else _resolve_output(cfg, cfg.output.jsonl_path)
     annotated_target = Path(annotated_video) if annotated_video else _resolve_output(cfg, cfg.output.annotated_video)
     publisher = Publisher(cfg, dry_run=dry_run, jsonl_path=jsonl_target)
     visualizer: Visualizer | None = None
 
-    def identity_for(track_id: int) -> IdentityResult:
-        return identity.result(track_id)
-
-    def handle_zone_events(events: list[ZoneEvent]) -> None:
-        for ze in events:
-            ident = identity_for(ze.track_id)
-            payload = build_zone_payload(cfg.camera_id, ze, identity=ident)
-            publisher.publish_zone(payload)
-            stats.zone_events += 1
-            logger.debug(
-                "ZONE %s %s track=%d cat=%s ts=%d", ze.state, ze.zone, ze.track_id, payload["cat_id"], ze.ts_ms
-            )
-            if visualizer is not None:
-                visualizer.set_banner(f"ZONE {ze.state.upper()} {ze.zone} track#{ze.track_id}", ze.ts_ms)
-            if ze.state == "leave" and cfg.feeding.enabled:
-                event_type = cfg.feeding.zones.get(ze.zone)
-                dwell = ze.dwell_s if ze.dwell_s is not None else 0.0
-                if event_type and dwell >= cfg.feeding.min_dwell_s:
-                    ev = build_feeding_payload(
-                        cfg.camera_id,
-                        ze,
-                        event_type,
-                        ident,
-                        id_generator=id_generator,
-                        min_dwell_s=cfg.feeding.min_dwell_s,
-                        confidence_weight=cfg.feeding.confidence_weight,
-                    )
-                    publisher.publish_event(ev)
-                    stats.events += 1
-                    stats.event_types[ev["event_type"]] = stats.event_types.get(ev["event_type"], 0) + 1
-                    logger.info(
-                        "EVENT %s id=%s track=%d cat=%s identity=%s dwell=%.2fs closed_by=%s",
-                        ev["event_type"],
-                        ev["event_id"],
-                        ze.track_id,
-                        ev["cat_id"],
-                        ev["identity"],
-                        dwell,
-                        ze.reason,
-                    )
-                    if visualizer is not None:
-                        visualizer.set_banner(f"EVENT {ev['event_type']} ({ev['cat_id']})", ze.ts_ms)
-
-    last_packet: FramePacket | None = None
+    adapter = EdgeAdapter(cfg, publisher)
+    frames = source.frames()
     try:
-        for packet in source.frames():
-            last_packet = packet
+        for packet in frames:
             ts_ms = packet.ts_ms
             frame = packet.frame
             height, width = frame.shape[:2]
@@ -192,45 +128,25 @@ def run(
                 for d in detections
                 if d.track_id is not None
             ]
+            observations = adapter.process(ts_ms, observations, width, height)
             stats.detections += len(observations)
+            stats.zone_events = adapter.zone_count
+            stats.event_types = dict(adapter.event_types)
+            stats.events = sum(stats.event_types.values())
 
-            identity.update(frame, observations, ts_ms)
-
-            zone_events = zone_tracker.update(ts_ms, observations, (width, height))
-            handle_zone_events(zone_events)
-
-            rule_events = anomalies.update(ts_ms, observations, (width, height), zone_events)
-            for rule_event in rule_events:
-                ev = build_anomaly_payload(
-                    cfg.camera_id,
-                    rule_event,
-                    identity_lookup=identity_for,
-                    id_generator=id_generator,
-                )
-                publisher.publish_event(ev)
-                stats.events += 1
-                stats.event_types[ev["event_type"]] = stats.event_types.get(ev["event_type"], 0) + 1
-                logger.info(
-                    "EVENT %s id=%s tracks=%s cat=%s ts=%d",
-                    ev["event_type"],
-                    ev["event_id"],
-                    rule_event.track_ids,
-                    ev["cat_id"],
-                    ev["ts_ms"],
-                )
-                if visualizer is not None:
-                    visualizer.set_banner(f"EVENT {ev['event_type']} (需关注)", rule_event.ts_ms)
+            if display is not None:
+                display(frame, observations, adapter.zones)
 
             if annotated_target is not None:
                 if visualizer is None:
                     visualizer = Visualizer(annotated_target, cfg.inference.infer_fps, (width, height))
-                identities_now = {o.track_id: identity.result(o.track_id) for o in observations}
+                identities_now = {o.track_id: DEFAULT_UNKNOWN for o in observations}
                 canvas = visualizer.draw(
                     frame,
                     ts_ms=ts_ms,
                     observations=observations,
                     identities=identities_now,
-                    zones=cfg.zones,
+                    zones=adapter.zones,
                 )
                 visualizer.write(canvas)
 
@@ -243,14 +159,23 @@ def run(
                 logger.info("达到 max_frames=%d，提前结束", max_frames)
                 break
 
-        # 视频/流正常结束：关闭仍激活的区域停留（reason=eos），避免丢失结尾事件
-        if last_packet is not None:
-            handle_zone_events(zone_tracker.flush(last_packet.ts_ms))
     finally:
-        if visualizer is not None:
-            visualizer.close()
-        publisher.close()
-        stats.elapsed_s = time.monotonic() - started
-        logger.info("运行结束: %s", stats.as_dict())
+        try:
+            adapter.finish()
+            stats.zone_events = adapter.zone_count
+            stats.event_types = dict(adapter.event_types)
+            stats.events = sum(stats.event_types.values())
+        finally:
+            try:
+                if hasattr(frames, "close"):
+                    frames.close()
+            finally:
+                try:
+                    if visualizer is not None:
+                        visualizer.close()
+                finally:
+                    publisher.close()
+                    stats.elapsed_s = time.monotonic() - started
+                    logger.info("运行结束: %s", stats.as_dict())
 
     return stats
