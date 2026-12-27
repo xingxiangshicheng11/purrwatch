@@ -15,16 +15,26 @@ def publish_message(topic: str, payload: dict) -> bool:
         return False
 
 
+def _sensor_topic_node(topic: str, suffix: str) -> str | None:
+    parts = topic.split("/")
+    if len(parts) != 4 or parts[0] != "pet" or parts[1] != "sensor" or parts[3] != suffix:
+        return None
+    node_id = parts[2]
+    return node_id if node_id else None
+
+
 def _dispatch(topic: str, payload: dict) -> None:
     from .database import SessionLocal
     from .services import ingest
 
     with SessionLocal() as db:
         try:
-            if topic.startswith("pet/sensor/") and topic.endswith("/telemetry"):
-                ingest.ingest_telemetry(db, payload)
-            elif topic.startswith("pet/sensor/") and topic.endswith("/status"):
-                ingest.ingest_sensor_status(db, payload)
+            telemetry_node = _sensor_topic_node(topic, "telemetry")
+            status_node = _sensor_topic_node(topic, "status")
+            if telemetry_node is not None:
+                ingest.ingest_telemetry(db, payload, expected_node_id=telemetry_node)
+            elif status_node is not None:
+                ingest.ingest_sensor_status(db, payload, expected_node_id=status_node)
             elif topic.startswith("pet/ai/") and topic.endswith("/event"):
                 ingest.ingest_ai_event(db, payload)
             elif topic.startswith("pet/ai/") and topic.endswith("/zone"):

@@ -165,19 +165,33 @@ class SamplingController:
 class TelemetryState:
     """Simple simulated weight/environment values that drift with elapsed time."""
 
-    def __init__(self, food_g: float = 380.0, water_g: float = 1250.0, temp_c: float = 24.5, humidity: float = 52.0):
+    def __init__(
+        self,
+        food_g: float = 380.0,
+        water_g: float = 1250.0,
+        temp_c: float = 24.5,
+        humidity: float = 52.0,
+        food_rate_g_per_s: float = 1.5,
+        water_rate_g_per_s: float = 2.0,
+        temp_rate_c_per_s: float = 0.1,
+        humidity_rate_per_s: float = 0.2,
+    ):
         self.food_g = food_g
         self.water_g = water_g
         self.temp_c = temp_c
         self.humidity = humidity
+        self.food_rate_g_per_s = food_rate_g_per_s
+        self.water_rate_g_per_s = water_rate_g_per_s
+        self.temp_rate_c_per_s = temp_rate_c_per_s
+        self.humidity_rate_per_s = humidity_rate_per_s
 
     def advance(self, dt: float) -> None:
         if dt <= 0:
             return
-        self.food_g = max(0.0, self.food_g - 1.5 * dt)
-        self.water_g = max(0.0, self.water_g - 2.0 * dt)
-        self.temp_c += 0.1 * dt
-        self.humidity = min(100.0, self.humidity + 0.2 * dt)
+        self.food_g = max(0.0, self.food_g - self.food_rate_g_per_s * dt)
+        self.water_g = max(0.0, self.water_g - self.water_rate_g_per_s * dt)
+        self.temp_c += self.temp_rate_c_per_s * dt
+        self.humidity = min(100.0, self.humidity + self.humidity_rate_per_s * dt)
 
 
 def run_dry(
@@ -189,18 +203,33 @@ def run_dry(
     smoke_only: bool = False,
     illuminance: float | None = None,
     pir_motion: bool | None = None,
+    *,
+    food_g: float = 380.0,
+    water_g: float = 1250.0,
+    temp_c: float = 24.5,
+    humidity: float = 52.0,
+    food_rate_g_per_s: float = 1.5,
+    water_rate_g_per_s: float = 2.0,
+    temp_rate_c_per_s: float = 0.1,
+    humidity_rate_per_s: float = 0.2,
 ) -> None:
-    food = 380.0
-    water = 1250.0
-    temp = 24.5
-    humidity = 52.0
+    state = TelemetryState(
+        food_g=food_g,
+        water_g=water_g,
+        temp_c=temp_c,
+        humidity=humidity,
+        food_rate_g_per_s=food_rate_g_per_s,
+        water_rate_g_per_s=water_rate_g_per_s,
+        temp_rate_c_per_s=temp_rate_c_per_s,
+        humidity_rate_per_s=humidity_rate_per_s,
+    )
     for i in range(count):
         payload = build_payload(
             node_id,
-            food,
-            water,
-            temp,
-            humidity,
+            state.food_g,
+            state.water_g,
+            state.temp_c,
+            state.humidity,
             "normal",
             smoke_mv=smoke_mv,
             smoke_alarm=smoke_alarm,
@@ -209,10 +238,7 @@ def run_dry(
             pir_motion=pir_motion,
         )
         print(json.dumps(payload, ensure_ascii=False))
-        food = max(0.0, food - 1.5)
-        water = max(0.0, water - 2.0)
-        temp = round(temp + 0.1, 1)
-        humidity = round(humidity + 0.2, 1)
+        state.advance(interval)
         if i < count - 1 and interval > 0:
             time.sleep(interval)
 
@@ -236,6 +262,14 @@ def run_mqtt(
     smoke_only: bool = False,
     illuminance: float | None = None,
     pir_motion: bool | None = None,
+    food_g: float = 380.0,
+    water_g: float = 1250.0,
+    temp_c: float = 24.5,
+    humidity: float = 52.0,
+    food_rate_g_per_s: float = 1.5,
+    water_rate_g_per_s: float = 2.0,
+    temp_rate_c_per_s: float = 0.1,
+    humidity_rate_per_s: float = 0.2,
 ) -> None:
     """Run one simulated sensor node against an MQTT broker.
 
@@ -252,7 +286,16 @@ def run_mqtt(
 
     topics = topics_for(topic_prefix, node_id)
     sampling = SamplingController(normal_interval=interval, focus_interval=focus_interval)
-    state = TelemetryState()
+    state = TelemetryState(
+        food_g=food_g,
+        water_g=water_g,
+        temp_c=temp_c,
+        humidity=humidity,
+        food_rate_g_per_s=food_rate_g_per_s,
+        water_rate_g_per_s=water_rate_g_per_s,
+        temp_rate_c_per_s=temp_rate_c_per_s,
+        humidity_rate_per_s=humidity_rate_per_s,
+    )
     connected = threading.Event()
     stopped = threading.Event()
     connect_errors: list[str] = []
@@ -445,6 +488,30 @@ def main() -> None:
     )
     parser.add_argument("--keepalive", type=int, default=DEFAULT_KEEPALIVE, help="MQTT keepalive in seconds")
     parser.add_argument(
+        "--food-g", type=_non_negative_float, default=380.0, help="initial simulated food weight in grams"
+    )
+    parser.add_argument(
+        "--water-g", type=_non_negative_float, default=1250.0, help="initial simulated water weight in grams"
+    )
+    parser.add_argument(
+        "--temp-c", type=_non_negative_float, default=24.5, help="initial simulated temperature in Celsius"
+    )
+    parser.add_argument(
+        "--humidity", type=_non_negative_float, default=52.0, help="initial simulated humidity in percent"
+    )
+    parser.add_argument(
+        "--food-rate", type=_non_negative_float, default=1.5, help="simulated food decrease in grams per second"
+    )
+    parser.add_argument(
+        "--water-rate", type=_non_negative_float, default=2.0, help="simulated water decrease in grams per second"
+    )
+    parser.add_argument(
+        "--temp-rate", type=_non_negative_float, default=0.1, help="simulated temperature drift in Celsius per second"
+    )
+    parser.add_argument(
+        "--humidity-rate", type=_non_negative_float, default=0.2, help="simulated humidity drift in percent per second"
+    )
+    parser.add_argument(
         "--run-seconds",
         type=_non_negative_float,
         default=0.0,
@@ -515,6 +582,14 @@ def main() -> None:
             smoke_only=args.smoke_only,
             illuminance=args.illuminance,
             pir_motion=pir_motion,
+            food_g=args.food_g,
+            water_g=args.water_g,
+            temp_c=args.temp_c,
+            humidity=args.humidity,
+            food_rate_g_per_s=args.food_rate,
+            water_rate_g_per_s=args.water_rate,
+            temp_rate_c_per_s=args.temp_rate,
+            humidity_rate_per_s=args.humidity_rate,
         )
         return
 
@@ -537,6 +612,14 @@ def main() -> None:
             smoke_only=args.smoke_only,
             illuminance=args.illuminance,
             pir_motion=pir_motion,
+            food_g=args.food_g,
+            water_g=args.water_g,
+            temp_c=args.temp_c,
+            humidity=args.humidity,
+            food_rate_g_per_s=args.food_rate,
+            water_rate_g_per_s=args.water_rate,
+            temp_rate_c_per_s=args.temp_rate,
+            humidity_rate_per_s=args.humidity_rate,
         )
     except Exception as exc:
         print(json.dumps({"error": str(exc), "hint": "start Mosquitto or use --dry-run"}, ensure_ascii=False))

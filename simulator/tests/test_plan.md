@@ -96,7 +96,7 @@ python -m pytest simulator\tests -q
 
 ## 5. 本轮不覆盖的部分
 
-1. **真实硬件**：`firmware/` 未到货，节点行为用 `sensor_sim.py` 替代。
+1. **真实硬件**：本模拟器测试范围不覆盖真实 BearPi 硬件；真实三节点实板验证见 `docs/hardware/n4-board-validation-report.md`、`docs/experiments/n5-network-delivery.md` 与 `docs/experiments/n6-d-integration-recovery-report.md`，无硬件时节点行为用 `sensor_sim.py` 替代。
 2. **摄像头与 AI 推理**：`ai-service/` 的检测精度需真实视频源；本轮只保证其 MQTT 报文能被后台正确解析（用 `ai_event_sim.py` 造数据）。
 3. **前端交互**：除第 4 节清单外，其余页面属 frontend 范围。
 4. **真实 ffmpeg 切片**：片段接口的“文件不存在/存在”两种情况都有测试，但没有真跑录像切片段（依赖媒体目录和录像源）。

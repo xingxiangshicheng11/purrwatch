@@ -1,9 +1,9 @@
 <script setup>
-import { onMounted } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { auth } from '../api/client'
-import { initConsole } from '../prototype/console'
+import { initConsole, teardownConsole } from '../prototype/console'
 import { consoleShell } from '../prototype/shell'
 
 const router = useRouter()
@@ -20,6 +20,11 @@ onMounted(() => {
   }
   window.__pwLogoutHook = logout
   document.getElementById('pwLogout')?.addEventListener('click', logout)
+})
+
+onBeforeUnmount(() => {
+  teardownConsole()
+  window.__pwLogoutHook = null
 })
 </script>
 

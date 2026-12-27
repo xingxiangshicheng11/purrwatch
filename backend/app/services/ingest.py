@@ -35,6 +35,39 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _parse_ts_ms(value: Any, now_ms: int) -> Optional[int]:
+    """Resolve a payload timestamp: missing/null/0 use server time; malformed values are rejected."""
+    if isinstance(value, bool):
+        return None
+    if value is None or value == 0 or value == "":
+        return now_ms
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, float):
+        if math.isfinite(value) and value > 0:
+            return int(value)
+        return None
+    return None
+
+
+def _parse_finite_float(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    parsed = float(value)
+    return parsed if math.isfinite(parsed) else None
+
+
+def _allowed_sensor_fields(node_id: str) -> Optional[frozenset[str]]:
+    """Board-specific field isolation for BearPi N5/N6 node prefixes; legacy nodes keep all fields."""
+    if node_id.startswith("env-"):
+        return frozenset({"temp_c", "humidity", "illuminance"})
+    if node_id.startswith("pir-"):
+        return frozenset({"pir_motion"})
+    if node_id.startswith("smoke-"):
+        return frozenset({"smoke_mv", "smoke_alarm"})
+    return None
+
+
 def _alert_exists(db: Session, title: str, since_ms: int, source: str | None = None) -> bool:
     query = db.query(Alert).filter(Alert.title == title, Alert.created_ts_ms >= since_ms)
     if source:
@@ -145,14 +178,23 @@ def _handle_smoke_alarm(
     _broadcast_alert(alert)
 
 
-def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorReading]:
+def ingest_telemetry(
+    db: Session, payload: dict[str, Any], expected_node_id: Optional[str] = None
+) -> Optional[SensorReading]:
     now = _now_ms()
-    node_id = str(payload.get("node_id") or "bowls-01")
+    raw_node_id = payload.get("node_id")
+    if not isinstance(raw_node_id, str) or not raw_node_id:
+        return None
+    node_id = raw_node_id
+    if expected_node_id is not None and node_id != expected_node_id:
+        return None
     node = db.get(SensorNode, node_id)
     if node is None or node.owner_id is None:
         return None
     owner_id = int(node.owner_id)
-    ts_ms = int(payload.get("ts_ms") or now)
+    ts_ms = _parse_ts_ms(payload.get("ts_ms"), now)
+    if ts_ms is None:
+        return None
     existing = db.query(SensorReading).filter(SensorReading.node_id == node_id, SensorReading.ts_ms == ts_ms).first()
     if existing is not None:
         node.online = True
@@ -162,19 +204,26 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorRea
         db.commit()
         db.refresh(existing)
         return existing
-    raw_pir = payload.get("pir_motion")
+    allowed_fields = _allowed_sensor_fields(node_id)
+
+    def sensor_field(name: str) -> Any:
+        if allowed_fields is not None and name not in allowed_fields:
+            return None
+        return payload.get(name)
+
+    raw_pir = sensor_field("pir_motion")
     pir_motion = None
     if isinstance(raw_pir, bool):
         pir_motion = raw_pir
     elif isinstance(raw_pir, (int, float)) and raw_pir in (0, 1):
         pir_motion = bool(raw_pir)
-    raw_smoke_alarm = payload.get("smoke_alarm")
+    raw_smoke_alarm = sensor_field("smoke_alarm")
     smoke_alarm = None
     if isinstance(raw_smoke_alarm, bool):
         smoke_alarm = raw_smoke_alarm
     elif isinstance(raw_smoke_alarm, (int, float)) and raw_smoke_alarm in (0, 1):
         smoke_alarm = bool(raw_smoke_alarm)
-    raw_smoke_mv = payload.get("smoke_mv")
+    raw_smoke_mv = sensor_field("smoke_mv")
     smoke_mv = None
     if isinstance(raw_smoke_mv, (int, float)) and not isinstance(raw_smoke_mv, bool):
         parsed_smoke_mv = float(raw_smoke_mv)
@@ -184,11 +233,11 @@ def ingest_telemetry(db: Session, payload: dict[str, Any]) -> Optional[SensorRea
         owner_id=owner_id,
         node_id=node_id,
         ts_ms=ts_ms,
-        food_g=payload.get("food_g"),
-        water_g=payload.get("water_g"),
-        temp_c=payload.get("temp_c"),
-        humidity=payload.get("humidity"),
-        illuminance=payload.get("illuminance"),
+        food_g=_parse_finite_float(sensor_field("food_g")),
+        water_g=_parse_finite_float(sensor_field("water_g")),
+        temp_c=_parse_finite_float(sensor_field("temp_c")),
+        humidity=_parse_finite_float(sensor_field("humidity")),
+        illuminance=_parse_finite_float(sensor_field("illuminance")),
         pir_motion=pir_motion,
         smoke_mv=smoke_mv,
         smoke_alarm=smoke_alarm,
@@ -756,20 +805,27 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     return event
 
 
-def ingest_sensor_status(db: Session, payload: dict[str, Any]) -> Optional[SensorNode]:
-    node_id = str(payload.get("node_id") or "")
-    if not node_id:
+def ingest_sensor_status(
+    db: Session, payload: dict[str, Any], expected_node_id: Optional[str] = None
+) -> Optional[SensorNode]:
+    raw_node_id = payload.get("node_id")
+    if not isinstance(raw_node_id, str) or not raw_node_id:
+        return None
+    node_id = raw_node_id
+    if expected_node_id is not None and node_id != expected_node_id:
         return None
     node = db.get(SensorNode, node_id)
     if node is None or node.owner_id is None:
         return None
     owner_id = int(node.owner_id)
     now = _now_ms()
-    ts_ms = int(payload.get("ts_ms") or now)
+    ts_ms = _parse_ts_ms(payload.get("ts_ms"), now)
+    if ts_ms is None:
+        return None
     online = bool(payload.get("online", True))
     was_online = bool(node.online)
     node.online = online
-    if online:
+    if online and (node.last_seen_ts_ms is None or ts_ms >= node.last_seen_ts_ms):
         node.last_seen_ts_ms = ts_ms
     node.updated_ts_ms = now
     alert = None

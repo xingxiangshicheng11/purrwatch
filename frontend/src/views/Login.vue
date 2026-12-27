@@ -174,7 +174,7 @@ function enterOfflineDemo() {
           </form>
           <button class="login-demo" type="button" @click="loginDemo">用演示账号直接进入 →</button>
           <button class="login-demo login-demo-offline" type="button" @click="enterOfflineDemo">
-            后端未启动？进入离线演示（内置 Mock，只读）
+            离线演示模式（MOCK，内置样例，只读）
           </button>
           <p class="login-hint">当前演示环境账号为 <code>demo</code>，密码 <code>demo123456</code></p>
         </div>

@@ -97,14 +97,14 @@
 | id | INTEGER PK | 自增 ID |
 | node_id | TEXT | 传感器节点 ID |
 | ts_ms | INTEGER | 时间戳 |
-| food_g | FLOAT | 食盆重量 |
-| water_g | FLOAT | 水盆重量 |
-| temp_c | FLOAT | 温度 |
-| humidity | FLOAT | 湿度 |
-| illuminance | FLOAT | 光照强度，可空（IA1/BH1750 等） |
-| pir_motion | BOOLEAN | PIR 人体/热源活动，可空（IS1 等） |
-| smoke_mv | FLOAT | 烟感 MQ-2 ADC 电压 mV，可空（SF1 等） |
-| smoke_alarm | BOOLEAN | 烟感设备侧报警状态，可空 |
+| food_g | FLOAT | 食盆重量，可空；N5/N6 三块 BearPi 固定为 NULL；旧节点/模拟器数值不得当作真实硬件称重 |
+| water_g | FLOAT | 水盆重量，可空；N5/N6 三块 BearPi 固定为 NULL；软件模拟称重为 `SIMULATED` |
+| temp_c | FLOAT | 温度 ℃，可空（IA1） |
+| humidity | FLOAT | 相对湿度 %RH，可空（IA1） |
+| illuminance | FLOAT | 光照强度 lux，可空（IA1/BH1750） |
+| pir_motion | BOOLEAN | PIR 人体/热源活动，可空（IS1）；不代表猫识别/猫在场 |
+| smoke_mv | FLOAT | MQ-2 未经标定的原始 ADC 读数 mV，可空（SF1）；不代表 ppm 或准确烟雾浓度 |
+| smoke_alarm | BOOLEAN | 旧协议/模拟器显式烟感报警状态，可空；当前 SF1 固件不发送 |
 | sampling_mode | TEXT | `normal` / `focus` |
 
 ## events
@@ -195,10 +195,10 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| node_id | TEXT PK | 传感器节点 ID，如称重节点 `bowls-01`、烟感节点 `smoke-01` |
+| node_id | TEXT PK | 传感器节点 ID，如 `env-01`（E53-IA1）、`pir-01`（E53-IS1）、`smoke-01`（E53-SF1）；旧称重模拟节点 `bowls-01` 保留兼容 |
 | name | TEXT | 节点名称，可空 |
 | location | TEXT | 节点位置，可空 |
-| online | BOOLEAN | 是否在线 |
-| last_seen_ts_ms | INTEGER | 最近心跳/遥测时间 |
+| online | BOOLEAN | 后端判定节点是否在线（ONLINE/OFFLINE 的数据来源；UNKNOWN 由前端在缺少状态时处理） |
+| last_seen_ts_ms | INTEGER | 最近心跳/遥测时间；在线状态与数据新鲜度需区分，旧数据标注为 STALE |
 | sampling_mode | TEXT | `normal` / `focus` |
-| updated_ts_ms | INTEGER | 更新时间 |
+| updated_ts_ms | INTEGER | 更新时间；`sensor_readings` 与节点表均按 `owner_id` 做多用户隔离 |
