@@ -10,6 +10,7 @@ class User(Base):
     username = Column(String(64), unique=True, nullable=False, index=True)
     password_hash = Column(String(256), nullable=False)
     role = Column(String(16), default="user", nullable=False)
+    token_version = Column(Integer, nullable=False, default=0)
     created_ts_ms = Column(Integer, nullable=False)
 
 

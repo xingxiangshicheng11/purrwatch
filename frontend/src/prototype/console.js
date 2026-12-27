@@ -2142,7 +2142,7 @@ renderers.profile = () => {
           ${row('会话校验', me ? 'token 有效（/api/auth/me 已通过）' : '未通过，可能已过期', me ? '' : 'text-rose')}
           <div class="row" style="margin-top:16px;gap:12px">
             <button class="btn btn-ghost btn-sm" data-action="pwd-change">修改密码</button>
-            <span class="faint" style="font-size:11.5px">修改后可继续使用当前登录状态，下次登录请使用新密码</span>
+            <span class="faint" style="font-size:11.5px">修改后旧登录会立即失效，需要使用新密码重新登录</span>
           </div>
         </section>
       </div>
@@ -2893,6 +2893,7 @@ const actions = {
     <div class="field"><label>当前密码</label><input id="pwdCurrent" type="password" autocomplete="current-password" /></div>
     <div class="field"><label>新密码（6～128 位）</label><input id="pwdNew" type="password" autocomplete="new-password" /></div>
     <div class="field"><label>确认新密码</label><input id="pwdConfirm" type="password" autocomplete="new-password" /></div>
+    <p class="faint" style="font-size:12px;line-height:1.7;margin:0 0 12px">修改成功后，当前登录 Token 会立即失效，需要使用新密码重新登录。</p>
     <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="pwd-submit">保存</button></div>`),
   'pwd-submit': async () => {
     const currentPassword = $('#pwdCurrent')?.value || '';
@@ -2904,7 +2905,8 @@ const actions = {
     try {
       await apiSend('POST', '/api/auth/password', { current_password: currentPassword, new_password: newPassword });
       closeModal();
-      toast('密码已修改，请使用新密码登录');
+      toast('密码已修改，旧登录已失效，请重新登录');
+      setTimeout(() => actions.logout(), 700);
     } catch (e) { apiErr(e); }
   },
   snapshot: () => toast('已抓一帧，保存到 storage/snapshots/（演示）', '📸'),
