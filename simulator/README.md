@@ -78,6 +78,10 @@ docker exec -i purrwatch-mosquitto mosquitto_pub -h 127.0.0.1 -t "pet/sensor/bow
 | `--focus-interval` | `0.2` | `focus` 上报周期（秒） |
 | `--status-interval` | `10.0` | 在线状态心跳周期（秒） |
 | `--keepalive` | `30` | MQTT keepalive（秒） |
+| `--food-g` / `--water-g` | `380.0` / `1250.0` | 模拟食盆/水盆初始重量（克） |
+| `--temp-c` / `--humidity` | `24.5` / `52.0` | 模拟初始温度（℃）/ 湿度（%） |
+| `--food-rate` / `--water-rate` | `1.5` / `2.0` | 模拟食盆/水盆每秒减少克数；设为 `0` 可保持稳定 |
+| `--temp-rate` / `--humidity-rate` | `0.1` / `0.2` | 模拟温度/湿度每秒漂移量；设为 `0` 可保持稳定 |
 | `--count` | `0` | 遥测条数，`0` 表示持续运行；`--dry-run` 时 `0` 等价于 1 |
 | `--run-seconds` | `0` | 运行指定秒数后正常退出；`0` 表示不限制 |
 | `--simulate-crash-after` | `0` | 发完 N 条遥测后直接退出，用于测试 LWT；`0` 表示关闭 |
@@ -93,4 +97,4 @@ LWT 测试示例（`--simulate-crash-after 2` 模拟进程被强制结束，不�
 ## 当前边界
 
 - 后台已具备 MQTT 订阅与遥测入库能力：启用 `PURRWATCH_MQTT_ENABLED=true` 后，模拟节点发出的遥测会进入 `sensor_readings`，可通过 `/api/telemetry/latest`、`/api/telemetry/series` 查询。`verify_mqtt.py` 只验证 Broker 与节点之间的协议行为，不直接调用后台。
-- 模拟器仍只使用现有 `bowls-01` 遥测字段。以后接入 E53 扩展板的温湿度、光照等可选字段时，需要先和后台同步契约再扩展。
+- 模拟器默认使用兼容旧协议的 `bowls-01` 字段（含模拟称重）；真实三块 BearPi 节点的字段与语义以 `docs/contracts/mqtt_topics.md` 为准（`env-01` 温湿度/光照、`pir-01` PIR、`smoke-01` 原始 ADC mV，`food_g/water_g` 为 null），模拟器数据不得当作实测硬件结果。

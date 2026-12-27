@@ -47,15 +47,24 @@ e53_sf1_status_t e53_sf1_read_adc(e53_sf1_adc_sample_t *sample);
 
 /*
  * Configure GPIO11 as PWM3 output and initialise PWM3. The buzzer is left in
- * the OFF state after successful initialisation.
+ * the OFF state after successful initialisation. Repeated calls are safe and
+ * leave the buzzer OFF without reinitialising the peripherals.
  */
 e53_sf1_status_t e53_sf1_beep_init(void);
 
 /*
  * Turn the buzzer ON/OFF. Repeatedly setting the current state is a no-op.
- * Requires a successful e53_sf1_beep_init() first.
+ * Requires a successful e53_sf1_beep_init() first. OFF stops PWM3 rather than
+ * only changing the software state.
  */
 e53_sf1_status_t e53_sf1_beep_set(e53_sf1_beep_state_t state);
+
+/*
+ * Query the driver-maintained buzzer state. Returns E53_SF1_ERR_NOT_INIT until
+ * e53_sf1_beep_init() succeeds. The returned state is only updated after the
+ * underlying PWM operation succeeds.
+ */
+e53_sf1_status_t e53_sf1_beep_get_state(e53_sf1_beep_state_t *state);
 
 /* Stable ASCII status label for serial logs. */
 const char *e53_sf1_status_name(e53_sf1_status_t status);

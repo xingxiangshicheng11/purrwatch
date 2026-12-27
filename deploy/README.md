@@ -1,314 +1,192 @@
 # PurrWatch 部署说明
 
-两条路线：**本机裸跑（已验证，推荐用于答辩演示）** 和 **Docker（可选，国内镜像受限）**。
-本文以 Windows + PowerShell 为准，命令均在仓库根目录 `D:\cat\purrwatch` 下执行。
+本说明覆盖两种运行方式：**本机裸跑（推荐用于开发/答辩演示）** 与 **Docker Compose**。命令均在仓库根目录（当前检出目录）执行；请勿使用个人机器硬编码路径。
 
 ## 0. 组件与端口
 
 | 组件 | 作用 | 端口 | 必需性 |
 |---|---|---|---|
-| Mosquitto | MQTT Broker，设备和后台的通道 | 1883 | 必需 |
-| backend（FastAPI） | 订阅 MQTT、入库、对外 HTTP 接口 | 8000 | 必需 |
-| frontend（Vite/Vue3） | 页面 | 5173（dev）/ 8080（Docker nginx） | 演示必需 |
-| sensor_sim / virtual_devices / ai_event_sim | 无硬件时的数据源 | —— | 演示必需 |
-| MediaMTX | RTSP/HLS 推流，接摄像头 | 8554/8888 | 可选，无摄像头时可不起 |
-| ai-service | 图像推理 | 内部调用 | 可选，答辩阶段可用 `ai_event_sim.py` 替代 |
+| Mosquitto | MQTT Broker，真实 BearPi 与后端/模拟器的消息通道 | 1883 | 必需 |
+| backend（FastAPI） | 认证、MQTT 消费、遥测入库、告警/规则、REST API | 8000 | 必需 |
+| frontend（Vite/Vue3） | Console 管理端：登录、三节点监测、实时/回放、事件告警、设备/设置等页面 | 5173（dev，可用 5174）/ 8080（Docker nginx） | 演示必需 |
+| sensor_sim / virtual_devices / ai_event_sim | 无真实硬件/摄像头时的模拟数据源 | — | 可选 |
+| MediaMTX | RTSP/HLS 推流 | 8554 / 8888 | 可选（无摄像头可不起） |
+| ai-service | 图像推理骨架/demo | 内部调用 | 可选 |
 
 ## 1. 本机裸跑（推荐）
 
 ### 1.1 环境要求
 
-| 项 | 版本（本机实测） | 检查命令 |
-|---|---|---|
-| Python | 3.13.16 | `python -V` |
-| Node.js / npm | 22.23.2 / 10.9.8 | `node -v` / `npm -v` |
-| Mosquitto | 2.1.x，装在 `D:\Mosquitto` | `Get-Service mosquitto` |
-
-Python 依赖：
+- Python 3.13（仓库通常使用 `.venv/`）
+- Node.js 24 + npm（其他满足 Vite 6 的 Node 版本亦可）
+- Docker Desktop（用于 Mosquitto/MediaMTX）或本机 Mosquitto 2.x
+- 可选：FFmpeg（录像/事件片段脚本）、MediaMTX
 
 ```powershell
-python -m pip install -r backend\requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+npm --prefix frontend install
 ```
 
-前端依赖：
+### 1.2 启动顺序
+
+**终端 1：Mosquitto（Docker，最简单）**
 
 ```powershell
-cd frontend
-npm install
-cd ..
+docker compose -f deploy/docker-compose.yml up -d mosquitto
 ```
 
-### 1.2 Mosquitto
+或使用本机 Mosquitto（监听地址需覆盖局域网设备访问：`listener 1883 0.0.0.0`，并放行 TCP 1883 入站；配置样例见 `deploy/mosquitto/mosquitto.conf`）。`allow_anonymous true` 仅适合课程演示内网，接入真实设备或对外时需启用账号密码/TLS。
 
-服务方式运行（安装时已注册成 Windows 服务，服务名 `mosquitto`）：
+**终端 2：后端**
 
 ```powershell
-Get-Service mosquitto          # 应显示 Running
-net start mosquitto            # 没起来时启动
+$env:PURRWATCH_DB_PATH = "data/purrwatch.db"
+$env:PURRWATCH_STORAGE_DIR = "storage"
+$env:PURRWATCH_MQTT_ENABLED = "true"
+$env:PURRWATCH_MQTT_HOST = "127.0.0.1"
+$env:PURRWATCH_MQTT_PORT = "1883"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
 
-本机实测：默认配置下 **回环地址允许匿名连接**，模拟器直接连 `127.0.0.1:1883` 即可。
-如果换到别的机器或改成监听 `0.0.0.0` 后连不上，在 `D:\Mosquitto\mosquitto.conf` 末尾加：
+- 首次启动自动创建 SQLite 数据库、演示账号 `demo / demo123456` 与演示数据；数据库结构由应用自动创建/补列。
+- 共享/生产环境必须设置随机 `PURRWATCH_SECRET_KEY`；不要提交真实 `.env`、数据库、日志或热点配置。
+- 健康检查：<http://127.0.0.1:8000/health>；OpenAPI：<http://127.0.0.1:8000/docs>。
+- 受保护接口需登录：`POST /api/auth/login` 或 `/api/auth/register` 获取 token，请求头携带 `Authorization: Bearer <token>`。
 
-```conf
-listener 1883 0.0.0.0
-allow_anonymous true
-```
-
-然后 `Restart-Service mosquitto`。
-
-> `mosquitto_sub.exe` / `mosquitto_pub.exe` 没进 PATH，一律用完整路径 `D:\Mosquitto\mosquitto_sub.exe`。
-
-### 1.3 启动顺序
-
-**终端 1：后台**
+**终端 3：前端**
 
 ```powershell
-$env:PURRWATCH_MQTT_ENABLED="true"
-cd backend
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+npm --prefix frontend run dev
 ```
 
-首次启动会自动建表并写种子数据（4 台设备、2 个摄像头、猫档案、样例告警），库在 `data/purrwatch.db`。
-删库重来就删这个文件再启动。
+- 打开 <http://127.0.0.1:5173>；也可使用 5174：`npm --prefix frontend run dev -- --port 5174`，手机连接同一热点后访问 `http://<笔记本IP>:5174/login`。
+- 前端统一走同源相对地址 `/api`、`/ws`，由 Vite（生产由 Nginx）代理到 `http://127.0.0.1:8000`；页面操作说明见 [docs/frontend-guide.md](../docs/frontend-guide.md)。
+- 默认 `REAL` 真实数据模式：登录后左侧进入「三节点监测」可查看 `env-01`/`pir-01`/`smoke-01` 独立卡片、在线状态与按节点历史；首页每 5 秒 HTTP 轮询，真实 API 失败时显示错误/保留旧数据（STALE），不会静默回退 Mock。
+- 登录页的「离线演示模式（MOCK，只读）」仅在用户主动选择时显示内置样例（页面顶部标识 `MOCK`），写操作不可用，不冒充真实硬件数据。
+- 需要生产构建可执行 `npm --prefix frontend run build`。
 
-**终端 2：前端**
+**终端 4+：无硬件时的模拟数据（可选）**
 
 ```powershell
-cd frontend
-npm run dev
+# 传感器节点：默认模拟旧协议 bowls-01（含软件模拟称重，不代表真实硬件）
+.\.venv\Scripts\python.exe simulator\sensor_sim.py --node-id bowls-01 --count 0
+
+# 烟感模拟（模拟器可发 smoke_mv/smoke_alarm；真实 SF1 固件只发 smoke_mv，不发 smoke_alarm）
+.\.venv\Scripts\python.exe simulator\sensor_sim.py --node-id smoke-01 --smoke-mv 1800 --smoke-only --count 0
+
+# 智能设备虚拟回执
+.\.venv\Scripts\python.exe simulator\virtual_devices.py
+
+# AI 事件/区域报文
+.\.venv\Scripts\python.exe simulator\ai_event_sim.py --scenario feed
 ```
 
-打开 http://127.0.0.1:5173（也可 `npm run dev -- --port 5174`）。前端统一走同源相对地址 `/api`、`/ws`，由 Vite 代理到 `http://127.0.0.1:8000`，不用改配置；手机连同一热点后用 `http://<笔记本IP>:5174/login` 打开即可，HLS 地址里的 `127.0.0.1` 会自动换成页面访问的主机名。
+模拟器数据不是实测硬件数据；真实 BearPi 三节点数据通过 `pet/sensor/env-01|pir-01|smoke-01/...` 进入同一后端。
 
-**终端 3、4…：数据源（没有硬件时）**
+### 1.3 真实 BearPi 三节点接入
 
-```powershell
-# 传感器节点：食盆/水盆重量、温湿度
-python simulator\sensor_sim.py --node-id bowls-01 --count 0
+1. 三块 BearPi（E53-IA1/IS1/SF1）与电脑连接同一 2.4 GHz 手机热点，关闭热点客户端隔离。
+2. 在 `firmware/bearpi-hm-nano2/app/purrwatch_node/purrwatch_config.h`（不提交 Git）中填写热点与电脑在热点网段的 IPv4；`PURRWATCH_MQTT_HOST` 不能写 `127.0.0.1`。
+3. Windows 防火墙允许 TCP 1883 入站；电脑 IP 变化后需重新编译/烧录对应板型联网固件。
+4. 后端启动时 `PURRWATCH_MQTT_HOST=127.0.0.1` 即可连本机 Docker Mosquitto；真实节点通过热点 IP 访问同一 1883 端口。
+5. 三节点 ID 与语义：`env-01`（温度℃/湿度%RH/光照lux）、`pir-01`（PIR 人体/热源活动，非猫识别）、`smoke-01`（MQ-2 未经标定的原始 ADC mV，不代表 ppm 或准确浓度）；`food_g/water_g` 为 null，称重为 `SIMULATED` 软件模拟。
 
-# 烟感节点：先登录并创建 smoke-01 节点后，模拟 MQ-2 电压或报警
-python simulator\sensor_sim.py --node-id smoke-01 --smoke-mv 1800 --smoke-only --count 0
+固件接线、构建、烧录和限制见 `firmware/bearpi-hm-nano2/README.md`；N4/N5/N6 实板证据见 `docs/experiments/`。
 
-# 智能设备：空调/风扇/加湿器/出粮器，接收指令并回 ack
-python simulator\virtual_devices.py
-
-# AI 事件：进食、饮水、禁区、多猫、异常
-python simulator\ai_event_sim.py --scenario feed
-```
-
-烟感节点创建示例（先登录获取 `access_token`，接口需带 `Authorization: Bearer <token>`）：
-
-```powershell
-Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/sensor-nodes `
-  -Headers @{ Authorization = "Bearer <token>" } -ContentType "application/json" `
-  -Body '{"node_id":"smoke-01","name":"客厅烟感","location":"客厅"}'
-```
-
-`smoke_mv` 超过用户设置 `smoke_mv_threshold`（默认 1500 mV）或 `smoke_alarm=true` 时，后台生成 critical“烟雾异常”告警，并在当前用户第一路摄像头回放时间轴生成 `anomaly_smoke` 自动标记。
-
-### 1.4 验证部署成功
+### 1.4 验证与停止
 
 | 检查 | 方法 | 期望 |
 |---|---|---|
-| 后台存活 | `Invoke-RestMethod http://127.0.0.1:8000/health` | `{"status":"ok"}` |
-| 后台连上 MQTT | 终端 1 无 `ConnectionRefusedError`；发数据后 `/api/telemetry/latest` 有值 | 遥测落库 |
-| 数据链路 | `python -m pytest simulator\tests\test_e2e_mqtt.py -q` | 12 passed |
-| 页面 | 浏览器打开 5173 | 首页有数据，事件/设备页可操作 |
+| 后端存活 | `Invoke-RestMethod http://127.0.0.1:8000/health` | HTTP 200 / `status=ok` |
+| MQTT 消费 | 真实 BearPi/模拟器发数后查询 `/api/telemetry/latest?node_id=...` | 有对应节点遥测记录 |
+| 三节点列表 | 登录后 `GET /api/sensor-nodes` | 返回当前用户节点、在线状态、最近上报 |
+| 三节点页面 | 浏览器打开前端并登录，进入「三节点监测」 | 三卡片、在线/离线/STALE、按节点历史曲线正常；顶部显示 `REAL` |
+| 离线演示 | 登录页主动进入离线演示 | 顶部显示 `MOCK`，只读，不伪装为真实数据 |
+| 自动测试 | 见仓库根 `README.md` 的测试命令 | 后端 pytest、前端 test/lint/format/build 通过 |
 
-### 1.5 停止
+停止：各终端 `Ctrl+C`；停止 Docker 服务用 `docker compose -f deploy/docker-compose.yml down`（不要删除数据卷/本地 `data/`）。
 
-各终端 `Ctrl + C`；后台进程如果在后台起过，用：
+## 2. MediaMTX：摄像头 HLS 实时画面（可选）
 
-```powershell
-Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
-  Where-Object { $_.CommandLine -like '*uvicorn*' } |
-  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-```
-
-## 2. MediaMTX：摄像头 HLS 实时画面
-
-摄像头还没到货，先用测试视频把 RTSP → HLS 这条链路跑通。装法：从
-<https://github.com/bluenviron/mediamtx/releases> 下 `mediamtx_v1.23.0_windows_amd64.zip`，
-解压到任意目录（本机放在 `D:\cat\tools\mediamtx\`）。
-
-**启动（配置文件是位置参数，不要写成 `-config`）**
+摄像头未接入时，可先用测试视频跑通 RTSP → HLS。将 MediaMTX 可执行文件放在任意本地目录（或加入 PATH），以配置文件作为**位置参数**启动：
 
 ```powershell
-D:\cat\tools\mediamtx\mediamtx.exe deploy\mediamtx\mediamtx.yml
+<mediamtx目录>\mediamtx.exe deploy\mediamtx\mediamtx.yml
 ```
 
-日志里要有这两行才算起来：
-
-```
-INF [RTSP] started with listeners on :8554 (TCP/RTSP)
-INF [HLS] started with listener on :8888 (TCP/HTTP)
-```
-
-**推一路测试流冒充摄像头（另开终端）**
+日志出现 RTSP `:8554` 与 HLS `:8888` 监听即启动成功。推一路测试流（另开终端，需 FFmpeg 与已有测试视频）：
 
 ```powershell
 ffmpeg -re -stream_loop -1 -i storage\test\pattern.mp4 -c copy -f rtsp rtsp://127.0.0.1:8554/cam_bowls
 ```
 
-**验证**
+- 主播放列表：`http://127.0.0.1:8888/cam_bowls/index.m3u8`。
+- 配置需保持 `hlsAlwaysRemux: yes`；真实摄像头接入时只修改 `deploy/mediamtx/mediamtx.yml` 中对应 `cam_bowls.source`（不要把含密码的 RTSP 地址提交到 Git）。
+- 前端实时监控通过摄像头 `hls_url` + hls.js 播放；检测框读取 `/api/cameras/{id}/tracking`；无流时显示占位/错误，不白屏。
 
-| 检查 | 命令 | 实测结果 |
-|---|---|---|
-| 主播放列表 | `http://127.0.0.1:8888/cam_bowls/index.m3u8` | 200，指向 `main_stream.m3u8?session=...` |
-| 变体播放列表 | 上一步返回的那个地址 | 200，7 个 10 秒分片 |
-| 分片本身 | 取最后一个 `*_main_segN.ts?session=...` | 939,060 字节，`ffprobe` 认出 mpegts / h264 / 640x360 / 10.0s / 751 kbps |
+## 3. 网络配置与自检
 
-网页播放地址就是 `http://127.0.0.1:8888/cam_bowls/index.m3u8`，VLC 或 `hls.js` 都能直接吃。
-
-摄像头到货后只改 `deploy\mediamtx\mediamtx.yml` 里 `cam_bowls` 的 `source`：
-
-```yaml
-cam_bowls:
-  source: rtsp://admin:密码@192.168.1.64:554/Streaming/Channels/101
-```
-
-**两个坑**
-
-1. `hlsAlwaysRemux` 必须是 `yes`。默认只有人打开网页才生成 HLS，后台去取 m3u8 会 404。
-2. PowerShell 的 `Invoke-WebRequest -UseBasicParsing` 在 PS7 下 `.Content` 是 `byte[]`，
-   直接 `-split "`n"` 会得到一堆数字，得先 `[Text.Encoding]::UTF8.GetString($r.Content)` 再解析。
-
-## 3. 网络与校时（让板子连进来）
-
-板子走 WiFi 连本机 Broker，卡人的不是代码，是三样环境：监听地址、防火墙、时间偏差。
-
-**先自检（不需要管理员）**
+真实 BearPi 通过 Wi-Fi 连接运行 Broker 的电脑，需同时满足：Broker 监听局域网地址、防火墙放行 TCP 1883、电脑与设备时间同步。
 
 ```powershell
-python scripts\net_check.py                    # 退出码 0 全过 / 1 有不过 / 2 有项无法判定
-python scripts\net_check.py --json storage\test\net_check.json
+# 只读自检（退出码 0 全过 / 1 有失败 / 2 有项无法判定）
+.\.venv\Scripts\python.exe scripts\net_check.py
+.\.venv\Scripts\python.exe scripts\net_check.py --json storage\test\net_check.json
 ```
 
-它查四件事：127.0.0.1 能不能连、监听地址是不是 `0.0.0.0`、用本机局域网 IP 连 1883 通不通、系统时间与 NTP 偏差（阈值默认 2 秒）。
-
-本机 2026-12-25 改之前实测（原样摘录）：
-
-```
-端口 1883，监听地址 ['127.0.0.1', '[::1]']
-  [OK] broker 存活（127.0.0.1）：connected
-  [FAIL] Broker 对外开放（监听 0.0.0.0）
-  [FAIL] 局域网 IP 连 1883（10.61.230.99）：WinError 10061 目标计算机积极拒绝
-  [OK] 系统时间与 NTP 偏差（ntp.aliyun.com）：偏差 +1.763 秒
-```
-
-原因是 **Mosquitto 2.x 只要配置里没有 `listener` 行，就只监听 127.0.0.1**。仓库里 `deploy\mosquitto\mosquitto.conf`
-已经写成 `listener 1883 0.0.0.0`，但装成 Windows 服务后用的是 `D:\Mosquitto\mosquitto.conf`，两份要同步。
-
-**一键配置（要管理员）**
-
-```powershell
-# 右键 PowerShell → 以管理员身份运行
-pwsh -ExecutionPolicy Bypass -File deploy\net-setup.ps1
-```
-
-它只做四件事：备份 `D:\Mosquitto\mosquitto.conf` 并补 `listener 1883 0.0.0.0`（已有 listener 就不动）、重启 mosquitto 服务、
-加防火墙入站规则放通 TCP 1883、`w32tm /resync /force` 校时，最后跑一遍 `net_check.py` 复检。
-不想动某一步可以加 `-SkipFirewall` / `-SkipTimeSync`。
-
-**热点与地址**
-
-1. Windows 设置 → 网络和 Internet → 移动热点：打开，频段选 2.4GHz（ESP32-C3 只支持 2.4G）。
-2. 移动热点页面的"相关设置"里把 **Internet 连接共享** 关掉也行，但一定要确认 **没有开启"客户端隔离"**
-   （有的路由/热点会隔离设备，板子 ping 不到本机就是它）。
-3. 本机无线网卡建议设固定 IP，板子固件里的 broker 地址写死就不怕 DHCP 换地址：
-   设置 → 网络 → WLAN → 属性 → IP 分配改成"手动"，例如 `192.168.137.1 / 255.255.255.0`。
-4. `net_check.py` 打印的 `target_ip` 就是板子该填的地址，端口 1883。
-
-**安全提醒**：`allow_anonymous true` 只适合课程演示的内网。要是接在校园网这种大网里，别人扫到 1883 就能往你的库里灌数据，
-答辩前换成热点 + 固定 IP 更稳妥。
+- `deploy/mosquitto/mosquitto.conf` 已使用 `listener 1883 0.0.0.0`；若使用本机 Windows Mosquitto 服务，请同步该监听配置并重启服务。
+- 需要管理员权限时可运行 `deploy/net-setup.ps1`（仅做备份/补 `listener`/重启服务/放行 1883/校时/复检，可用 `-SkipFirewall`、`-SkipTimeSync` 跳过对应步骤；执行前请确认脚本内容）。
+- 热点建议使用 2.4GHz，关闭客户端隔离；将电脑热点网卡设为固定 IP，板子固件中的 Broker 地址即为该 IP。
 
 ## 4. 演示脚本
 
-`deploy\demo.ps1` 用一条命令把演示链路拉起来（后台 + 登录拿 token + 摄像头 HLS + 三类模拟数据 + 打印入口地址），
-跑完自动收摊。
+`deploy/demo.ps1` 可一条命令拉起演示链路（预检 → 登录取 token → 可选 MediaMTX/FFmpeg HLS → 模拟数据源 → 收尾清理），不修改数据库、不删除文件：
 
 ```powershell
-# 默认演示 30 秒，跑完自动停
 pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 30
-
-# 演示完保持后台不退出
 pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
-
-# 不动摄像头那一路，只跑数据
 pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -SkipMedia
 ```
 
-参数：
+常用参数：`-DemoSeconds`（默认 30）、`-KeepBackend`、`-SkipChecks`、`-BackendPort`（默认 8000）、`-SkipLogin`、`-Username`/`-Password`、`-SkipMedia`、`-MediaMtxExe`、`-FfmpegExe`、`-MediaSource`。MediaMTX/FFmpeg 自动查找路径，找不到只告警不中断演示；可用环境变量 `MEDIAMTX_EXE`/`FFMPEG_EXE` 指定。
 
-| 参数 | 默认 | 说明 |
-|---|---|---|
-| `-DemoSeconds` | 30 | 数据源运行时长 |
-| `-KeepBackend` | 关 | 结束时不停后台 |
-| `-SkipChecks` | 关 | 跳过 Mosquitto / 端口预检 |
-| `-BackendPort` | 8000 | 后台端口 |
-| `-SkipLogin` | 关 | 不登录、不取 token |
-| `-Username` / `-Password` | demo / demo123456 | 演示账号，可覆盖 |
-| `-SkipMedia` | 关 | 不启 MediaMTX、不推流 |
-| `-MediaMtxExe` | 自动找 | 显式指定 mediamtx.exe |
-| `-FfmpegExe` | 自动找 | 显式指定 ffmpeg.exe |
-| `-MediaSource` | storage\test\pattern.mp4 | 推流用的视频源 |
+## 5. Docker Compose
 
-脚本做四件事：预检（服务在不在、端口占没占）、登录取 token（写进 `PURRWATCH_TOKEN`，后面调接口和 `media_pipeline` 不用再手动带）、
-起 MediaMTX + 一路 ffmpeg 推流并自检 m3u8 能不能 200、起模拟数据源；结束时只停自己起的进程。它不碰数据库，不删文件。
-
-`mediamtx.exe` 和 `ffmpeg.exe` 都是自动查找（环境变量 `MEDIAMTX_EXE` / `FFMPEG_EXE`、仓库 `tools/`、`D:\cat\tools\`、winget 安装目录），
-找不到只告警、不中断演示。
-
-## 5. Docker（可选）
-
-`deploy\docker-compose.yml` 定义了 mosquitto / mediamtx / backend / frontend 四个服务。
+`deploy/docker-compose.yml` 定义 `mosquitto`、`mediamtx`、`backend`、`frontend` 四个服务；数据目录挂载 `../data`，存储目录挂载 `../storage`。
 
 ```powershell
 cd deploy
-docker compose up -d          # 第一次要构建 backend、frontend 镜像
+docker compose up -d
 docker compose ps
 docker compose down
 ```
 
-**本机实测的限制**（必须知道，答辩别踩）：
-
-1. `eclipse-mosquitto:2`、`bluenviron/mediamtx:latest` 从 Docker Hub 拉取超时，国内网络直连基本拉不动；
-   配镜像加速也常常失效。→ 所以演示用第 1 节的本机裸跑，Docker 只作部署方案说明。
-2. 镜像拉不到时 compose 会报 `No such image`，那不是镜像不存在，是网络没下下来。
-3. backend 的 Dockerfile 构建需要能下基础镜像（python:3.x），同理受网络影响。
+- Mosquitto 端口 1883、后端 8000、前端 nginx 8080（nginx 已代理 `/api`、`/ws`、`/health`）、MediaMTX 8554/8888。
+- Docker 构建需可从镜像仓库获取基础镜像（`python:3.13-slim`、`node`、`nginx`、`eclipse-mosquitto:2` 等）；网络受限时可使用本机已有基础镜像缓存或改用本机裸跑演示。
+- 不修改运行数据库结构、不清空数据库；生产部署请通过环境变量设置 `PURRWATCH_SECRET_KEY` 等敏感配置。
 
 ## 6. 常见问题
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `python` 报 `ModuleNotFoundError: paho` | 没装依赖 | `python -m pip install -r backend\requirements.txt` |
-| 后台起不来，报端口占用 | 8000 被占（上次没退干净） | 见 1.5 的清理命令 |
-| `/api/telemetry/latest` 404 | 后台没开 MQTT 或没数据 | 确认 `PURRWATCH_MQTT_ENABLED=true`，并让模拟器发几条 |
-| 设备指令一直 `pending` | 虚拟设备没跑 / ack 没回 | 起 `virtual_devices.py`，或用 `--fail-ack` 测失败分支 |
-| 前端页面空白 | `npm install` 没跑 / 后端 CORS | 先 `npm install`；确认后端在 8000 |
-| `docker compose` 报 `no configuration file` | 在仓库根执行 | `cd deploy` 或用 `-f deploy\docker-compose.yml` |
-| `Get-Service` 在 CMD 里报错 | 那是 PowerShell 命令 | 换 PowerShell 或用 `sc query mosquitto` |
+| `No module named paho` | 未安装后端依赖 | 安装 `backend/requirements.txt` 到当前 Python |
+| 后端无法连接 MQTT | MQTT 未启动或地址/开关错误 | 启动 Mosquitto，确认 `PURRWATCH_MQTT_ENABLED=true`、Host/Port 正确 |
+| 真实节点无法连 Broker | 热点隔离、IP 变化、防火墙未放行 1883、Broker 仅监听回环 | 关闭客户端隔离、核对电脑热点 IP 与固件配置、运行 `scripts/net_check.py`、允许 TCP 1883 |
+| 前端 401/500/网络错误 | 未登录/Token 失效/后端不可用 | 重新登录或检查后端 `/health`；真实模式显示错误/旧数据 STALE，不会静默回退 Mock |
+| 前端三节点无数据 | 用户无节点权限/后端未返回节点/节点离线 | 登录 demo 账号检查 `/api/sensor-nodes` 与节点最后上报时间；离线保留旧数据并标记 STALE |
+| 如何进入离线演示 | 后端未启动时用于查看界面样例 | 登录页点击「离线演示模式（MOCK，只读）」，顶部明确显示 MOCK；不要当作真实硬件数据 |
+| 前端历史无数据 | 所选时间范围无遥测 | 切换设备/时间范围或确认节点持续上报；空状态不会伪造数据 |
+| `docker compose` 报找不到配置 | 在仓库根执行且未带 `-f` | 使用 `-f deploy/docker-compose.yml` 或进入 `deploy/` |
+| 视频无画面/404 | MediaMTX 未启动、未推流或 `hlsAlwaysRemux` 未开启 | 按第 2 节检查 MediaMTX 与 HLS 地址 |
 
-## 7. 答辩演示建议顺序（约 5 分钟）
-
-1. **环境**：`Get-Service mosquitto` Running，后台 `/health` ok，页面能打开 —— 20 秒
-2. **实时数据**：`sensor_sim` 跑起来，`/api/telemetry/latest` 有数，页面环境页在变 —— 1 分钟
-3. **AI 事件**：`ai_event_sim.py --scenario feed`，事件页出现“疑似进食”，点开看到重量变化与片段路径 —— 1 分钟
-4. **设备控制闭环**：设备页点空调“开机/设定温度”，切到指令记录看到 `pending → success`，虚拟设备日志有 ack —— 1 分钟
-5. **异常与告警**：`ai_event_sim.py --scenario forbidden` 出“进入禁区”；`virtual_devices.py --fail-ack` 出“智能设备控制失败” —— 1 分钟
-6. **录像与片段**（可选，需要现场录 2 分钟）：`scripts\media_pipeline.py record --source ... --duration 120 --realtime`，中途发一条异常事件，录完 `clip` 出片段，事件页点开能播 —— 1 分钟
-7. **测试证据**：跑 `pytest simulator\tests -q` 展示 54 passed；`pytest scripts\tests -q` 展示 16 passed —— 30 秒
-
-> 讲的时候说清楚：数据来自模拟器，不是真实硬件。录像与片段这条链路已经实测打通（事件入库 → 截片段落盘 → `/api/events/{id}/clip/file` 返回 200 video/mp4），但录像文件并没有写进 `recordings` 表，那部分要等后台录制服务接。
-
-## 8. 相关文档
+## 7. 相关文档
 
 | 文档 | 内容 |
 |---|---|
-| `docs/contracts/mqtt_topics.md`、`api.md`、`db_schema.md` | 协议与数据契约 |
-| `simulator/README-simulator.md` | 模拟器本机运行、虚拟设备、AI 事件发生器、测试命令 |
-| `simulator/tests/test_plan.md` | 测试计划与 9 类场景覆盖对照、前端验收清单 |
-| `scripts/README-media.md` | 录像分段、事件片段截取、超期录像清理（FFmpeg） |
-| `docs/test_report_template.md` | 测试报告模板（填数即用） |
-| `docs/presentation-outline.md` | 答辩 PPT 页级框架 + 常见追问答案 |
+| `README.md` | 项目总览、三节点、快速启动、测试与限制 |
+| `docs/frontend-guide.md` | Console 管理端登录、页面/接口说明、自适应与边界 |
+| `docs/contracts/mqtt_topics.md` | MQTT Topic、遥测字段与 N5/N6 三节点约定 |
+| `docs/contracts/api.md` | 认证、节点、遥测、告警、设备、ROI 等 REST/WebSocket 契约 |
+| `firmware/bearpi-hm-nano2/README.md` | 固件接线、构建、烧录、板级验证与蜂鸣器限制 |
+| `simulator/README.md`、`simulator/tests/test_plan.md` | 模拟器与测试计划 |
+| `docs/experiments/n6-g-integration-report.md` | N6-G 主分支集成、冲突处理与最终回归 |

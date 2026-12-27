@@ -1,16 +1,16 @@
 # MQTT 主题与消息契约
 
-所有时间字段统一使用 Unix epoch 毫秒（`ts_ms`），由主机、ESP32 与手机保持时间同步。JSON 编码使用 UTF-8。
+所有时间字段统一使用 Unix epoch 毫秒（`ts_ms`），由主机、传感器节点（当前 BearPi / 兼容 ESP32-S3）与手机保持时间同步。JSON 编码使用 UTF-8。
 
-多用户数据归属约定：MQTT 主题不携带用户账号；`camera_id`、`device_id`、`node_id` 必须全局唯一，后台通过数据库记录映射所属用户；未知 ID 的消息会被忽略。
+多用户数据归属与身份约定：MQTT 主题不携带用户账号；`camera_id`、`device_id`、`node_id` 必须全局唯一，后台通过数据库记录映射所属用户；未知 ID、未关联用户的消息会被忽略。传感器 Topic 按 `pet/sensor/<node_id>/telemetry|status` 解析，Topic 中的 `<node_id>` 必须与 payload `node_id` 一致；缺失或非法 `node_id` 的消息会被拒绝，不再默认写入 `bowls-01`。
 
 ## 主题总览
 
 | 主题 | 方向 | 说明 |
 |---|---|---|
-| `pet/sensor/{node}/telemetry` | ESP32/节点 → 后台 | 重量、温湿度、烟感电压/报警与采样模式遥测 |
-| `pet/sensor/{node}/status` | ESP32 → 后台 | 在线/离线心跳，LWT 检测异常离线 |
-| `pet/sensor/{node}/cmd/sampling` | 后台 → ESP32 | 采样模式指令 |
+| `pet/sensor/{node}/telemetry` | 传感器节点（BearPi/ESP32）→ 后台 | 温湿度、光照、PIR、烟感原始 ADC 与采样模式遥测（旧模拟器/旧节点可含重量字段） |
+| `pet/sensor/{node}/status` | 传感器节点 → 后台 | 在线/离线状态与心跳（`online:true/false`），LWT 检测异常离线 |
+| `pet/sensor/{node}/cmd/sampling` | 后台 → 节点 | 采样模式指令（当前 N5 三节点固件未启用 focus 切换） |
 | `pet/ai/{camera}/zone` | AI → 后台 | 猫进入/离开区域事件 |
 | `pet/ai/{camera}/event` | AI → 后台 | 疑似进食、疑似饮水、异常事件 |
 | `pet/ai/{camera}/tracking` | AI → 后台 | 实时猫检测框与跟踪 ID，用于前端画面框选跟随；第一版只识别“猫”，不识别个体身份 |
@@ -20,6 +20,8 @@
 | `pet/device/{device_id}/ack` | 设备 → 后台 | 指令执行回执 |
 
 ## sensor telemetry
+
+以下是旧称重模拟节点/旧协议示例（`bowls-01` 含模拟称重字段）；当前 N5/N6 三节点只发送各自板型字段，具体见下文三节点约定：
 
 ```json
 {
@@ -37,14 +39,14 @@
 
 - `sampling_mode`: `normal` 或 `focus`
 - 平时约 1Hz 上传；重点采样 5～10Hz
-- `food_g`、`water_g`：未接入对应称重传感器的节点（如仅带温湿度的 `env-01`）上报 `null`，后台按可空字段处理
-- `illuminance`（光照强度）、`pir_motion`（人体/热源活动）为可选字段，可空；由 IA1/IS1 等扩展板提供时后台可用于自动规则指标
-- `smoke_mv`（烟感 MQ-2 ADC 电压 mV）、`smoke_alarm`（设备侧报警布尔值）为可选字段，可空；烟感节点可使用独立 `node_id`（如 `smoke-01`），只上报 `node_id`/`ts_ms`/`sampling_mode` 与烟感字段
-- 烟感示例：
+- `food_g`、`water_g`：N5/N6 三块 BearPi 节点固定上报 `null`；旧节点/模拟器可携带模拟重量，但不能当作真实硬件称重数据。
+- `illuminance`（光照强度，单位 lux）、`pir_motion`（人体/热源活动，单位布尔）为可选字段，可空；由 IA1/IS1 扩展板提供时后台可用于自动规则指标。
+- `smoke_mv`（MQ-2 原始 ADC 电压，单位 mV）、`smoke_alarm`（旧设备/模拟器显式报警布尔值）为可选字段，可空。**当前 SF1 固件只发送 `smoke_mv`，不发送 `smoke_alarm`**；`smoke_mv` 不换算 ppm/浓度。
+- 以下是旧节点/模拟器的通用烟感示例（`smoke_alarm` 仅为旧协议兼容字段，不代表当前 SF1 行为）：
 
 ```json
 {
-  "node_id": "smoke-01",
+  "node_id": "smoke-legacy",
   "ts_ms": 1797840000000,
   "smoke_mv": 1800.0,
   "smoke_alarm": true,
@@ -52,8 +54,25 @@
 }
 ```
 
-- 烟感触发条件：`smoke_alarm=true` 或 `smoke_mv >= smoke_mv_threshold`（默认 1500 mV）；后台生成 critical“烟雾异常”告警和 `anomaly_smoke` 事件（关联用户第一路摄像头，供回放时间轴自动标记），同节点 60 秒内去重
-- 超出当前称重能力范围的可选测量字段（如光照、红外等）需先同步契约后再扩展，后台应忽略未知字段
+- 后端既有通用烟感规则：显式 `smoke_alarm=true` 或 `smoke_mv >= smoke_mv_threshold`（默认 1500 mV）时生成 critical“烟雾异常”告警和 `anomaly_smoke` 事件（关联用户第一路摄像头，供回放时间轴自动标记），同节点 60 秒内去重。**该阈值是未标定 ADC 电压的启发式策略，不代表已标定烟雾浓度；SF1 正常室内读数远低于阈值，不触发烟雾告警。**
+- 超出当前称重能力范围的可选测量字段（如光照、红外等）需先同步契约后再扩展，后台应忽略未知字段。
+
+### 当前三节点约定（N5/N6 固件：IA1 / IS1 / SF1）
+
+| 板型 | Node ID | 只上报的传感器字段 | 说明 |
+|---|---|---|---|
+| E53-IA1 | `env-01` | `temp_c`、`humidity`、`illuminance` | 温度 ℃、相对湿度 %RH、光照 lux；仅 `valid=1 && source=HARDWARE` 的有效值 |
+| E53-IS1 | `pir-01` | `pir_motion`（bool） | PIR 人体/热源活动检测；**不代表猫识别、猫在场或猫行为识别** |
+| E53-SF1 | `smoke-01` | `smoke_mv`（MQ-2 原始 ADC 毫伏整数） | 仅未经标定的原始 ADC 读数（mV），**不代表 ppm 或准确烟雾浓度；不发送 `smoke_alarm`**；普通室内实测约 58–76 mV（不同阶段/环境有差异） |
+
+- 三种 N5/N6 节点的 `food_g`、`water_g` 始终显式发送 `null`；N4 软件模拟称重（`SIMULATED`）不会作为真实重量上报，不参与真实硬件告警。
+- N5/N6 遥测不发送 `ppm`、`beep`、`seq`、`uptime_ms` 等字段；SF1 不发送 `smoke_alarm`；未连接/采集失败的传感器字段省略，后端保持可空。
+- **后端字段隔离（N6-B）**：`env-*` 只接受 `temp_c/humidity/illuminance`，`pir-*` 只接受 `pir_motion`，`smoke-*` 只接受 `smoke_mv/smoke_alarm`（保留显式旧协议兼容）；越权字段忽略，`food_g/water_g` 不会写入这三类节点；无前缀旧节点（如 `bowls-01`）保持兼容。
+- **后端时间戳/异常处理（N6-B）**：缺失/null/0/空串 `ts_ms` 使用服务器接收时间；非法类型、负数、布尔值拒绝；合法正数使用原值。相同 `(node_id, ts_ms)` 重复遥测幂等；旧时间戳不覆盖最新数据/不回退节点最近在线时间。
+- **时间戳同步**：N5 固件只在 SNTP 同步成功后发送 `ts_ms`；同步前省略该字段（不把启动时钟伪装为 Unix 时间），后端按接收时间回退。断线缓存帧在恢复发布时使用发布时刻的 `ts_ms`，并非原始采样时间（已知限制）。
+- **LWT/status**：节点以 QoS1 + retain 发布 `status`，并设置同主题 QoS1 + retain 的 LWT `{"node_id":"...","online":false}`；若同步后建立连接则 LWT 携带连接时刻的 `ts_ms`（非断开时刻）；后端收到离线状态或超时未上报会生成“传感器离线”告警，节点恢复上报后自动更新为在线。
+- **在线状态与数据新鲜度**：`status online=true` 或有效遥测更新节点 `online=true`/`last_seen_ts_ms`；离线状态/超时/单节点连接中断后标记 `offline` 并生成“传感器离线”告警（同一次离线不重复）。前端必须区分 `ONLINE/OFFLINE/UNKNOWN` 与旧数据 `STALE`，保留的历史数据不得表述为实时数据。
+- **SF1 当前实测**：N3/N4 阶段约 72–76 mV，N5 阶段约 66–72 mV，N6-D 阶段约 58–63 mV；均为普通室内空气原始 ADC 读数，未进行烟雾/加热/PPM 标定。
 
 ## sensor status
 
