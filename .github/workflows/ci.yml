@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
 
 jobs:
   pr-title:
@@ -70,6 +71,9 @@ jobs:
 
       - name: Run backend tests
         working-directory: backend
+        env:
+          PURRWATCH_DB_PATH: ${{ runner.temp }}/purrwatch-ci.db
+          PURRWATCH_STORAGE_DIR: ${{ runner.temp }}/purrwatch-ci-storage
         run: python -m pytest
 
   frontend:
@@ -94,6 +98,9 @@ jobs:
 
       - name: Prettier check
         run: npm run format:check
+
+      - name: Run frontend tests
+        run: npm test
 
       - name: Build
         run: npm run build
