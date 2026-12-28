@@ -15,12 +15,9 @@ export const consoleShell = `
       <nav class="nav-list" id="navList" aria-label="主导航"></nav>
 
       <div class="sidebar-bottom">
-        <div class="peace-card" id="peaceCard">
-          <span class="status-dot"></span>
-          <div class="peace-info">
-            <strong id="sideSystemTitle">系统正常</strong>
-            <p id="sideSystemDesc">MQTT · 摄像头 · 存储 在线</p>
-          </div>
+        <div class="side-user" id="sideUser">
+          <img class="side-avatar" id="sideAvatar" src="" alt="用户头像" />
+          <span class="side-user-name" id="sideUserName">demo</span>
         </div>
       </div>
       <div class="sidebar-resizer" id="sidebarResizer" title="拖动调整侧栏宽度（双击恢复默认）"></div>

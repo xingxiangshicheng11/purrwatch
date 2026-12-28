@@ -1,0 +1,178 @@
+{
+  "1.mp4": {
+    "video": "1.mp4",
+    "size": [
+      1280,
+      672
+    ],
+    "duration_s": 20.92,
+    "sampled_frames": 21,
+    "frames_with_cat": 21,
+    "cat_frame_ratio": 1.0,
+    "max_cats_at_once": 3,
+    "unique_tracks": 3,
+    "zone_hits": {},
+    "zone_hits_anchor": {},
+    "zone_hits_cover": {},
+    "zone_first_s": {},
+    "verdict": "有猫 · 只是出现",
+    "multi_cat": true
+  },
+  "2.mp4": {
+    "video": "2.mp4",
+    "size": [
+      1280,
+      720
+    ],
+    "duration_s": 14.83,
+    "sampled_frames": 15,
+    "frames_with_cat": 14,
+    "cat_frame_ratio": 0.933,
+    "max_cats_at_once": 3,
+    "unique_tracks": 3,
+    "zone_hits": {},
+    "zone_hits_anchor": {},
+    "zone_hits_cover": {},
+    "zone_first_s": {},
+    "verdict": "有猫 · 只是出现",
+    "multi_cat": true
+  },
+  "3.mp4": {
+    "video": "3.mp4",
+    "size": [
+      1280,
+      720
+    ],
+    "duration_s": 9.87,
+    "sampled_frames": 10,
+    "frames_with_cat": 10,
+    "cat_frame_ratio": 1.0,
+    "max_cats_at_once": 2,
+    "unique_tracks": 2,
+    "zone_hits": {
+      "food": 10
+    },
+    "zone_hits_anchor": {
+      "food": 7
+    },
+    "zone_hits_cover": {
+      "food": 5
+    },
+    "zone_first_s": {
+      "food": 0.0
+    },
+    "verdict": "有猫 · 位于食盆区 10 帧",
+    "multi_cat": true
+  },
+  "4.mp4": {
+    "video": "4.mp4",
+    "size": [
+      1280,
+      720
+    ],
+    "duration_s": 31.1,
+    "sampled_frames": 32,
+    "frames_with_cat": 0,
+    "cat_frame_ratio": 0.0,
+    "max_cats_at_once": 0,
+    "unique_tracks": 0,
+    "zone_hits": {},
+    "zone_hits_anchor": {},
+    "zone_hits_cover": {},
+    "zone_first_s": {},
+    "verdict": "没有猫",
+    "multi_cat": false
+  },
+  "5.mp4": {
+    "video": "5.mp4",
+    "size": [
+      1280,
+      720
+    ],
+    "duration_s": 39.83,
+    "sampled_frames": 40,
+    "frames_with_cat": 0,
+    "cat_frame_ratio": 0.0,
+    "max_cats_at_once": 0,
+    "unique_tracks": 0,
+    "zone_hits": {},
+    "zone_hits_anchor": {},
+    "zone_hits_cover": {},
+    "zone_first_s": {},
+    "verdict": "没有猫",
+    "multi_cat": false
+  },
+  "6.mp4": {
+    "video": "6.mp4",
+    "size": [
+      1280,
+      720
+    ],
+    "duration_s": 39.5,
+    "sampled_frames": 40,
+    "frames_with_cat": 2,
+    "cat_frame_ratio": 0.05,
+    "max_cats_at_once": 1,
+    "unique_tracks": 0,
+    "zone_hits": {},
+    "zone_hits_anchor": {},
+    "zone_hits_cover": {},
+    "zone_first_s": {},
+    "verdict": "有猫 · 只是出现",
+    "multi_cat": false
+  },
+  "7.mp4": {
+    "video": "7.mp4",
+    "size": [
+      776,
+      720
+    ],
+    "duration_s": 20.43,
+    "sampled_frames": 21,
+    "frames_with_cat": 15,
+    "cat_frame_ratio": 0.714,
+    "max_cats_at_once": 1,
+    "unique_tracks": 1,
+    "zone_hits": {
+      "water": 15
+    },
+    "zone_hits_anchor": {
+      "water": 0
+    },
+    "zone_hits_cover": {
+      "water": 15
+    },
+    "zone_first_s": {
+      "water": 0.0
+    },
+    "verdict": "有猫 · 位于水盆区 15 帧",
+    "multi_cat": false
+  },
+  "eat.mp4": {
+    "video": "eat.mp4",
+    "size": [
+      752,
+      544
+    ],
+    "duration_s": 158.37,
+    "sampled_frames": 159,
+    "frames_with_cat": 145,
+    "cat_frame_ratio": 0.912,
+    "max_cats_at_once": 1,
+    "unique_tracks": 1,
+    "zone_hits": {
+      "food": 136
+    },
+    "zone_hits_anchor": {
+      "food": 136
+    },
+    "zone_hits_cover": {
+      "food": 4
+    },
+    "zone_first_s": {
+      "food": 1.0
+    },
+    "verdict": "有猫 · 位于食盆区 136 帧",
+    "multi_cat": false
+  }
+}
