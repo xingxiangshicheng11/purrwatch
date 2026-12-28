@@ -1,4 +1,5 @@
 """Validate backend rectangular ROI payloads before handing them to frame loop."""
+
 import math
 import threading
 
@@ -18,18 +19,22 @@ def parse_roi(payload, camera_id):
     for name, rect in zones.items():
         if rect == []:
             continue
-        rects = rect if name == "forbidden" and isinstance(rect, list) and rect and isinstance(rect[0], list) else [rect]
+        rects = (
+            rect if name == "forbidden" and isinstance(rect, list) and rect and isinstance(rect[0], list) else [rect]
+        )
         converted = []
         for item in rects:
-            if not isinstance(item, list) or len(item) != 4 or any(
-                type(v) not in (int, float) or not math.isfinite(v) for v in item
+            if (
+                not isinstance(item, list)
+                or len(item) != 4
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in item)
             ):
                 raise ValueError("invalid ROI rectangle")
-            x,y,w,h = item
-            if min(x,y) < 0 or w <= 0 or h <= 0 or x+w > 1+1e-9 or y+h > 1+1e-9:
+            x, y, w, h = item
+            if min(x, y) < 0 or w <= 0 or h <= 0 or x + w > 1 + 1e-9 or y + h > 1 + 1e-9:
                 raise ValueError("ROI outside image")
-            right, bottom = min(1.,x+w), min(1.,y+h)
-            converted.append([(x,y), (right,y), (right,bottom), (x,bottom)])
+            right, bottom = min(1.0, x + w), min(1.0, y + h)
+            converted.append([(x, y), (right, y), (right, bottom), (x, bottom)])
         polygons[name] = converted[0] if len(converted) == 1 else converted
     return version, polygons
 

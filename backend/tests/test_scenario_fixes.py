@@ -246,15 +246,18 @@ def test_alert_dedupe_scoped_by_node_and_camera(monkeypatch):
                     ingest.ingest_ai_zone(db, payload)
                     event = ingest.ingest_ai_zone(db, {**payload, "ts_ms": t2, "state": "leave"})
                     assert event is None
-                    assertion_payload = {"event_id": f"evt-{camera_id}", "camera_id": camera_id,
-                                         "category": "anomaly", "event_type": "zone_intrusion", "ts_ms": t2}
+                    assertion_payload = {
+                        "event_id": f"evt-{camera_id}",
+                        "camera_id": camera_id,
+                        "category": "anomaly",
+                        "event_type": "zone_intrusion",
+                        "ts_ms": t2,
+                    }
                     event = ingest.ingest_ai_event(db, assertion_payload)
                     assert ingest.ingest_ai_event(db, assertion_payload).id == event.id
                 for camera_id in (camera_a, camera_b):
                     count = (
-                        db.query(Alert)
-                        .filter(Alert.title == "进入禁区", Alert.message.like(f"%{camera_id}%"))
-                        .count()
+                        db.query(Alert).filter(Alert.title == "进入禁区", Alert.message.like(f"%{camera_id}%")).count()
                     )
                     assert count == 1
         finally:

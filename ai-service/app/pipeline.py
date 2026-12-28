@@ -90,24 +90,32 @@ def run(
         source_type = "rtsp"
     effective_realtime = cfg.realtime if realtime is None else bool(realtime)
 
-    source = frame_source if frame_source is not None else VideoSource(
-        source_value,
-        source_type,
-        infer_fps=cfg.inference.infer_fps,
-        realtime=effective_realtime,
-        rtsp_transport=cfg.rtsp_transport,
-        reconnect=True,
+    source = (
+        frame_source
+        if frame_source is not None
+        else VideoSource(
+            source_value,
+            source_type,
+            infer_fps=cfg.inference.infer_fps,
+            realtime=effective_realtime,
+            rtsp_transport=cfg.rtsp_transport,
+            reconnect=True,
+        )
     )
-    detector = detector_backend if detector_backend is not None else Detector(
-        weights=_resolve_weights(cfg),
-        device=cfg.device_arg,
-        imgsz=cfg.model.imgsz,
-        conf=cfg.model.conf,
-        iou=cfg.model.iou,
-        max_det=cfg.model.max_det,
-        classes=cfg.model.classes,
-        min_box_px=cfg.model.min_box_px,
-        tracker=cfg.inference.tracker,
+    detector = (
+        detector_backend
+        if detector_backend is not None
+        else Detector(
+            weights=_resolve_weights(cfg),
+            device=cfg.device_arg,
+            imgsz=cfg.model.imgsz,
+            conf=cfg.model.conf,
+            iou=cfg.model.iou,
+            max_det=cfg.model.max_det,
+            classes=cfg.model.classes,
+            min_box_px=cfg.model.min_box_px,
+            tracker=cfg.inference.tracker,
+        )
     )
     jsonl_target = Path(jsonl_path) if jsonl_path else _resolve_output(cfg, cfg.output.jsonl_path)
     annotated_target = Path(annotated_video) if annotated_video else _resolve_output(cfg, cfg.output.annotated_video)

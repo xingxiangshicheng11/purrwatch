@@ -1,4 +1,5 @@
 """P1 shared, identity-free frame -> MQTT contract (desktop and Pi)."""
+
 from __future__ import annotations
 
 import math
@@ -23,24 +24,35 @@ def valid_observations(observations: Iterable[Observation], width: int, height: 
             tid = int(obs.track_id)
         except (TypeError, ValueError, OverflowError):
             continue
-        if tid < 0 or not all(math.isfinite(v) for v in (x1,y1,x2,y2,conf)) or not 0 <= conf <= 1:
+        if tid < 0 or not all(math.isfinite(v) for v in (x1, y1, x2, y2, conf)) or not 0 <= conf <= 1:
             continue
-        x1, y1, x2, y2 = max(0,x1), max(0,y1), min(width,x2), min(height,y2)
+        x1, y1, x2, y2 = max(0, x1), max(0, y1), min(width, x2), min(height, y2)
         if x2 <= x1 or y2 <= y1:
             continue
         if tid not in result or result[tid].confidence < conf:
-            result[tid] = Observation(tid, (x1,y1,x2,y2), conf)
+            result[tid] = Observation(tid, (x1, y1, x2, y2), conf)
     return list(result.values())
 
 
 def tracking_payload(camera_id, ts_ms, observations, width, height):
     return {
-        "camera_id": camera_id, "ts_ms": int(ts_ms),
-        "frame_width": width, "frame_height": height,
+        "camera_id": camera_id,
+        "ts_ms": int(ts_ms),
+        "frame_width": width,
+        "frame_height": height,
         "detections": [
-            {"track_id": o.track_id, "bbox": [o.bbox[0]/width, o.bbox[1]/height,
-                (o.bbox[2]-o.bbox[0])/width, (o.bbox[3]-o.bbox[1])/height],
-             "confidence": o.confidence, "cat_id": None, "identity": "uncertain"}
+            {
+                "track_id": o.track_id,
+                "bbox": [
+                    o.bbox[0] / width,
+                    o.bbox[1] / height,
+                    (o.bbox[2] - o.bbox[0]) / width,
+                    (o.bbox[3] - o.bbox[1]) / height,
+                ],
+                "confidence": o.confidence,
+                "cat_id": None,
+                "identity": "uncertain",
+            }
             for o in valid_observations(observations, width, height)
         ],
     }
@@ -48,6 +60,7 @@ def tracking_payload(camera_id, ts_ms, observations, width, height):
 
 class EdgeAdapter:
     """One instance per camera/session; MQTT callbacks never mutate rule state."""
+
     def __init__(self, cfg: CameraConfig, publisher):
         self.cfg, self.publisher = cfg, publisher
         # Live mode waits for backend-owned ROI; offline tests may use local polygons.
@@ -64,9 +77,14 @@ class EdgeAdapter:
 
     def _tracker(self):
         r = self.cfg.zone_rules
-        return ZoneTracker(self.zones, anchor=r.anchor, enter_confirm_s=r.enter_confirm_s,
-                           leave_grace_s=r.leave_grace_s, track_lost_s=r.track_lost_s,
-                           emit_leave_on_lost=r.emit_leave_on_lost)
+        return ZoneTracker(
+            self.zones,
+            anchor=r.anchor,
+            enter_confirm_s=r.enter_confirm_s,
+            leave_grace_s=r.leave_grace_s,
+            track_lost_s=r.track_lost_s,
+            emit_leave_on_lost=r.emit_leave_on_lost,
+        )
 
     def _event(self, payload):
         payload["event_id"] += "-" + self.session
@@ -80,8 +98,9 @@ class EdgeAdapter:
     def _zones(self, events, *, allow_feeding=True):
         for ze in events:
             payload = build_zone_payload(self.cfg.camera_id, ze)
-            payload.update(cat_id=None, identity="uncertain", reason=ze.reason, shared=ze.shared,
-                           session_id=self.session)
+            payload.update(
+                cat_id=None, identity="uncertain", reason=ze.reason, shared=ze.shared, session_id=self.session
+            )
             self.publisher.publish_zone(payload)
             self.zone_count += 1
             event_type = self.cfg.feeding.zones.get(ze.zone)
@@ -107,12 +126,21 @@ class EdgeAdapter:
             if dwell < self.cfg.feeding.min_dwell_s:
                 continue
             shared = len(visit["tracks"]) > 1 or any(e.shared for e in leaves)
-            mean = sum(e.mean_confidence if e.mean_confidence is not None else e.confidence for e in leaves) / len(leaves)
-            combined = ZoneEvent(ze.zone, "leave", ze.track_id, ze.ts_ms, mean,
-                                 start, end, dwell, mean, shared, ze.reason)
-            event = build_feeding_payload(self.cfg.camera_id, combined, event_type, None,
-                         id_generator=self.ids, min_dwell_s=self.cfg.feeding.min_dwell_s,
-                         confidence_weight=self.cfg.feeding.confidence_weight)
+            mean = sum(e.mean_confidence if e.mean_confidence is not None else e.confidence for e in leaves) / len(
+                leaves
+            )
+            combined = ZoneEvent(
+                ze.zone, "leave", ze.track_id, ze.ts_ms, mean, start, end, dwell, mean, shared, ze.reason
+            )
+            event = build_feeding_payload(
+                self.cfg.camera_id,
+                combined,
+                event_type,
+                None,
+                id_generator=self.ids,
+                min_dwell_s=self.cfg.feeding.min_dwell_s,
+                confidence_weight=self.cfg.feeding.confidence_weight,
+            )
             event["meta"]["shared"] = shared
             event["meta"]["track_ids"] = sorted(visit["tracks"])
             if shared:
@@ -142,11 +170,14 @@ class EdgeAdapter:
                     self.anomalies.reset()
         obs = valid_observations(observations, width, height)
         self.publisher.publish_tracking(tracking_payload(self.cfg.camera_id, ts_ms, obs, width, height))
-        zone_events = self.tracker.update(ts_ms, obs, (width,height))
+        zone_events = self.tracker.update(ts_ms, obs, (width, height))
         self._zones(zone_events)
-        for rule in self.anomalies.update(ts_ms, obs, (width,height), zone_events):
-            self._event(build_anomaly_payload(self.cfg.camera_id, rule,
-                        identity_lookup=lambda _: DEFAULT_UNKNOWN, id_generator=self.ids))
+        for rule in self.anomalies.update(ts_ms, obs, (width, height), zone_events):
+            self._event(
+                build_anomaly_payload(
+                    self.cfg.camera_id, rule, identity_lookup=lambda _: DEFAULT_UNKNOWN, id_generator=self.ids
+                )
+            )
         return obs
 
     def finish(self):

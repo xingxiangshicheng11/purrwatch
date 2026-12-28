@@ -167,13 +167,10 @@ def scenario_steps(
     def ts(index: int) -> int:
         return base + index * step_ms
 
-    steps: list[tuple[str, dict]] = []
-
     if scenario in {"feed", "drink"}:
         zone = "food" if scenario == "feed" else "water"
         category = "eating" if scenario == "feed" else "drinking"
-        event = build_event_payload(camera_id, "suspected_"+category, category,
-                                    duration_s=3*step_ms/1000)
+        event = build_event_payload(camera_id, "suspected_" + category, category, duration_s=3 * step_ms / 1000)
         event.update(ts_ms=ts(3), start_ts_ms=ts(0), end_ts_ms=ts(3))
         event["meta"].update(zone=zone, source="vision")
         return [
@@ -183,7 +180,7 @@ def scenario_steps(
         ]
 
     if scenario == "forbidden":
-        event = build_event_payload(camera_id, "zone_intrusion", "anomaly", duration_s=step_ms/1000)
+        event = build_event_payload(camera_id, "zone_intrusion", "anomaly", duration_s=step_ms / 1000)
         event.update(ts_ms=ts(1), start_ts_ms=ts(0), end_ts_ms=ts(1))
         return [
             ("zone", build_zone_payload(camera_id, "forbidden", "enter", ts_ms=ts(0))),

@@ -147,10 +147,17 @@ def test_vision_drinking_event_is_only_source(zone_env):
         ingest.ingest_ai_zone(db, _zone_payload(camera_id, t1, "water", "enter"))
         event = ingest.ingest_ai_zone(db, _zone_payload(camera_id, t2, "water", "leave"))
         assert event is None
-        payload = {"event_id": f"evt-{camera_id}", "camera_id": camera_id,
-                   "event_type": "suspected_drinking", "category": "drinking",
-                   "ts_ms": t2, "start_ts_ms": t1, "end_ts_ms": t2,
-                   "weight_change_g": -30, "confidence": 0.8}
+        payload = {
+            "event_id": f"evt-{camera_id}",
+            "camera_id": camera_id,
+            "event_type": "suspected_drinking",
+            "category": "drinking",
+            "ts_ms": t2,
+            "start_ts_ms": t1,
+            "end_ts_ms": t2,
+            "weight_change_g": -30,
+            "confidence": 0.8,
+        }
         event = ingest.ingest_ai_event(db, payload)
         assert event.event_type == "suspected_drinking"
         assert event.weight_change_g is None

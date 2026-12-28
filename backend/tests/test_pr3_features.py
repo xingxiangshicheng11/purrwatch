@@ -175,8 +175,12 @@ def test_shared_water_zone_no_weight_tipped_event(shared_zone_env):
         event = ingest.ingest_ai_zone(db, _zone_payload(camera_id, t3, "water", "leave", 4, "cat_b"))
         assert event is None
         assert db.query(Event).filter(Event.camera_id == camera_id).count() == 0
-        assert db.query(ActivityRecord).filter(ActivityRecord.camera_id == camera_id,
-                                              ActivityRecord.leave_ts_ms.isnot(None)).count() == 2
+        assert (
+            db.query(ActivityRecord)
+            .filter(ActivityRecord.camera_id == camera_id, ActivityRecord.leave_ts_ms.isnot(None))
+            .count()
+            == 2
+        )
 
 
 def test_generic_ai_event_ignores_cat_identity(shared_zone_env):

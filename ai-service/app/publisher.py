@@ -209,6 +209,7 @@ class Publisher:
         if self._client is not None:
             try:
                 import time
+
                 deadline = time.monotonic() + 2
                 with self._pending_lock:
                     pending = list(self._acks)

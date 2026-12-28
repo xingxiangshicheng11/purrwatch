@@ -2,9 +2,9 @@ import json
 import logging
 import time
 
-logger = logging.getLogger(__name__)
-
 from .config import settings
+
+logger = logging.getLogger(__name__)
 
 _client = None
 
@@ -14,8 +14,7 @@ def publish_message(topic: str, payload: dict) -> bool:
         return False
     try:
         roi = topic.startswith("pet/ai/") and topic.endswith("/config/roi")
-        info = _client.publish(topic, json.dumps(payload, ensure_ascii=False),
-                               qos=1 if roi else 0, retain=roi)
+        info = _client.publish(topic, json.dumps(payload, ensure_ascii=False), qos=1 if roi else 0, retain=roi)
         return info.rc == 0
     except Exception:
         return False
@@ -82,13 +81,23 @@ def start_mqtt_client():
             # Republish authoritative stored ROI after broker/backend restart.
             from .database import SessionLocal
             from .models import ROIConfig
+
             try:
                 with SessionLocal() as db:
                     for row in db.query(ROIConfig).all():
-                        client.publish(f"pet/ai/{row.camera_id}/config/roi", json.dumps({
-                            "camera_id": row.camera_id, "ts_ms": int(time.time()*1000),
-                            "updated_ts_ms": row.updated_ts_ms, "zones": row.zones or {},
-                        }), qos=1, retain=True)
+                        client.publish(
+                            f"pet/ai/{row.camera_id}/config/roi",
+                            json.dumps(
+                                {
+                                    "camera_id": row.camera_id,
+                                    "ts_ms": int(time.time() * 1000),
+                                    "updated_ts_ms": row.updated_ts_ms,
+                                    "zones": row.zones or {},
+                                }
+                            ),
+                            qos=1,
+                            retain=True,
+                        )
             except Exception:
                 logger.exception("ROI snapshot publishing failed")
 

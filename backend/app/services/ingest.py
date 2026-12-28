@@ -475,8 +475,13 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
                 stale.leave_ts_ms = previous["enter_ts_ms"]
                 stale.duration_s = 0.0
             _active_zones.pop(key, None)
-        duplicate = db.query(ActivityRecord).filter_by(camera_id=camera_id, zone=zone,
-                    track_id=None if track_id is None else str(track_id), enter_ts_ms=ts_ms).first()
+        duplicate = (
+            db.query(ActivityRecord)
+            .filter_by(
+                camera_id=camera_id, zone=zone, track_id=None if track_id is None else str(track_id), enter_ts_ms=ts_ms
+            )
+            .first()
+        )
         if duplicate is not None:
             return None
         activity = ActivityRecord(

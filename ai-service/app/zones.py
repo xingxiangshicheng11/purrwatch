@@ -163,7 +163,10 @@ class ZoneTracker:
         track_lost_s: float = 3.0,
         emit_leave_on_lost: bool = True,
     ) -> None:
-        self.zones = {name: [[(float(x), float(y)) for x, y in poly] for poly in zone_polygons(value)] for name, value in zones.items()}
+        self.zones = {
+            name: [[(float(x), float(y)) for x, y in poly] for poly in zone_polygons(value)]
+            for name, value in zones.items()
+        }
         self.anchor = anchor
         self.enter_confirm_ms = int(round(enter_confirm_s * 1000))
         self.leave_grace_ms = int(round(leave_grace_s * 1000))
