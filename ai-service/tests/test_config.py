@@ -16,8 +16,17 @@ def test_load_cam_bowls():
     assert cfg.event_topic() == "pet/ai/cam_bowls/event"
     assert cfg.mqtt.client_id == "purrwatch-ai-cam_bowls"
     assert cfg.feeding.zones == {"food": "suspected_eating", "water": "suspected_drinking"}
+    assert cfg.feeding.enabled is False
+    assert cfg.anomalies.zone_intrusion.enabled is False
     assert cfg.base_dir == CONFIG_DIR.parent
     assert cfg.resolve_path("weights/yolo11n.pt") == (CONFIG_DIR.parent / "weights" / "yolo11n.pt").resolve()
+
+
+def test_load_p1_config_uses_behavior_a():
+    cfg = load_config(CONFIG_DIR / "p1_cam_bowls.yaml")
+    assert cfg.identity.enabled is False
+    assert cfg.feeding.enabled is False
+    assert cfg.anomalies.zone_intrusion.enabled is False
 
 
 def test_load_cam_living():
@@ -26,6 +35,7 @@ def test_load_cam_living():
     assert cfg.source_type == "rtsp"
     assert cfg.feeding.enabled is False
     assert cfg.feeding.zones == {}
+    assert cfg.anomalies.zone_intrusion.enabled is False
     assert "forbidden" in cfg.zones
 
 
@@ -53,6 +63,8 @@ def test_defaults_applied():
     assert cfg.inference.infer_fps == 3.0
     assert cfg.mqtt.client_id == "purrwatch-ai-cam_test"
     assert cfg.identity.enabled is False
+    assert cfg.feeding.enabled is False
+    assert cfg.anomalies.zone_intrusion.enabled is False
 
 
 @pytest.mark.parametrize(

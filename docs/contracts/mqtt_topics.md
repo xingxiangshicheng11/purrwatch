@@ -149,6 +149,8 @@
 
 ## AI event
 
+> 以下为 `pet/ai/{camera}/event` 通用字段示例。行为 A 下 AI 只发送后端融合未覆盖的纯视觉异常（如 `prolonged_stay`、`cat_conflict`、`abnormal_activity`）；`suspected_eating`、`suspected_drinking`、`anomaly_bowl_tipped`、`zone_intrusion` 由后端根据 `zone` + 重量遥测生成，AI 不再重复发送。
+
 ```json
 {
   "event_id": "evt-20261222-0001",
@@ -174,6 +176,7 @@
 - 身份字段可选：AI 仅识别猫时事件 `identity=uncertain`、`cat_id=null`（或 `"unknown"`）；AI 支持个体识别时发送 `identity=confirmed` 与可匹配当前用户猫档案的 `cat_id`/`cat_name`，后端在 `auto` 模式下保留并规范化 `cat_id`，否则回退未知；`cat_only` 模式强制未知
 - 多猫共用容器时后端只生成一条整体事件并附带 `meta.shared=true`、`meta.track_ids`，该整体事件统一未知猫/身份不确定
 - 是否把事件归因到某只猫取决于 AI 视觉进度和 `PURRWATCH_AI_IDENTITY_MODE` 配置；后端已兼容两种输出
+- **P1 接入事件归属（行为 A，已确认）**：AI 只通过 `tracking`/`zone` 上报 `food`/`water`/`forbidden` 访问；后端 `ingest_ai_zone` 结合重量遥测生成 `suspected_eating`、`suspected_drinking`、`anomaly_bowl_tipped`、`zone_intrusion` 及对应告警和多猫共享整体事件。AI 不再重复发送这些 `event`；AI `event` 仅用于后端融合路径未覆盖的纯视觉异常（如 `prolonged_stay`、`cat_conflict`、`abnormal_activity`）。没有重量读数时后端不生成进食/饮水/倾倒事件；AI 配置 `feeding.enabled` 与 `anomalies.zone_intrusion.enabled` 默认 false，显式开启仅用于无后台的纯视觉离线实验，与后台联调会重复。
 - 异常事件统一作为“疑似/需关注”，不作为疾病诊断
 
 ## AI ROI config
@@ -196,7 +199,7 @@
 - AI 服务可订阅 `pet/ai/+/config/roi` 或单个摄像头主题，收到后刷新对应摄像头 ROI
 - AI 服务启动、断线重连或未收到推送时，可调用 `GET /api/settings/roi` 主动拉取配置
 - `zones` 结构与 `GET /api/settings/roi` 返回的 `zones` 一致：`food`/`water` 为单个归一化矩形 `[x, y, w, h]`；`forbidden` 为多个归一化矩形数组 `[[x, y, w, h], ...]`，AI 命中任意禁区矩形即判定进入禁区
-- P1 双运行时 AI 接入沿用以上主题与字段：后台保存 ROI 及 MQTT 重连时以 QoS1 + retain 发布最新 ROI 快照；AI 在线实例只接受匹配 `camera_id` 且 `updated_ts_ms` 递增的配置，未收到有效 ROI 时只上报 tracking 与无区域依赖的异常规则。AI 与后台既有 `zone`/`event` 事件去重口径待 Backend 负责人确认，见 `docs/P1_INTEGRATION.md`。
+- P1 双运行时 AI 接入沿用以上主题与字段：后台保存 ROI 及 MQTT 重连时以 QoS1 + retain 发布最新 ROI 快照；AI 在线实例只接受匹配 `camera_id` 且 `updated_ts_ms` 递增的配置，未收到有效 ROI 时只上报 tracking 与无区域依赖的异常规则。P1 采用行为 A（后端融合为唯一事件源），事件归属与去重规则见 `docs/P1_INTEGRATION.md`。
 
 ## 智能设备
 

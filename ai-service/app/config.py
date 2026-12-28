@@ -74,8 +74,8 @@ class ZoneRulesConfig:
 
 @dataclass
 class FeedingConfig:
-    enabled: bool = True
-    zones: dict[str, str] = field(default_factory=lambda: {"food": "suspected_eating", "water": "suspected_drinking"})
+    enabled: bool = False
+    zones: dict[str, str] = field(default_factory=dict)
     min_dwell_s: float = 5.0
     confidence_weight: float = 0.5
 
@@ -97,8 +97,8 @@ class IdentityConfig:
 
 @dataclass
 class ZoneIntrusionConfig:
-    enabled: bool = True
-    zones: list[str] = field(default_factory=lambda: ["forbidden"])
+    enabled: bool = False
+    zones: list[str] = field(default_factory=list)
     min_dwell_s: float = 1.0
 
 

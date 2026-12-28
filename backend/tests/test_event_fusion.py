@@ -181,6 +181,53 @@ def test_water_zone_small_drop_creates_no_event(zone_env):
         assert activity.duration_s == 10.0
 
 
+def test_food_and_forbidden_zone_only_single_fusion_events(zone_env):
+    camera_id, node_id = zone_env
+    now = int(time.time() * 1000)
+    t1 = now + 240_000
+    t2 = t1 + 20_000
+    t3 = t2 + 10_000
+    t4 = t3 + 10_000
+    with SessionLocal() as db:
+        db.add_all(
+            [
+                SensorReading(
+                    node_id=node_id,
+                    ts_ms=t1,
+                    food_g=400.0,
+                    water_g=1200.0,
+                    temp_c=24.0,
+                    humidity=50.0,
+                    sampling_mode="normal",
+                ),
+                SensorReading(
+                    node_id=node_id,
+                    ts_ms=t2,
+                    food_g=380.0,
+                    water_g=1200.0,
+                    temp_c=24.0,
+                    humidity=50.0,
+                    sampling_mode="normal",
+                ),
+            ]
+        )
+        db.commit()
+        assert ingest.ingest_ai_zone(db, _zone_payload(camera_id, t1, "food", "enter", 21)) is None
+        food_event = ingest.ingest_ai_zone(db, _zone_payload(camera_id, t2, "food", "leave", 21))
+        assert food_event is not None
+        assert food_event.event_type == "suspected_eating"
+        assert food_event.weight_change_g == -20.0
+        assert ingest.ingest_ai_zone(db, _zone_payload(camera_id, t3, "forbidden", "enter", 22)) is None
+        intrusion_event = ingest.ingest_ai_zone(db, _zone_payload(camera_id, t4, "forbidden", "leave", 22))
+        assert intrusion_event is not None
+        assert intrusion_event.event_type == "zone_intrusion"
+        events = db.query(Event).filter(Event.camera_id == camera_id).all()
+        assert sorted(event.event_type for event in events) == ["suspected_eating", "zone_intrusion"]
+        alerts = db.query(Alert).filter(Alert.event_id == intrusion_event.id).all()
+        assert len(alerts) == 1
+        assert alerts[0].title == "进入禁区"
+
+
 def test_inactivity_reminder_dedupe_and_recovery(activity_camera):
     camera_id, owner_id = activity_camera
     base = int(time.time() * 1000)

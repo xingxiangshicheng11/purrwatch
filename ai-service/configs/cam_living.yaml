@@ -63,7 +63,7 @@ identity:
 anomalies:
   cooldown_s: 60
   zone_intrusion:
-    enabled: true
+    enabled: false                 # 行为 A：由后台根据 forbidden zone 生成，AI 不重复发 event
     zones: [forbidden]
     min_dwell_s: 1.0
   prolonged_stay:

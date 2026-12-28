@@ -53,9 +53,10 @@ zone_rules:
   track_lost_s: 3.0               # 轨迹连续丢失超过该时长则清理该 track 状态
   emit_leave_on_lost: true        # track 丢失时补发未关闭区域的 leave 事件
 
-# 疑似进食/饮水：离开区域时生成候选事件；weight_change_g 始终为 null，不使用称重
+# 行为 A：进食/饮水/水盆倾倒由后台“区域+重量融合”生成唯一事件，AI 只发 zone；
+# 本开关仅供无后台的纯视觉离线实验使用，与后台联调必须保持 false。
 feeding:
-  enabled: true
+  enabled: false
   zones:
     food: suspected_eating        # zone -> 候选事件类型
     water: suspected_drinking
@@ -79,8 +80,8 @@ identity:
 # 异常规则（全部标注为“疑似/需关注”，不作为疾病诊断；阈值待素材标定后调整）
 anomalies:
   cooldown_s: 60                  # 同类异常事件的最短重复上报间隔
-  zone_intrusion:                 # 进入禁入区
-    enabled: true
+  zone_intrusion:                 # 进入禁入区（行为 A：由后台根据 forbidden zone 生成，AI 不重复发 event）
+    enabled: false
     zones: [forbidden]
     min_dwell_s: 1.0
   prolonged_stay:                 # 疑似被困：质心在小范围内长时间停留
