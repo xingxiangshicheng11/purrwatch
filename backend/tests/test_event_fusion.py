@@ -108,8 +108,8 @@ def _zone_payload(camera_id: str, ts_ms: int, zone: str, state: str, track_id: i
         "zone": zone,
         "state": state,
         "track_id": track_id,
-        "cat_id": "cat_a",
-        "identity": "confirmed",
+        "cat_id": None,
+        "identity": "uncertain",
         "confidence": 0.86,
     }
 

@@ -10,6 +10,7 @@ from ..models import (
     ActivityRecord,
     Alert,
     Camera,
+    Cat,
     ControlCommand,
     Device,
     Event,
@@ -17,6 +18,7 @@ from ..models import (
     SensorReading,
 )
 from ..ws_manager import manager
+from .cat_refs import resolve_cat
 from .event_engine import (
     WATER_TIP_ZONE_DROP_G,
     build_feeding_event,
@@ -48,6 +50,32 @@ def _parse_ts_ms(value: Any, now_ms: int) -> Optional[int]:
             return int(value)
         return None
     return None
+
+
+def _ai_identity_auto_enabled() -> bool:
+    return str(getattr(app_settings, "ai_identity_mode", "auto")).strip().lower() == "auto"
+
+
+def _resolve_ai_cat_identity(
+    db: Session,
+    owner_id: int,
+    payload: dict[str, Any],
+    cats: list[Cat] | None = None,
+) -> tuple[Optional[str], str, Optional[str]]:
+    if not _ai_identity_auto_enabled():
+        return None, "uncertain", None
+    identity = str(payload.get("identity") or "uncertain").strip().lower()
+    if identity != "confirmed":
+        return None, "uncertain", None
+    candidate = payload.get("cat_id")
+    if candidate in (None, "", "unknown"):
+        candidate = payload.get("cat_name")
+    if isinstance(candidate, bool) or not isinstance(candidate, (int, str)):
+        return None, "uncertain", None
+    matched = resolve_cat(db, str(candidate), cats=cats, owner_id=owner_id)
+    if matched is None:
+        return None, "uncertain", None
+    return str(matched.id), "confirmed", matched.name
 
 
 def _parse_finite_float(value: Any) -> Optional[float]:
@@ -399,14 +427,15 @@ def ingest_ai_event(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         return None
     owner_id = int(camera.owner_id)
     category = str(payload.get("category") or "anomaly")
+    cat_id, identity, _ = _resolve_ai_cat_identity(db, owner_id, payload)
     event = Event(
         id=event_id,
         owner_id=owner_id,
         camera_id=camera_id,
         event_type=str(payload.get("event_type") or "unknown_event"),
         category=category,
-        cat_id=None,
-        identity="uncertain",
+        cat_id=cat_id,
+        identity=identity,
         confidence=float(payload.get("confidence") or 0.0),
         start_ts_ms=int(payload.get("start_ts_ms") or payload.get("ts_ms") or now),
         end_ts_ms=int(payload.get("end_ts_ms") or payload.get("ts_ms") or now),
@@ -653,12 +682,13 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     if state == "enter":
         if key in _active_zones:
             return None
+        cat_id, identity, _ = _resolve_ai_cat_identity(db, owner_id, payload)
         activity = ActivityRecord(
             owner_id=owner_id,
             camera_id=camera_id,
             zone=zone,
-            cat_id=None,
-            identity="uncertain",
+            cat_id=cat_id,
+            identity=identity,
             track_id=None if track_id is None else str(track_id),
             enter_ts_ms=ts_ms,
             leave_ts_ms=None,
@@ -670,8 +700,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         db.refresh(activity)
         _active_zones[key] = {
             "enter_ts_ms": ts_ms,
-            "cat_id": None,
-            "identity": "uncertain",
+            "cat_id": cat_id,
+            "identity": identity,
             "activity_id": activity.id,
             "owner_id": owner_id,
         }
@@ -713,6 +743,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
     if not started:
         return None
     enter_ts = int(started["enter_ts_ms"])
+    cat_id = started.get("cat_id")
+    identity = started.get("identity") or ("confirmed" if cat_id else "uncertain")
     duration_s = round(max(0, ts_ms - enter_ts) / 1000.0, 1)
 
     activity_id = started.get("activity_id")
@@ -739,8 +771,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
             camera_id=camera_id,
             event_type="zone_intrusion",
             category="anomaly",
-            cat_id=None,
-            identity="uncertain",
+            cat_id=cat_id,
+            identity=identity,
             confidence=float(payload.get("confidence") or 0.7),
             start_ts_ms=enter_ts,
             end_ts_ms=ts_ms,
@@ -781,8 +813,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
             camera_id=camera_id,
             event_type="anomaly_bowl_tipped",
             category="anomaly",
-            cat_id=None,
-            identity="uncertain",
+            cat_id=cat_id,
+            identity=identity,
             confidence=float(payload.get("confidence") or 0.8),
             start_ts_ms=enter_ts,
             end_ts_ms=ts_ms,
@@ -824,8 +856,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         start_ts_ms=enter_ts,
         end_ts_ms=ts_ms,
         weight_change_g=weight_change,
-        cat_id=None,
-        identity="uncertain",
+        cat_id=cat_id,
+        identity=identity,
         confidence=float(payload.get("confidence") or 0.8),
         meta={"zone": zone, "track_id": track_id, "duration_s": duration_s},
     )
@@ -835,8 +867,8 @@ def ingest_ai_zone(db: Session, payload: dict[str, Any]) -> Optional[Event]:
         camera_id=data["camera_id"],
         event_type=data["event_type"],
         category=data["category"],
-        cat_id=None,
-        identity="uncertain",
+        cat_id=data["cat_id"] if data["cat_id"] != "unknown" else None,
+        identity=data["identity"],
         confidence=data["confidence"],
         start_ts_ms=data["start_ts_ms"],
         end_ts_ms=data["end_ts_ms"],
@@ -945,6 +977,7 @@ def ingest_ai_tracking(
         ts_ms = now
     frame_width = _positive_int_or_none(payload.get("frame_width"))
     frame_height = _positive_int_or_none(payload.get("frame_height"))
+    cats = db.query(Cat).filter(Cat.owner_id == owner_id).order_by(Cat.id).all()
 
     detections: list[dict[str, Any]] = []
     for item in raw_detections:
@@ -963,13 +996,14 @@ def ingest_ai_tracking(
         except (TypeError, ValueError):
             confidence = 0.0
         confidence = round(max(0.0, min(1.0, confidence)), 4)
+        cat_id, identity, cat_name = _resolve_ai_cat_identity(db, owner_id, item, cats=cats)
         detections.append(
             {
                 "track_id": track_id,
                 "bbox": bbox,
-                "cat_id": None,
-                "cat_name": None,
-                "identity": "uncertain",
+                "cat_id": cat_id,
+                "cat_name": cat_name,
+                "identity": identity,
                 "confidence": confidence,
             }
         )

@@ -395,7 +395,7 @@ def test_auto_rule_cooldown_and_pending_gate():
             db.commit()
 
 
-def test_legacy_cat_filter_and_tracking_identity_ignored(client):
+def test_legacy_cat_filter_and_tracking_auto_identity(client):
     camera_id = f"test-alias-cam-{uuid.uuid4().hex[:8]}"
     event_id = f"evt-alias-{uuid.uuid4().hex[:8]}"
     owner_id = demo_user_id()
@@ -460,8 +460,8 @@ def test_legacy_cat_filter_and_tracking_identity_ignored(client):
                 },
             )
         assert tracking is not None
-        assert tracking["detections"][0]["cat_id"] is None
-        assert tracking["detections"][0]["cat_name"] is None
-        assert tracking["detections"][0]["identity"] == "uncertain"
+        assert tracking["detections"][0]["cat_id"] == "1"
+        assert tracking["detections"][0]["cat_name"] == "猫A"
+        assert tracking["detections"][0]["identity"] == "confirmed"
     finally:
         _cleanup_camera(camera_id)

@@ -102,8 +102,8 @@ def _tracking_payload(camera_id: str, cat_id: int, now: int) -> dict:
     }
 
 
-def test_ingest_tracking_ignores_individual_cat_identity(client, tracking_env):
-    camera_id, cat_id, _ = tracking_env
+def test_ingest_tracking_resolves_confirmed_identity_and_falls_back(client, tracking_env):
+    camera_id, cat_id, cat_name = tracking_env
     now = int(time.time() * 1000)
     with SessionLocal() as db:
         result = ingest.ingest_ai_tracking(db, _tracking_payload(camera_id, cat_id, now))
@@ -115,9 +115,9 @@ def test_ingest_tracking_ignores_individual_cat_identity(client, tracking_env):
     first, second = result["detections"]
     assert first["track_id"] == 12
     assert first["bbox"] == [0.1, 0.2, 0.3, 0.4]
-    assert first["cat_id"] is None
-    assert first["cat_name"] is None
-    assert first["identity"] == "uncertain"
+    assert first["cat_id"] == str(cat_id)
+    assert first["cat_name"] == cat_name
+    assert first["identity"] == "confirmed"
     assert second["cat_id"] is None
     assert second["cat_name"] is None
     assert second["identity"] == "uncertain"
@@ -128,9 +128,22 @@ def test_ingest_tracking_ignores_individual_cat_identity(client, tracking_env):
     assert body["camera_id"] == camera_id
     assert body["stale"] is False
     assert len(body["detections"]) == 2
-    assert body["detections"][0]["cat_id"] is None
-    assert body["detections"][0]["cat_name"] is None
-    assert body["detections"][0]["identity"] == "uncertain"
+    assert body["detections"][0]["cat_id"] == str(cat_id)
+    assert body["detections"][0]["cat_name"] == cat_name
+    assert body["detections"][0]["identity"] == "confirmed"
+
+
+def test_ingest_tracking_cat_only_mode_ignores_identity(client, tracking_env, monkeypatch):
+    camera_id, cat_id, _ = tracking_env
+    monkeypatch.setattr(ingest.app_settings, "ai_identity_mode", "cat_only")
+    now = int(time.time() * 1000)
+    with SessionLocal() as db:
+        result = ingest.ingest_ai_tracking(db, _tracking_payload(camera_id, cat_id, now))
+    assert result is not None
+    first = result["detections"][0]
+    assert first["cat_id"] is None
+    assert first["cat_name"] is None
+    assert first["identity"] == "uncertain"
 
 
 def test_tracking_empty_clear_stale_and_unknown_camera(client, tracking_env):
@@ -170,7 +183,7 @@ def test_tracking_empty_clear_stale_and_unknown_camera(client, tracking_env):
 
 
 def test_tracking_mqtt_dispatch_and_snapshot(client, tracking_env, monkeypatch):
-    camera_id, cat_id, _ = tracking_env
+    camera_id, cat_id, cat_name = tracking_env
     now = int(time.time() * 1000)
     published: list[dict] = []
 
@@ -196,13 +209,13 @@ def test_tracking_mqtt_dispatch_and_snapshot(client, tracking_env, monkeypatch):
     assert any(message.get("type") == "tracking" for message in published)
     tracking_message = next(message for message in published if message.get("type") == "tracking")
     assert tracking_message["data"]["camera_id"] == camera_id
-    assert tracking_message["data"]["detections"][0]["cat_id"] is None
-    assert tracking_message["data"]["detections"][0]["cat_name"] is None
-    assert tracking_message["data"]["detections"][0]["identity"] == "uncertain"
+    assert tracking_message["data"]["detections"][0]["cat_id"] == str(cat_id)
+    assert tracking_message["data"]["detections"][0]["cat_name"] == cat_name
+    assert tracking_message["data"]["detections"][0]["identity"] == "confirmed"
 
     response = client.get(f"/api/cameras/{camera_id}/tracking")
     assert response.status_code == 200
-    assert response.json()["detections"][0]["cat_id"] is None
-    assert response.json()["detections"][0]["cat_name"] is None
-    assert response.json()["detections"][0]["identity"] == "uncertain"
+    assert response.json()["detections"][0]["cat_id"] == str(cat_id)
+    assert response.json()["detections"][0]["cat_name"] == cat_name
+    assert response.json()["detections"][0]["identity"] == "confirmed"
     assert response.json()["frame_width"] == 1280

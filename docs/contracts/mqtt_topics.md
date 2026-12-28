@@ -13,7 +13,7 @@
 | `pet/sensor/{node}/cmd/sampling` | 后台 → 节点 | 采样模式指令（当前 N5 三节点固件未启用 focus 切换） |
 | `pet/ai/{camera}/zone` | AI → 后台 | 猫进入/离开区域事件 |
 | `pet/ai/{camera}/event` | AI → 后台 | 疑似进食、疑似饮水、异常事件 |
-| `pet/ai/{camera}/tracking` | AI → 后台 | 实时猫检测框与跟踪 ID，用于前端画面框选跟随；第一版只识别“猫”，不识别个体身份 |
+| `pet/ai/{camera}/tracking` | AI → 后台 | 实时猫检测框、跟踪 ID 与可选身份字段，用于前端画面框选跟随；是否返回个体身份取决于 AI 能力 |
 | `pet/ai/{camera}/config/roi` | 后台 → AI | ROI 配置变更通知，AI 收到后刷新区域配置 |
 | `pet/device/{device_id}/state` | 设备 → 后台 | 智能设备状态上报 |
 | `pet/device/{device_id}/command` | 后台 → 设备 | 手动/自动控制指令 |
@@ -113,14 +113,14 @@
 
 - `zone`: `food`、`water`、`forbidden`
 - `state`: `enter`、`leave`
-- 第一版只识别“猫”这一类别，不区分个体；AI 上报 `cat_id`/`identity` 时后端也会忽略并统一记录为 `cat_id=null`、`identity=uncertain`；`cat_id`/`identity` 字段保留给后续个体识别扩展
+- 身份字段为可选：AI 仅识别猫时发送 `cat_id=null`/`identity=uncertain`，后端按未知猫记录；AI 具备个体识别能力时可发送 `identity=confirmed` 与 `cat_id`（推荐 cats.id 字符串，兼容猫名/旧别名 `cat_a` 等）或 `cat_name`，后端在 `PURRWATCH_AI_IDENTITY_MODE=auto`（默认）下校验属于当前用户猫档案后规范化保存，无法匹配或跨用户时回退 `cat_id=null`、`identity=uncertain`；`cat_only` 模式强制忽略身份
 - 后台根据 `enter`/`leave` 记录活动时长，用于水盆倾倒融合判断与无活动/活动量下降关注提醒
 - 同一摄像头同一区域同时有多只猫（多个 `track_id` 重叠）时，后台等全部离开后生成一条共享整体事件；重复的同一 `enter` 消息会被忽略
 - 相同时间戳的重复遥测消息按幂等处理，不会重复入库或让节点最近在线时间倒退
 
 ## AI tracking
 
-实时画面中每个猫检测框与跟踪 ID，建议 2～5 FPS 上报；没有猫时 `detections` 为空数组。第一版只识别到“猫”，不返回具体猫身份。
+实时画面中每个猫检测框与跟踪 ID，建议 2～5 FPS 上报；没有猫时 `detections` 为空数组。是否返回猫身份由 AI 能力决定：只有猫检测时 `cat_id`/`cat_name` 为 `null`、`identity=uncertain`；支持个体识别时可按下方说明上报。
 
 ```json
 {
@@ -142,9 +142,9 @@
 ```
 
 - `bbox`：归一化 `[x, y, w, h]`，左上角为原点，范围 0～1；
-- `track_id`：临时跟踪目标 ID，同一只猫连续出现时保持不变；前端用“猫”或“猫 #12”显示，不显示猫名；
-- `cat_id`、`cat_name`：第一版固定为 `null`，字段保留给后续个体识别扩展；即使 AI 上报具体值，后台也会清空；
-- `identity`：第一版固定为 `uncertain`；`confirmed` 留给后续个体识别扩展；
+- `track_id`：临时跟踪目标 ID，同一只猫连续出现时保持不变；前端在无身份时显示“猫”或“猫 #12”，确认身份时显示猫名（可用“猫名 #track_id”区分多目标）；
+- `cat_id`、`cat_name`：可选身份字段。`identity=confirmed` 时后端在 `auto` 模式（默认）下按当前用户猫档案匹配并规范化返回；仅识别猫时留空/`null`，后端输出 `cat_id=null`、`cat_name=null`；
+- `identity`：`confirmed`（AI 确认并匹配猫档案成功）或 `uncertain`（未提供、无法匹配、跨用户或 `cat_only` 模式）；
 - 后台每路摄像头只保留最新跟踪结果，并通过 WebSocket `tracking` 推送；超过 3 秒未更新时查询接口返回空检测框和 `stale=true`。
 
 ## AI event
@@ -171,8 +171,9 @@
 
 - `category`: `eating`、`drinking`、`anomaly`
 - 事件类型示例：`suspected_eating`、`suspected_drinking`、`cat_conflict`、`zone_intrusion`、`prolonged_stay`、`abnormal_activity`
-- 第一版所有事件统一 `identity: uncertain`、`cat_id: null`（或 `"unknown"`）；多猫共用容器时后端只生成一条整体事件并附带 `meta.shared=true`、`meta.track_ids`
-- 个体识别（把事件归因到某只猫）为后续扩展，第一版验收不要求
+- 身份字段可选：AI 仅识别猫时事件 `identity=uncertain`、`cat_id=null`（或 `"unknown"`）；AI 支持个体识别时发送 `identity=confirmed` 与可匹配当前用户猫档案的 `cat_id`/`cat_name`，后端在 `auto` 模式下保留并规范化 `cat_id`，否则回退未知；`cat_only` 模式强制未知
+- 多猫共用容器时后端只生成一条整体事件并附带 `meta.shared=true`、`meta.track_ids`，该整体事件统一未知猫/身份不确定
+- 是否把事件归因到某只猫取决于 AI 视觉进度和 `PURRWATCH_AI_IDENTITY_MODE` 配置；后端已兼容两种输出
 - 异常事件统一作为“疑似/需关注”，不作为疾病诊断
 
 ## AI ROI config
