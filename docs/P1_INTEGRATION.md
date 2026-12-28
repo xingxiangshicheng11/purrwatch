@@ -26,7 +26,7 @@
 | `frontend/src/prototype/console.js` 等前端 | **不修改** | 保留 main 的称重指标/曲线/环境与盆重页面、WebSocket 遥测与现有交互 |
 | `simulator/` | **不修改** | 保留 main 的称重融合演示与模拟器 e2e 用例 |
 | `backend/tests/` 既有测试 | **不修改** | main 既有测试全部保持；仅新增 `test_p1_mqtt.py` |
-| `docs/contracts/mqtt_topics.md` | 最小补充 | 保留 main 的身份/称重/共享事件契约；仅补充 P1 ROI retained/QoS1 与去重口径待确认说明 |
+| `docs/contracts/mqtt_topics.md` | 最小补充 | 保留 main 的身份/称重/共享事件契约；补充 P1 ROI retained/QoS1 与行为 A 事件归属/去重说明 |
 | CI / 开发依赖 | 必要修复 | 固定 Ruff 0.9.6、增加 `amqtt==0.12.2`、后端测试独立临时库、前端测试与 PR 编辑触发 |
 
 ## 3. AI 接口与运行
@@ -37,7 +37,7 @@
 |---|---|---|---|
 | AI → Broker | `pet/ai/{camera_id}/tracking` | 0 / false | 归一化 xywh、Unix epoch 毫秒、`frame_width/frame_height`；空帧也发 `[]`；`cat_id=null`、`identity=uncertain` |
 | AI → Broker | `pet/ai/{camera_id}/zone` | 1 / false | `food`/`water`/`forbidden` 的 `enter`/`leave`，携带 `session_id`、`reason`、`shared` |
-| AI → Broker | `pet/ai/{camera_id}/event` | 1 / false | 疑似进食/饮水候选与异常事件；AI 侧 `cat_id=null`、`identity=uncertain`、`weight_change_g=null`、`meta.source=vision` |
+| AI → Broker | `pet/ai/{camera_id}/event` | 1 / false | 行为 A 下仅发后端融合未覆盖的纯视觉异常（如 `prolonged_stay`/`cat_conflict`/`abnormal_activity`）；AI 侧 `cat_id=null`、`identity=uncertain`、`weight_change_g=null`、`meta.source=vision` |
 | Backend → AI | `pet/ai/{camera_id}/config/roi` | 1 / true | `PUT /api/settings/roi` 保存后发布；后台 MQTT 重连时重发数据库快照；AI 只接受 `camera_id` 匹配、`updated_ts_ms` 递增、坐标合法的配置 |
 
 断线行为：tracking 不排队；zone/event 使用上限 1000 条的进程内队列（满丢最旧），恢复连接后补发；退出时最多等待 2 秒确认。不承诺断电、队列溢出或长期离线可靠送达。未收到有效 ROI 的在线 AI 只上报 tracking 与无区域依赖的异常规则。
@@ -49,21 +49,25 @@
 - 身份默认关闭：`configs/p1_cam_bowls.yaml` 中 `identity.enabled: false`；`edge_adapter.py` 所有业务消息统一 `cat_id=null`、`identity=uncertain`。原有 `identity.py`、ResNet50 外观原型、`tracking_main.py` 与历史研究脚本保留，不启用 ORT/Re-ID。
 - 本地配置：复制 `configs/p1_cam_bowls.yaml` 为本地未入库配置，填写实际 `camera_id`、Broker、权重绝对路径；不要提交密码或 Token。Pi 使用既有 C.7 `pi_runtime` 与 NCNN 640 模型目录，不能只改配置到 384。
 
-## 4. 待 Backend 负责人确认：zone/event 与后台融合重复（阻断项）
+## 4. 已确认行为 A：后端融合为唯一视觉事件源
 
-当前 `main` 后台同时存在两条视觉事件路径：
+`main` 后台同时存在两条视觉事件路径：
 
 1. `ingest_ai_zone`：food/water `enter` + `leave` 之间读取重量读数，按重量变化生成 `suspected_eating`/`suspected_drinking`/`anomaly_bowl_tipped`；`forbidden` 离开生成 `zone_intrusion` 事件与告警；多猫重叠合并共享整体事件。
 2. `ingest_ai_event`：直接入库 AI 上报事件（按 `event_id` 去重），异常类事件同时生成告警。
 
-P1 AI 适配层目前按原 AI 服务契约同时发布 `zone` 与 `event`（含疑似进食/饮水与异常事件）。在隔离临时库上对当前 `main` 后端做探针验证（不修改 main 逻辑/测试）：
+合并前的隔离探针曾复现重复问题：
 
-- food 区域有重量下降（400→380 g，30 秒）：`ingest_ai_zone` 返回融合事件 `suspected_eating`（`weight_change_g=-20.0`），`ingest_ai_event` 再入库 AI 事件 `suspected_eating`（`weight_change_g=null`），同一访问产生 **2 条疑似进食事件**；
-- forbidden 区域进入+离开：`ingest_ai_zone` 生成 1 条 `zone_intrusion` + 1 条告警，`ingest_ai_event` 再生成 1 条 `zone_intrusion` + 1 条告警，共 **2 条事件、2 条告警**。
+- food 区域有重量下降（400→380 g，30 秒）：后端融合与 AI event 各生成 1 条 `suspected_eating`，同一访问产生 **2 条**；
+- forbidden 区域进入+离开：后端与 AI 各生成 1 条 `zone_intrusion` 与告警，共 **2 条事件、2 条告警**。
 
-两种可选行为（需要 Backend 负责人确认，不在本 PR 擅自选择或修改 main 测试）：
+**最终决议：采用行为 A**。保留 `main` 后端“区域+重量融合”为唯一事件源，AI 端不再重复发送后端已能生成的事件：
 
-- **行为 A：后台融合为唯一视觉事件源**。P1 AI 接入时只发 tracking/zone（或提供显式开关关闭 AI 重复事件），保留 main 重量融合、共享事件和告警；纯视觉、无重量时不产生进食/饮水事件，需要单独的纯视觉去称重方案（待团队讨论，不在本 PR）。
-- **行为 B：AI event 为事件源**。后台对已有 AI 事件跳过融合/去重或显式关闭部分融合路径，并同步修改 `ingest.py`、契约与既有测试；这超出“P1 仅 AI 接入”范围，需 Backend/组长确认后单独立项。
+- AI 默认（`configs/cam_bowls.yaml`、`configs/cam_living.yaml`、`configs/p1_cam_bowls.yaml` 及代码默认值）保持 `feeding.enabled: false` 与 `anomalies.zone_intrusion.enabled: false`；
+- AI 继续上报 `pet/ai/{camera}/tracking` 与 `pet/ai/{camera}/zone`（food/water/forbidden）；
+- `suspected_eating`、`suspected_drinking`、`anomaly_bowl_tipped`、`zone_intrusion` 及对应告警、多猫共享事件由后端根据 `zone` + 重量遥测生成；
+- AI `event` 仅用于后端融合未覆盖的纯视觉异常（如 `prolonged_stay`、`cat_conflict`、`abnormal_activity`）；
+- 没有重量读数时后端不生成进食/饮水/倾倒事件；纯视觉去称重方案仍作为独立需求，不在当前 P1 范围；
+- `feeding.enabled` / `anomalies.zone_intrusion.enabled` 若在自定义配置中显式开启，仅用于无后台的离线纯视觉实验，与后台联调会重新产生重复事件。
 
-本分支保持 **main 后端不改、测试不改**，AI 端沿用现有 zone+event 行为；在该口径确认前，带重量遥测的真实联调会出现上述重复事件，PR 保持 Draft，不宣称端到端验收通过。详细测试案例见交接文档。
+对应回归：`backend/tests/test_p1_mqtt.py` 验证 AI 只发 zone、不产生重复 event；`ai-service/tests/test_p1_adapter.py` 验证三类区域的 zone-only 行为及非后端覆盖异常仍可上报；`backend/tests/test_event_fusion.py`、`backend/tests/test_pr3_features.py` 保持验证后端融合/共享/倾倒唯一事件。

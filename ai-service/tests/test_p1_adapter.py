@@ -14,6 +14,59 @@ from app.zones import Observation
 def test_p1_default_config_keeps_identity_disabled():
     cfg = load_config(Path(__file__).resolve().parents[1] / "configs" / "p1_cam_bowls.yaml")
     assert cfg.identity.enabled is False
+    assert cfg.feeding.enabled is False
+    assert cfg.anomalies.zone_intrusion.enabled is False
+
+
+def test_behavior_a_sends_zones_only_for_backend_owned_events(tmp_path):
+    cfg = load_config(Path(__file__).resolve().parents[1] / "configs" / "p1_cam_bowls.yaml")
+    pub = Publisher(cfg, dry_run=True, jsonl_path=tmp_path / "a.jsonl")
+    adapter = EdgeAdapter(cfg, pub)
+    food = Observation(1, (20, 60, 30, 80), 0.9)
+    forbidden = Observation(2, (88, 20, 96, 38), 0.9)
+    water = Observation(3, (65, 60, 75, 80), 0.9)
+    adapter.process(0, [food], 100, 100)
+    adapter.process(700, [food], 100, 100)
+    adapter.process(2000, [], 100, 100)
+    adapter.process(3000, [forbidden], 100, 100)
+    adapter.process(3700, [forbidden], 100, 100)
+    adapter.process(5000, [], 100, 100)
+    adapter.process(6000, [water], 100, 100)
+    adapter.process(6700, [water], 100, 100)
+    adapter.process(8000, [], 100, 100)
+    adapter.finish()
+    pub.close()
+    rows = [json.loads(x) for x in (tmp_path / "a.jsonl").read_text().splitlines()]
+    assert not [row for row in rows if row["topic"].endswith("/event")]
+    zones = [(row["payload"]["zone"], row["payload"]["state"]) for row in rows if row["topic"].endswith("/zone")]
+    assert zones == [
+        ("food", "enter"),
+        ("food", "leave"),
+        ("forbidden", "enter"),
+        ("forbidden", "leave"),
+        ("water", "enter"),
+        ("water", "leave"),
+    ]
+    assert adapter.event_types == {}
+
+
+def test_behavior_a_keeps_non_backend_vision_anomaly(tmp_path):
+    cfg = make_cfg()
+    cfg.feeding.enabled = False
+    cfg.anomalies.zone_intrusion.enabled = False
+    cfg.anomalies.prolonged_stay.enabled = True
+    cfg.anomalies.prolonged_stay.duration_s = 0.5
+    pub = Publisher(cfg, dry_run=True, jsonl_path=tmp_path / "anomaly.jsonl")
+    adapter = EdgeAdapter(cfg, pub)
+    outside = Observation(1, (500, 200, 540, 320), 0.9)
+    adapter.process(1000, [outside], 640, 360)
+    adapter.process(1600, [outside], 640, 360)
+    adapter.finish()
+    pub.close()
+    rows = [json.loads(x) for x in (tmp_path / "anomaly.jsonl").read_text().splitlines()]
+    events = [row["payload"] for row in rows if row["topic"].endswith("/event")]
+    assert [event["event_type"] for event in events] == ["prolonged_stay"]
+    assert events[0]["cat_id"] is None and events[0]["identity"] == "uncertain"
 
 
 def roi(version, zones=None, camera="cam_bowls"):

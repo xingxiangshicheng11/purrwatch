@@ -1,4 +1,4 @@
-> **P1 范围收缩说明（2026-12-28）**：P1 仅负责桌面 PyTorch / 树莓派 NCNN 双运行时与 MQTT/ROI 接入；AI 第一版仅识别“猫”，所有业务消息 `cat_id=null`、`identity=uncertain`，`track_id` 为会话内临时 ID。AI 端候选事件 `weight_change_g=null`、不读取称重，但不会移除或改变后台现有称重/区域+重量融合、多猫共享事件、烟感告警与前端称重页面；AI 与后台事件去重口径待 Backend 负责人确认（见 `docs/P1_INTEGRATION.md`）。原有身份/Re-ID 研究代码保留但不启用。
+> **P1 范围收缩说明（2026-12-28）**：P1 仅负责桌面 PyTorch / 树莓派 NCNN 双运行时与 MQTT/ROI 接入；AI 第一版仅识别“猫”，所有业务消息 `cat_id=null`、`identity=uncertain`，`track_id` 为会话内临时 ID。**事件归属已确认采用行为 A**：food/water/forbidden 的进食、饮水、水盆倾倒和禁区事件由后台“区域+重量融合”生成唯一事件；AI 默认只发 `tracking`/`zone` 与后端未覆盖的纯视觉异常，`feeding.enabled` 和 `anomalies.zone_intrusion.enabled` 默认 false。不会移除或改变后台现有称重、多猫共享、烟感告警与前端称重页面。原有身份/Re-ID 研究代码保留但不启用（见 `docs/P1_INTEGRATION.md`）。
 
 # AI 视觉服务（ai-service）
 
@@ -12,7 +12,7 @@ PurrWatch 的猫检测跟踪与事件识别模块：读取测试视频或 RTSP �
 | 视频文件 / RTSP 读取，抽帧到 `infer_fps`，RTSP 断线重连（`app/sources.py`） | ✅ 已完成 |
 | YOLO 猫检测 + ByteTrack 跟踪（`app/detector.py`） | ✅ 已完成，每路独立 tracker |
 | 多边形 ROI + 区域状态机（进入确认、离开宽限、共享区域不确定）（`app/zones.py`） | ✅ 已完成 |
-| 疑似进食/饮水候选事件（离开区域时生成，`weight_change_g=null`，AI 端不依赖称重） | ✅ 已完成 |
+| 区域进入/离开事件（行为 A 生产配置默认；进食/饮水事件由后端融合，AI 默认不重复发 `event`） | ✅ 已完成 |
 | 个体识别原型（ResNet50 外观特征 + 参考图库，多帧 EMA、阈值+间隔双条件）（`app/identity.py`） | ✅ 已实现，默认关闭，待参考图与真实素材标定阈值 |
 | 异常规则：禁入区 / 长时间停留 / 多猫冲突 / 剧烈活动（`app/rules.py`） | ✅ 已实现，阈值待素材标定 |
 | MQTT 发布（QoS1、断线重连、未连接时内存暂存）（`app/publisher.py`） | ✅ 已完成 |
@@ -92,8 +92,8 @@ python -m app.main --config configs\cam_bowls.yaml --dry-run --max-frames 30
   - `zone` 为 `food` / `water` / `forbidden`；`state` 为 `enter` / `leave`
   - 身份未确认 / 多猫同时在同区域：`cat_id="unknown"`, `identity="uncertain"`
 - `pet/ai/{camera_id}/event`：`event_id, camera_id, ts_ms, event_type, category, cat_id, identity, confidence, start_ts_ms, end_ts_ms, weight_change_g, meta`
-  - 进食/饮水候选：`suspected_eating` / `suspected_drinking`，`weight_change_g` 固定 `null`（AI 端不读取称重，后台既有融合逻辑不变；AI event 与后台融合事件去重待 Backend 确认）；`meta` 含 `zone, duration_s, track_id, closed_by`
-  - 异常：`zone_intrusion` / `prolonged_stay` / `cat_conflict` / `abnormal_activity`，`category="anomaly"`；多猫事件（冲突）`cat_id="unknown"`, `identity="uncertain"`，`meta.track_ids` 列出涉及轨迹
+  - 行为 A（默认）：AI 不再发送 `suspected_eating` / `suspected_drinking` / `zone_intrusion` 重复事件；这些由后台根据 `zone` + 重量融合生成。`feeding.enabled` / `anomalies.zone_intrusion.enabled` 仅在无后台的纯视觉离线实验中显式开启，此时才发送对应 `event`（`weight_change_g=null`）。
+  - 后端未覆盖的纯视觉异常仍通过 AI `event` 上报：`prolonged_stay` / `cat_conflict` / `abnormal_activity`，`category="anomaly"`；多猫事件（冲突）`cat_id="unknown"`, `identity="uncertain"`，`meta.track_ids` 列出涉及轨迹
   - `event_id` 规则：`evt-{camera_id}-{ts_ms}-{seq:03d}`（同毫秒多个事件递增序号）
 
 时间语义：`ts_ms` 取抽帧时刻的 Unix epoch 毫秒；文件源以本次运行开始时刻为基准按视频 PTS 递增；RTSP 源取抓帧时刻。

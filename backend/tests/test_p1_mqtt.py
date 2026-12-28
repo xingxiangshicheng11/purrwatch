@@ -34,7 +34,7 @@ from app.edge_adapter import EdgeAdapter
 from app.zones import Observation
 cfg=parse_config({"camera_id":"cam_bowls","source":"fake.mp4","source_type":"file",
 "zones":{"food":[[.1,.1],[.5,.1],[.5,.5],[.1,.5]]},"zone_rules":{"enter_confirm_s":0,"leave_grace_s":0},
-"anomalies":{"zone_intrusion":{"enabled":False,"zones":[]}},"feeding":{"enabled":True,"min_dwell_s":.1,"zones":{"food":"suspected_eating"}},
+"anomalies":{"zone_intrusion":{"enabled":False,"zones":[]}},"feeding":{"enabled":False,"min_dwell_s":.1,"zones":{"food":"suspected_eating"}},
 "mqtt":{"enabled":True,"host":"127.0.0.1","port":int(sys.argv[1]),"client_id":"p1-probe"}})
 p=Publisher(cfg)
 a=EdgeAdapter(cfg,p)
@@ -50,11 +50,11 @@ time.sleep(.3)
 a.process(int(time.time()*1000),[],100,100)
 a.finish()
 p.close()
-assert a.event_types.get("suspected_eating")==1
+assert not a.event_types
 """
 
 
-def test_real_mqtt_roi_tracking_and_event(monkeypatch):
+def test_real_mqtt_roi_tracking_and_zone_only(monkeypatch):
     pytest.importorskip("amqtt")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -105,17 +105,6 @@ def test_real_mqtt_roi_tracking_and_event(monkeypatch):
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 with SessionLocal() as db:
-                    events = [
-                        event
-                        for event in db.query(Event)
-                        .filter(
-                            Event.camera_id == "cam_bowls",
-                            Event.created_ts_ms >= start,
-                            Event.event_type == "suspected_eating",
-                        )
-                        .all()
-                        if event.id not in baseline_events
-                    ]
                     records = [
                         record
                         for record in db.query(ActivityRecord)
@@ -123,13 +112,20 @@ def test_real_mqtt_roi_tracking_and_event(monkeypatch):
                         .all()
                         if record.id not in baseline_records
                     ]
-                    if events and records and records[-1].leave_ts_ms:
-                        assert len(events) == 1
-                        assert events[0].cat_id is None and events[0].weight_change_g is None
+                    if records and records[-1].leave_ts_ms:
+                        events = [
+                            event
+                            for event in db.query(Event)
+                            .filter(Event.camera_id == "cam_bowls", Event.created_ts_ms >= start)
+                            .all()
+                            if event.id not in baseline_events
+                        ]
+                        assert records[-1].zone == "food" and records[-1].leave_ts_ms is not None
+                        assert events == []
                         break
                 time.sleep(0.1)
             else:
-                pytest.fail("MQTT event/activity not persisted")
+                pytest.fail("MQTT activity not persisted")
             tracking = client.get("/api/cameras/cam_bowls/tracking")
             assert tracking.status_code == 200, tracking.text
             assert tracking.json()["detections"] == [] and not tracking.json()["stale"]

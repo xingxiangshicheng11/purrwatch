@@ -6,6 +6,7 @@
 - 本分支：`integration/p1-scope-contraction`（从最新 `team/main@46d8e1e` 建立的隔离分支，未推送、未修改 main）
 - **范围决定：P1 不再正式调整第一版产品范围，仅负责双运行时 AI/MQTT 接入。**
 - 相关资料：[团队规范](../CONTRIBUTING.md)、[P1 接入说明](P1_INTEGRATION.md)、[MQTT 契约](contracts/mqtt_topics.md)；旧版纯视觉去称重方案另见工作区外部文档 `GPT_REPORTS/P1_VISION_ONLY_DEWEIGHING_PROPOSAL_2026-12-28.md`（待团队讨论，不纳入本 PR）。
+- **后续更新（2026-12-28）**：PR #47 已合并；事件归属已确认采用**行为 A**（后端区域+重量融合为唯一事件源），AI 默认配置已关闭 `feeding` 与 `anomalies.zone_intrusion` 的重复 `event` 发布并补充回归测试。以下“Draft / 阻断项 / 待确认”为合并前历史记录，当前状态见 `docs/P1_INTEGRATION.md` 第 4 节。
 
 ## 1. 审计结论
 
@@ -129,11 +130,11 @@
 7. 后台疑似行为事件入库/ROI 动态下发/断线恢复/长期稳定性未全部验收；
 8. 当前不具备正式生产部署条件。
 
-新增阻断项（不属于替代上述条目）：**第 4 节 zone/event 与后台融合重复事件口径待 Backend 负责人确认**；在确认前不能宣称事件语义通过验收。
+事件归属（第 4 节）：**后续已确认采用行为 A**，AI 默认配置不再重复发布 `feeding`/`zone_intrusion` event，并已补充回归测试；其余上述 Known Issues 仍未解决。
 
 ## 8. 待确认事项 / 建议分工
 
-- [ ] **Backend 负责人（阻断）**：确认第 4 节采用行为 A 还是行为 B，并给出事件去重、水盆倾倒、多猫共享事件、告警口径的最终定义；若选 B，需同意同步修改 main `ingest.py`/契约/测试并单独立项，本分支不擅自修改。
+- [x] **Backend 负责人（已确认）**：第 4 节采用行为 A；后端区域+重量融合为进食/饮水/水盆倾倒/禁区事件的唯一来源，AI 默认只发 tracking/zone；`feeding.enabled` 与 `anomalies.zone_intrusion.enabled` 默认 false；相关契约与测试已更新。
 - [ ] **组长**：确认 PR #42 收口方式（新分支 `integration/p1-scope-contraction` 推送后是新建替代 Draft PR 还是采用其他非 force-push 流程）；确认旧 PR #17 在 #42 收口后关闭；确认旧非规范提交（`f79e08a`、`7b86d7c`）处理方案（保留历史或从最新 main 重新 squash 成合规提交的新分支/替代 PR，不重写共享历史）。
 - [ ] **Frontend**：确认保留 main 现有称重页面/WS 遥测不变；后续在前端单独立项处理 4:3/16:9 坐标映射、HLS/MQTT 同步、ROI 编辑坐标变换（不在本 PR）。
 - [ ] **IoT**：确认不修改三节点协议/模拟称重演示；确认 AI 主题与 Broker 网络/认证/保留消息策略；确认摄像头心跳统一接入方式。
