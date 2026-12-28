@@ -1,9 +1,9 @@
 # PurrWatch P1 阶段进展与联调记录（2026-12-28）
 
-分支：`integration/p1-mqtt-dual-runtime`  
-合并基线：`team/main@707262e`（2026-12-27）  
-P1 代码提交：`7b86d7c`（`P1 unify desktop and Pi MQTT vision integration without identity or weighing`）  
-文档提交：本次 `docs: record P1 Raspberry Pi integration progress and known issues`  
+分支：`integration/p1-mqtt-dual-runtime`
+合并基线：`team/main@707262e`（2026-12-27）
+P1 代码提交：`7b86d7c`（`P1 unify desktop and Pi MQTT vision integration without identity or weighing`）
+文档提交：本次 `docs: record P1 Raspberry Pi integration progress and known issues`
 状态：**阶段性成果，供组长及 Backend / Frontend / IoT 审查；不是完整端到端验收，当前不具备正式生产部署条件。**
 
 ## 1. 阶段目标与范围

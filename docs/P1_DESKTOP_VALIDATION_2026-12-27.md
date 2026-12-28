@@ -1,6 +1,6 @@
 # PurrWatch P1 桌面验证记录
 
-日期：2026-12-27（本机时间）  
+日期：2026-12-27（本机时间）
 工作区：`purrwatch_p1_review`，分支 `integration/p1-mqtt-dual-runtime`，基线 `7b86d7c`
 
 ## P1.1 — Windows 环境与模型检查
