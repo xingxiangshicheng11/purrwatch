@@ -1,0 +1,13 @@
+clip_id,file,camera_id,scene,lighting,width,height,fps,duration_s,cat_count,cat_truth,expected_events,event_start_s,event_end_s,usable_for,status,notes
+C001,assets/videos/C001_single_cat_eat.mp4,cam_bowls,single_cat_eat,day,,,,,1,cat_a,zone_enter:food;zone_leave:food;suspected_eating,,,zone;feeding;identity,todo,单猫在食盆区进食≥10s；事件前后各留5s
+C002,assets/videos/C002_single_cat_drink.mp4,cam_bowls,single_cat_drink,day,,,,,1,cat_a,zone_enter:water;zone_leave:water;suspected_drinking,,,zone;feeding;identity,todo,单猫在水盆区饮水≥10s；事件前后各留5s
+C003,assets/videos/C003_multi_cat_same_frame.mp4,cam_bowls,multi_cat_same_frame,day,,,,,2,cat_a;cat_b,none,,,identity;multi_cat,todo,两只猫同框但不在碗边
+C004,assets/videos/C004_shared_bowl.mp4,cam_bowls,shared_bowl,day,,,,,2,cat_a;cat_b,zone_enter:food;zone_leave:food;suspected_eating,,,feeding;identity;multi_cat,todo,两只猫共用食盆；身份必须为 uncertain/unknown
+C005,assets/videos/C005_occlusion.mp4,cam_bowls,occlusion,day,,,,,1,cat_a,zone_enter:food;zone_leave:food;suspected_eating,,,zone;robustness,todo,猫在区域内被遮挡1~3s，不应重复 enter/leave
+C006,assets/videos/C006_night_ir_eat.mp4,cam_bowls,night_ir_eat,night_ir,,,,,1,cat_a,zone_enter:food;zone_leave:food;suspected_eating,,,zone;feeding;night,todo,夜间红外下进食
+C007,assets/videos/C007_empty_or_human.mp4,cam_bowls,empty_or_human,day,,,,,0,none,none,,,negative,todo,空画面或只有人经过，不应产生任何事件
+C008,assets/videos/C008_forbidden_zone.mp4,cam_bowls,forbidden_zone,day,,,,,1,cat_a,zone_enter:forbidden;zone_leave:forbidden;zone_intrusion,,,zone;anomaly,todo,猫进入禁入区并停留≥1s
+C009,assets/videos/C009_cat_conflict.mp4,cam_bowls,cat_conflict,day,,,,,2,cat_a;cat_b,cat_conflict,,,anomaly;multi_cat,todo,两只猫近距离追逐或对峙持续≥2s
+C010,assets/videos/C010_strenuous_activity.mp4,cam_bowls,strenuous_activity,day,,,,,1,cat_a,abnormal_activity,,,anomaly,todo,单猫剧烈跑动
+C011,assets/videos/C011_prolonged_stay.mp4,cam_bowls,prolonged_stay,day,,,,,1,cat_a,prolonged_stay,,,anomaly,todo,猫在小范围长时间趴卧不动；可用较短视频配合调低阈值测试
+C012,assets/videos/C012_short_walkby.mp4,cam_bowls,short_walkby,day,,,,,1,cat_a,zone_enter:food;zone_leave:food,,,negative;feeding,todo,快速路过碗区停留<5s，不应产生进食/饮水事件

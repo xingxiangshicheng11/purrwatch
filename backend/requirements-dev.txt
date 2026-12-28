@@ -1,3 +1,6 @@
 -r requirements.txt
-ruff>=0.9
+ruff==0.9.6
 pre-commit>=4.0
+
+# Local broker for the real MQTT integration test (no external broker required).
+amqtt==0.12.2

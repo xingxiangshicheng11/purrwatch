@@ -1,6 +1,10 @@
 import json
+import logging
+import time
 
 from .config import settings
+
+logger = logging.getLogger(__name__)
 
 _client = None
 
@@ -9,8 +13,9 @@ def publish_message(topic: str, payload: dict) -> bool:
     if _client is None:
         return False
     try:
-        _client.publish(topic, json.dumps(payload, ensure_ascii=False))
-        return True
+        roi = topic.startswith("pet/ai/") and topic.endswith("/config/roi")
+        info = _client.publish(topic, json.dumps(payload, ensure_ascii=False), qos=1 if roi else 0, retain=roi)
+        return info.rc == 0
     except Exception:
         return False
 
@@ -31,6 +36,11 @@ def _dispatch(topic: str, payload: dict) -> None:
         try:
             telemetry_node = _sensor_topic_node(topic, "telemetry")
             status_node = _sensor_topic_node(topic, "status")
+            parts = topic.split("/")
+            if parts[:2] == ["pet", "ai"] and len(parts) == 4:
+                if payload.get("camera_id", parts[2]) != parts[2]:
+                    return
+                payload = {**payload, "camera_id": parts[2]}
             if telemetry_node is not None:
                 ingest.ingest_telemetry(db, payload, expected_node_id=telemetry_node)
             elif status_node is not None:
@@ -65,7 +75,31 @@ def start_mqtt_client():
             client.username_pw_set(settings.mqtt_username, settings.mqtt_password)
 
         def on_connect(client, userdata, flags, reason_code, properties=None):
-            client.subscribe("pet/#")
+            if getattr(reason_code, "is_failure", False):
+                return
+            client.subscribe("pet/#", qos=1)
+            # Republish authoritative stored ROI after broker/backend restart.
+            from .database import SessionLocal
+            from .models import ROIConfig
+
+            try:
+                with SessionLocal() as db:
+                    for row in db.query(ROIConfig).all():
+                        client.publish(
+                            f"pet/ai/{row.camera_id}/config/roi",
+                            json.dumps(
+                                {
+                                    "camera_id": row.camera_id,
+                                    "ts_ms": int(time.time() * 1000),
+                                    "updated_ts_ms": row.updated_ts_ms,
+                                    "zones": row.zones or {},
+                                }
+                            ),
+                            qos=1,
+                            retain=True,
+                        )
+            except Exception:
+                logger.exception("ROI snapshot publishing failed")
 
         def on_message(client, userdata, message):
             try:

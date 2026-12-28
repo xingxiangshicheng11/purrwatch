@@ -196,6 +196,7 @@
 - AI 服务可订阅 `pet/ai/+/config/roi` 或单个摄像头主题，收到后刷新对应摄像头 ROI
 - AI 服务启动、断线重连或未收到推送时，可调用 `GET /api/settings/roi` 主动拉取配置
 - `zones` 结构与 `GET /api/settings/roi` 返回的 `zones` 一致：`food`/`water` 为单个归一化矩形 `[x, y, w, h]`；`forbidden` 为多个归一化矩形数组 `[[x, y, w, h], ...]`，AI 命中任意禁区矩形即判定进入禁区
+- P1 双运行时 AI 接入沿用以上主题与字段：后台保存 ROI 及 MQTT 重连时以 QoS1 + retain 发布最新 ROI 快照；AI 在线实例只接受匹配 `camera_id` 且 `updated_ts_ms` 递增的配置，未收到有效 ROI 时只上报 tracking 与无区域依赖的异常规则。AI 与后台既有 `zone`/`event` 事件去重口径待 Backend 负责人确认，见 `docs/P1_INTEGRATION.md`。
 
 ## 智能设备
 
