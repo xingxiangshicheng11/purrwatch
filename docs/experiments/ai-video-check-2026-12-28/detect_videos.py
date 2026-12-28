@@ -115,7 +115,19 @@ def main() -> None:
     for v in videos:
         r = run(v, args.fps, model)
         (OUT / f"{v.split('.')[0]}.json").write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
-        summary[v] = {k: r[k] for k in ("size", "duration_s", "sampled_frames", "frames_with_cat", "cat_frame_ratio", "max_cats_at_once", "unique_tracks", "elapsed_s")}
+        summary[v] = {
+            k: r[k]
+            for k in (
+                "size",
+                "duration_s",
+                "sampled_frames",
+                "frames_with_cat",
+                "cat_frame_ratio",
+                "max_cats_at_once",
+                "unique_tracks",
+                "elapsed_s",
+            )
+        }
         print(v, summary[v], flush=True)
     (OUT / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
