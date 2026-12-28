@@ -267,16 +267,11 @@ const CAM = {
   rtsp: '—', hls: '—', lastFrame: '—', offlineSince: '—'
 };
 
-/* 系统健康：只列后端能真实查到的项；首版没有接口的项标「未接入」，不编数值 */
+/* 系统健康：首页只展示摄像头 / 传感器节点 / 智能设备三项真实在线情况 */
 const SYSTEM = {
-  api:    { name: '后端服务', ok: true,  detail: '—' },
-  camera: { name: '摄像头',   ok: false, detail: '—' },
-  sensor: { name: '传感器节点', ok: null, detail: '—' },
-  device: { name: '智能设备', ok: null, detail: '—' },
-  mqtt:   { name: 'MQTT 接入', ok: null, detail: '首版不开放接入状态查询' },
-  ai:     { name: 'AI 推理',   ok: null, detail: '首版不开放推理指标' },
-  storage:{ name: '录像存储',  ok: null, detail: '首版不开放磁盘容量上报' },
-  host:   { name: '主机状态',  ok: null, detail: '首版不做主机状态上报' }
+  camera: { name: '摄像头',     ok: false, detail: '—' },
+  sensor: { name: '传感器节点', ok: null,  detail: '—' },
+  device: { name: '智能设备',   ok: null,  detail: '—' }
 };
 
 const SCENES = {
@@ -1284,7 +1279,6 @@ renderers.home = () => {
   const feed = state.events.slice().sort((a, b) => b.sec - a.sec).slice(0, 5);
   const pending = unreadCount();
   const todayEvs = dayEvents(TODAY);
-  const nUncertain = todayEvs.filter(e => e.identity === '不确定').length;
   const nEat = todayEvs.filter(e => e.type === '进食').length;
   const nWater = todayEvs.filter(e => e.type === '饮水').length;
   const nAbn = todayEvs.filter(e => e.type === '异常').length;
@@ -1298,10 +1292,8 @@ renderers.home = () => {
   return `<div class="page">
     <section class="hero">
       <div class="hero-copy">
-        <div class="hero-status-line"><span class="status-dot" style="${allOk ? '' : 'background:var(--rose)'}"></span>${allOk ? '可查项全部正常' : badCnt + ' 项需要检查'}${naCnt ? ` · ${naCnt} 项首版未开放` : ''} · ${Object.keys(CATS).length} 只猫 · ${CAM.count ? CAM.count + ' 路摄像头' : '无摄像头'} · ${state.devices.filter(d => d.authorized).length}/${state.devices.length} 个设备已授权</div>
+        <div class="hero-status-line"><span class="status-dot" style="${allOk ? '' : 'background:var(--rose)'}"></span>${allOk ? '可查项全部正常' : badCnt + ' 项需要检查'}${naCnt ? ` · ${naCnt} 项未配置` : ''} · ${Object.keys(CATS).length} 只猫 · ${CAM.count ? CAM.count + ' 路摄像头' : '无摄像头'} · ${state.devices.filter(d => d.authorized).length}/${state.devices.length} 个设备已授权</div>
         <div class="hero-stats">
-          <div class="hero-stat"><strong class="num">${todayEvs.length}</strong><span>事件</span></div>
-          <div class="hero-stat"><strong class="num">${nUncertain}</strong><span>身份不确定</span></div>
           <div class="hero-stat"><strong class="num">${foodNow === null ? '—' : foodNow}<small style="font-size:12px"> g</small></strong><span>食盆（模拟）</span></div>
           <div class="hero-stat"><strong class="num">${waterNow === null ? '—' : waterNow}<small style="font-size:12px"> g</small></strong><span>水盆（模拟）</span></div>
         </div>
@@ -1357,7 +1349,7 @@ renderers.home = () => {
       </section>
 
       <section class="card card-focus">
-        <div class="section-head" style="margin-bottom:14px"><div><h2>系统健康</h2><div class="sub">只显示后端真实可查的项，首版不提供的标「未接入」</div></div><span class="chip ${allOk ? 'chip-sage' : 'chip-rose'}">${allOk ? '可查项正常' : badCnt + ' 项异常'}</span></div>
+        <div class="section-head" style="margin-bottom:14px"><div><h2>系统健康</h2><div class="sub">摄像头、传感器节点、智能设备在线情况</div></div><span class="chip ${allOk ? 'chip-sage' : 'chip-rose'}">${allOk ? '可查项正常' : badCnt + ' 项异常'}</span></div>
         ${sysKeys.map(k => `<div class="row-between" style="padding:9px 0;border-bottom:1px solid var(--line)">
           <div class="row" style="gap:8px"><span class="dot" style="background:${SYSTEM[k].ok === true ? 'var(--sage)' : SYSTEM[k].ok === false ? 'var(--rose)' : 'var(--line-2, #D6DEE8)'}"></span><strong style="font-size:12.5px">${SYSTEM[k].name}</strong></div>
           <span class="faint" style="font-size:11.5px">${SYSTEM[k].ok === null ? `<span class="chip chip-gray" style="margin-right:6px">未接入</span>${SYSTEM[k].detail}` : SYSTEM[k].detail}</span>
@@ -2575,8 +2567,6 @@ function loadMockData() {
   state.me = { id: 0, username: '离线演示', role: 'demo', created_ts_ms: now };
   state.health = { status: 'ok', service: 'PurrWatch Mock', version: 'demo' };
   state.backendAt = now;
-  SYSTEM.api.ok = true;
-  SYSTEM.api.detail = '离线演示 · 内置 Mock 数据';
   SYSTEM.camera.ok = state.cameras.some(c => c.status === 'online');
   SYSTEM.camera.detail = `${state.cameras.filter(c => c.status === 'online').length}/${state.cameras.length} 路在线（Mock）`;
   SYSTEM.sensor.ok = true;
@@ -2653,8 +2643,6 @@ async function loadBackend() {
     state.backendAt = Date.now();
 
     /* 系统健康：只填后端真查得到的项 */
-    SYSTEM.api.ok = !!(health && health.status === 'ok');
-    SYSTEM.api.detail = health ? `${health.service} ${health.version}` : 'GET /health 无响应';
     if (Array.isArray(cameras)) {
       state.cameras = cameras;
       const on = cameras.filter(c => c.status === 'online');
@@ -2748,7 +2736,7 @@ function renderNav() {
   $('#sideSystemTitle').textContent = bad.length ? `${bad.length} 项异常` : '可查项正常';
   $('#sideSystemDesc').textContent = bad.length
     ? bad.map(k => SYSTEM[k].name).join(' / ') + ' 需要检查'
-    : `后端 · 摄像头 · 传感器 · 设备${na.length ? ` · ${na.length} 项首版未开放` : ''}`;
+    : `摄像头 · 传感器 · 设备${na.length ? ` · ${na.length} 项未配置` : ''}`;
   /* 有异常时状态点必须变红，不能留绿色 */
   const sideDot = document.querySelector('#peaceCard .status-dot');
   if (sideDot) sideDot.style.background = bad.length ? 'var(--rose)' : '';
