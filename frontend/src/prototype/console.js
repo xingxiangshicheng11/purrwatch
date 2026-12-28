@@ -23,7 +23,9 @@ import {
   formatPirState,
   formatSmokeAlarm,
   getNodeDef,
+  nodeStatusCode,
   resolveLastActivityTs,
+  SENSOR_NODE_DEFS,
   SIMULATED_WEIGHT_NOTICE,
   SMOKE_DISCLAIMER
 } from '../utils/sensors.js'
@@ -893,6 +895,9 @@ const renderers = {};
 
 /* ---------- 三节点真实数据（N6-C 能力迁移） ---------- */
 let sensorPoller = null;
+let sensorPollIntervalMs = 0;
+let wsConnected = false;
+let sensorDomTimer = null;
 let sensorSeriesController = null;
 let sensorSeriesSeq = 0;
 let envSeriesController = null;
@@ -963,6 +968,96 @@ function sensorCardsHtml() {
     .join('');
 }
 
+function sensorUpdatedLabel() {
+  const time = state.sensorUpdatedAt ? fmtTs(state.sensorUpdatedAt) : '—';
+  return `最近刷新：${time} · 数据通道：${wsConnected ? 'WebSocket 实时推送' : 'HTTP 轮询兜底'}`;
+}
+
+function appendTelemetrySeries(rows, data, limit = 5000) {
+  const ts = Number(data && data.ts_ms);
+  if (!Number.isFinite(ts)) return rows;
+  if (!Array.isArray(rows)) return rows;
+  const exists = rows.some((row) => row && Number(row.ts_ms) === ts);
+  if (exists) return rows.map((row) => (row && Number(row.ts_ms) === ts ? { ...row, ...data } : row));
+  const next = rows.concat([data]);
+  next.sort((a, b) => Number(a.ts_ms) - Number(b.ts_ms));
+  if (next.length > limit) next.splice(0, next.length - limit);
+  return next;
+}
+
+function scheduleSensorDomUpdate() {
+  if (sensorDomTimer) return;
+  sensorDomTimer = setTimeout(() => {
+    sensorDomTimer = null;
+    updateSensorDom();
+    if (state.page === 'env') renderEnvChart();
+    if (state.page === 'sensors') renderSensorChart();
+  }, 200);
+}
+
+/* WS telemetry：实时写入对应节点最新值与当前曲线，不再靠 5 秒 HTTP 轮询才能看到变化 */
+function handleWsTelemetry(data) {
+  if (!data || !data.node_id || isMockMode()) return;
+  const nodeId = data.node_id;
+  const ts = Number(data.ts_ms);
+  state.wsLastTelemetryTs = state.wsLastTelemetryTs || {};
+  if (Number.isFinite(ts) && state.wsLastTelemetryTs[nodeId] && ts < state.wsLastTelemetryTs[nodeId]) return;
+  if (Number.isFinite(ts)) state.wsLastTelemetryTs[nodeId] = ts;
+
+  if (nodeId === 'bowls-01') {
+    state.envWeightLatest = data;
+    state.envWeightError = '';
+    state.envWeightSeries = appendTelemetrySeries(state.envWeightSeries, data);
+  } else {
+    const known =
+      (state.sensorNodes || []).some((n) => n.node_id === nodeId) ||
+      Object.prototype.hasOwnProperty.call(SENSOR_NODE_DEFS, nodeId);
+    if (!known) return;
+    state.sensorLatest = { ...state.sensorLatest, [nodeId]: data };
+    const nextErrors = { ...state.sensorErrors };
+    delete nextErrors[nodeId];
+    state.sensorErrors = nextErrors;
+    state.lastActivityByNode = {
+      ...state.lastActivityByNode,
+      [nodeId]: resolveLastActivityTs(data, state.lastActivityByNode[nodeId])
+    };
+    const node = (state.sensorNodes || []).find((n) => n.node_id === nodeId);
+    if (node) {
+      node.online = true;
+      node.status_code = nodeStatusCode(true);
+      if (Number.isFinite(ts) && (!node.last_seen_ts_ms || ts > node.last_seen_ts_ms)) node.last_seen_ts_ms = ts;
+      if (data.sampling_mode) node.sampling_mode = data.sampling_mode;
+    }
+    if (nodeId === 'env-01') state.envSeries = appendTelemetrySeries(state.envSeries, data);
+    if (state.sensorSeriesNode === nodeId) state.sensorSeries = appendTelemetrySeries(state.sensorSeries, data);
+  }
+  if (nodeId === 'bowls-01' && (!state.latest || state.latest.node_id === 'bowls-01')) {
+    state.latest = { ...(state.latest || {}), ...data };
+  }
+  state.sensorUpdatedAt = Date.now();
+  state.sensorLoading = false;
+  scheduleSensorDomUpdate();
+}
+
+/* WS sensor_state：节点上线/离线/采样模式变化立即反映到三节点卡片与环境页提示 */
+function handleWsSensorState(data) {
+  if (!data || !data.node_id || isMockMode()) return;
+  const node = (state.sensorNodes || []).find((n) => n.node_id === data.node_id);
+  if (!node) return;
+  const prevOnline = node.online;
+  if (typeof data.online === 'boolean') {
+    node.online = data.online;
+    node.status_code = nodeStatusCode(data.online);
+  }
+  if (data.last_seen_ts_ms != null) node.last_seen_ts_ms = data.last_seen_ts_ms;
+  if (data.sampling_mode) node.sampling_mode = data.sampling_mode;
+  state.sensorUpdatedAt = Date.now();
+  if (prevOnline !== node.online) {
+    toast(`${node.name || data.node_id} ${node.online ? '已恢复在线' : '已离线'}`, node.online ? '🟢' : '🔴');
+  }
+  updateSensorDom();
+}
+
 function sensorErrorBannerHtml() {
   if (!state.sensorError) return '';
   return `<div class="sensor-error-banner"><strong>REAL 数据加载失败</strong><span>${esc(state.sensorError)}</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
@@ -986,7 +1081,7 @@ function updateSensorDom() {
     const err = document.getElementById('sensorErrorBanner');
     if (err) err.innerHTML = sensorErrorBannerHtml();
     const updated = document.getElementById('sensorUpdatedAt');
-    if (updated) updated.textContent = `最近刷新：${state.sensorUpdatedAt ? fmtTs(state.sensorUpdatedAt) : '—'}`;
+    if (updated) updated.textContent = sensorUpdatedLabel();
     const meta = document.getElementById('sensorHistoryMeta');
     if (meta) meta.innerHTML = sensorHistoryMetaHtml();
     const refreshBtns = document.querySelectorAll('[data-action="sensor-refresh"]');
@@ -1111,13 +1206,32 @@ async function loadSensorSeries() {
   }
 }
 
+function reconfigureSensorPoller() {
+  if (!sensorPoller) return;
+  const intervalMs = wsConnected ? 30000 : 5000;
+  if (sensorPollIntervalMs === intervalMs) return;
+  const wasRunning = sensorPoller.isRunning();
+  sensorPoller.stop();
+  sensorPoller = createPoller({
+    task: ({ signal }) => loadSensors({ signal }),
+    intervalMs
+  });
+  sensorPollIntervalMs = intervalMs;
+  if (wasRunning) sensorPoller.start();
+}
+
+/* WebSocket 正常时只保留 30 秒低频兜底；WS 断开才切回 5 秒 HTTP 轮询 */
 function ensureSensorPoller() {
   if (isMockMode() || !authToken()) return;
+  const intervalMs = wsConnected ? 30000 : 5000;
   if (!sensorPoller) {
     sensorPoller = createPoller({
       task: ({ signal }) => loadSensors({ signal }),
-      intervalMs: 5000
+      intervalMs
     });
+    sensorPollIntervalMs = intervalMs;
+  } else if (sensorPollIntervalMs !== intervalMs) {
+    reconfigureSensorPoller();
   }
   sensorPoller.start();
 }
@@ -1253,10 +1367,10 @@ renderers.sensors = () => {
     <div class="section-head">
       <div>
         <h2>三节点监测 <span class="chip chip-blue">REAL</span></h2>
-        <div class="sub">env-01 / pir-01 / smoke-01 分别请求真实数据；HTTP 轮询每 5 秒刷新，失败保留旧数据并标注 STALE，不静默回退 Mock。</div>
+        <div class="sub">env-01 / pir-01 / smoke-01 分别请求真实数据；WebSocket 实时推送遥测与节点状态，断开时自动退回 HTTP 轮询兜底，失败保留旧数据并标注 STALE，不静默回退 Mock。</div>
       </div>
       <div class="row" style="gap:10px">
-        <span class="faint" id="sensorUpdatedAt" style="font-size:11.5px">最近刷新：${state.sensorUpdatedAt ? fmtTs(state.sensorUpdatedAt) : '—'}</span>
+        <span class="faint" id="sensorUpdatedAt" style="font-size:11.5px">${sensorUpdatedLabel()}</span>
         <button class="btn btn-primary btn-sm" id="sensorRefreshBtn" data-action="sensor-refresh" ${state.sensorRefreshing ? 'disabled' : ''}>${state.sensorRefreshing ? '刷新中…' : '立即刷新'}</button>
       </div>
     </div>
@@ -1908,7 +2022,7 @@ function updateEnvDom() {
   const foot = document.getElementById('envTrendFoot');
   if (foot) foot.innerHTML = envTrendFootHtml();
   const updated = document.getElementById('envUpdatedAt');
-  if (updated) updated.textContent = `最近刷新：${state.sensorUpdatedAt ? fmtTs(state.sensorUpdatedAt) : '—'}`;
+  if (updated) updated.textContent = sensorUpdatedLabel();
   const refreshBtn = document.getElementById('envRefreshBtn');
   if (refreshBtn) {
     refreshBtn.disabled = state.sensorRefreshing;
@@ -1956,7 +2070,7 @@ renderers.env = () => {
         <div class="sub">${mock ? '离线演示模式，显示内置样例数据。' : '温湿度按 node_id=env-01，烟感按 node_id=smoke-01；称重来自 bowls-01 模拟节点（SIMULATED），不写入真实三节点字段。'}</div>
       </div>
       <div class="row" style="gap:10px">
-        <span class="faint" id="envUpdatedAt" style="font-size:11.5px">最近刷新：${state.sensorUpdatedAt ? fmtTs(state.sensorUpdatedAt) : '—'}</span>
+        <span class="faint" id="envUpdatedAt" style="font-size:11.5px">${sensorUpdatedLabel()}</span>
         ${mock ? '' : `<button class="btn btn-primary btn-sm" id="envRefreshBtn" data-action="sensor-refresh" ${state.sensorRefreshing ? 'disabled' : ''}>${state.sensorRefreshing ? '刷新中…' : '立即刷新'}</button>`}
       </div>
     </div>
@@ -2874,6 +2988,8 @@ const actions = {
   },
   logout: () => {
     if (sensorPoller) { sensorPoller.stop(); }
+    wsConnected = false;
+    sensorPollIntervalMs = 0;
     if (wsConn) { try { wsConn.onclose = null; wsConn.close(); } catch (e) { /* 忽略 */ } wsConn = null; }
     for (const store of [localStorage, sessionStorage]) {
       for (const key of ['pw_login', 'pw_token', 'pw_user', 'pw_login_at', 'pw_mock', 'purrwatch_access_token', 'purrwatch_user']) store.removeItem(key);
@@ -3422,12 +3538,26 @@ function connectWs() {
     ws = new WebSocket(proto + location.host + '/ws/events?token=' + encodeURIComponent(token));
   } catch (e) { return; }
   wsConn = ws;
+  ws.onopen = () => {
+    if (wsConn !== ws) return;
+    wsConnected = true;
+    reconfigureSensorPoller();
+    if (state.page === 'sensors' || state.page === 'env') updateSensorDom();
+  };
   ws.onmessage = ev => {
     let msg = null;
     try { msg = JSON.parse(ev.data); } catch (e) { msg = null; }
     const data = (msg && msg.data) || {};
     if (msg && msg.type === 'tracking') {
       renderDetections(data);
+      return;
+    }
+    if (msg && msg.type === 'telemetry') {
+      handleWsTelemetry(data);
+      return;
+    }
+    if (msg && msg.type === 'sensor_state') {
+      handleWsSensorState(data);
       return;
     }
     if (msg && msg.type === 'alert') toast(`新告警：${data.title || '请查看事件与告警'}`, '⚠️');
@@ -3438,6 +3568,9 @@ function connectWs() {
   };
   ws.onclose = () => {
     if (wsConn === ws) wsConn = null;
+    wsConnected = false;
+    reconfigureSensorPoller();
+    if (state.page === 'sensors' || state.page === 'env') updateSensorDom();
     clearTimeout(wsRetry);
     wsRetry = setTimeout(() => { if (authToken()) connectWs(); }, 8000);
   };
@@ -3808,6 +3941,9 @@ if (state.page === 'env') ensureEnvData();
 
 export function teardownConsole() {
   if (sensorPoller) { sensorPoller.stop(); sensorPoller = null; }
+  sensorPollIntervalMs = 0;
+  wsConnected = false;
+  clearTimeout(sensorDomTimer); sensorDomTimer = null;
   if (sensorSeriesController) { sensorSeriesController.abort(); sensorSeriesController = null; }
   envSeriesSeq++;
   if (envSeriesController) { envSeriesController.abort(); envSeriesController = null; }
