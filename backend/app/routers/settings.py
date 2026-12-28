@@ -1,3 +1,4 @@
+import math
 import time
 from typing import Optional
 
@@ -65,8 +66,28 @@ def write_roi(
     db: Session = Depends(get_db),
 ):
     _get_owned_camera(db, payload.camera_id, current_user.id)
+    for name, rect in payload.zones.items():
+        if name not in {"food", "water", "forbidden"}:
+            raise HTTPException(status_code=422, detail="unknown ROI zone")
+        if rect == []:
+            continue
+        rects = (
+            rect if name == "forbidden" and isinstance(rect, list) and rect and isinstance(rect[0], list) else [rect]
+        )
+        for item in rects:
+            if (
+                not isinstance(item, list)
+                or len(item) != 4
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in item)
+            ):
+                raise HTTPException(status_code=422, detail="invalid ROI rectangle")
+            x, y, w, h = item
+            if min(x, y) < 0 or min(w, h) <= 0 or x + w > 1 + 1e-9 or y + h > 1 + 1e-9:
+                raise HTTPException(status_code=422, detail="ROI outside image")
     now = int(time.time() * 1000)
     row = db.get(ROIConfig, payload.camera_id)
+    if row:
+        now = max(now, row.updated_ts_ms + 1)
     if not row:
         row = ROIConfig(
             camera_id=payload.camera_id,
