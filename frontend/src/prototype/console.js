@@ -617,11 +617,15 @@ state.retentionDays = 7;
 state.catQuery = '';
 state.events.forEach(e => { e.date = TODAY; });
 
-/* ---------- 演示用历史数据 ----------
-   本机后端目前只有今天的事件、没有任何录像分段，回放昨天/前天会是空的。
-   为了让界面的「记录事件」能看出渲染效果，这里给昨天、前天各补一份演示数据，
-   只在后端那天没有任何事件/分段时才生效。接入真实历史数据后把 DEMO_HISTORY_ON 改成 false 即可。 */
-const DEMO_HISTORY_ON = true;
+/* ---------- 演示用历史数据（显式开启） ----------
+   默认关闭，避免 REAL 模式在后端没有历史数据时静默展示编造事件/录像。
+   本地演示时通过 `?demoHistory=1` 或 localStorage `pw_demo_history=1` 显式开启。 */
+const DEMO_HISTORY_ON = (() => {
+  try {
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('demoHistory') === '1') return true;
+    return typeof localStorage !== 'undefined' && localStorage.getItem('pw_demo_history') === '1';
+  } catch (e) { return false; }
+})();
 const DEMO_HISTORY = (() => {
   const days = {};
   const add = (offset, evs, ranges) => {
@@ -1575,8 +1579,8 @@ renderers.home = () => {
       <div class="hero-copy">
         <div class="hero-status-line"><span class="status-dot" style="${allOk ? '' : 'background:var(--rose)'}"></span>${allOk ? '可查项全部正常' : badCnt + ' 项需要检查'}${naCnt ? ` · ${naCnt} 项未配置` : ''} · ${Object.keys(CATS).length} 只猫 · ${CAM.count ? CAM.count + ' 路摄像头' : '无摄像头'} · ${state.devices.filter(d => d.authorized).length}/${state.devices.length} 个设备已授权</div>
         <div class="hero-stats">
-          <div class="hero-stat"><strong class="num">${foodNow === null ? '—' : foodNow}<small style="font-size:12px"> g</small></strong><span>食盆</span></div>
-          <div class="hero-stat"><strong class="num">${waterNow === null ? '—' : waterNow}<small style="font-size:12px"> g</small></strong><span>水盆</span></div>
+          <div class="hero-stat"><strong class="num">${foodNow === null ? '—' : foodNow}<small style="font-size:12px"> g</small></strong><span>食盆（模拟）</span></div>
+          <div class="hero-stat"><strong class="num">${waterNow === null ? '—' : waterNow}<small style="font-size:12px"> g</small></strong><span>水盆（模拟）</span></div>
         </div>
         <div class="hero-devices">
           ${['camera', 'sensor', 'device'].map(k => {
@@ -1673,6 +1677,7 @@ renderers.live = () => {
         ${hls ? `<span class="faint" style="font-size:12px">HLS ${esc(hls)}</span>` : ''}
       </div>
     </div>
+    ${cams.length ? `<div class="tabs" id="liveCameraTabs" style="margin-bottom:14px">${cams.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}<i class="cam-tab-dot ${c.status === 'online' ? 'on' : ''}"></i></button>`).join('')}</div>` : ''}
 
     <div class="cam-layout">
       <section class="card card-focus cam-stage">
@@ -3805,15 +3810,21 @@ let detState = '';
 
 function pushTracking(out) {
   if (!out || out.camera_id !== CAM.id) return;
+  const ts = Number(out.ts_ms) || Date.now();
+  const last = detBuf[detBuf.length - 1];
+  if (last && ts < last.ts) return;
   const w = Number(out.frame_width) || detFrame.w;
   const h = Number(out.frame_height) || detFrame.h;
   if (w > 0 && h > 0) detFrame = { w, h };
-  const ts = Number(out.ts_ms) || Date.now();
   const dets = (Array.isArray(out.detections) ? out.detections : [])
     .filter(d => d && Array.isArray(d.bbox) && d.bbox.length === 4);
-  const last = detBuf[detBuf.length - 1];
-  if (last && last.ts === ts) last.dets = dets;
-  else detBuf.push({ ts, w: detFrame.w, h: detFrame.h, dets });
+  if (last && last.ts === ts) {
+    last.dets = dets;
+    last.w = detFrame.w;
+    last.h = detFrame.h;
+  } else {
+    detBuf.push({ ts, w: detFrame.w, h: detFrame.h, dets });
+  }
   const cut = ts - DET_BUF_MS;
   if (detBuf.length > 1200 || (detBuf.length && detBuf[0].ts < cut)) detBuf = detBuf.filter(x => x.ts >= cut);
 }
@@ -3907,7 +3918,8 @@ function detTickFn() {
   const errBox = document.getElementById('liveErr');
   const now = Date.now();
   const newest = detBuf.length ? detBuf[detBuf.length - 1] : null;
-  const target = now - videoLatencyMs();
+  const latency = videoLatencyMs();
+  const target = now - latency;
   /* 取最接近「画面采集时刻」的快照；差太远说明这一段没有对应数据，就不画 */
   let snap = null;
   let bestDiff = Infinity;
@@ -3915,7 +3927,7 @@ function detTickFn() {
     const diff = Math.abs(s.ts - target);
     if (diff < bestDiff) { bestDiff = diff; snap = s; }
   }
-  if (bestDiff > 4000) snap = null;
+  if (bestDiff > Math.max(4000, latency + 1500)) snap = null;
   const fresh = newest ? now - newest.ts : Infinity;
   const videoBroken = !!(errBox && !errBox.hidden);
   let st;
@@ -3944,6 +3956,7 @@ function startTrackingPoll() {
   clearInterval(detTick);
   detBuf = [];
   detLatency = null;
+  detFrame = { w: 640, h: 480 };
   pollTracking();
   detTick = setInterval(() => {
     if (state.page !== 'live' || state.liveTab === 'replay') {
