@@ -196,8 +196,9 @@ def test_shared_water_zone_creates_single_tipped_event(shared_zone_env):
         assert alert.level == "critical"
 
 
-def test_generic_ai_event_ignores_cat_identity(shared_zone_env):
+def test_generic_ai_event_ignores_cat_identity(shared_zone_env, monkeypatch):
     camera_id, _, _ = shared_zone_env
+    monkeypatch.setattr(ingest.app_settings, "ai_identity_mode", "cat_only")
     with SessionLocal() as db:
         event = ingest.ingest_ai_event(
             db,

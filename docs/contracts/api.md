@@ -19,14 +19,24 @@
 - 数据隔离：猫档案、摄像头、设备、传感器节点、事件、活动记录、告警、设置、ROI、录像/片段、自动规则、指令记录全部按当前用户隔离；普通用户不能查看或修改其他用户数据（越权访问返回 404）。
 - 用户角色字段 `role` 预留给后续管理员扩展；当前所有用户权限一致。
 - 现有 MQTT 主题不增加用户字段：`camera_id`、`device_id`、`node_id` 全局唯一，后台通过 ID 查所属用户；未知 ID 的消息会被忽略。
+- AI 身份模式：`PURRWATCH_AI_IDENTITY_MODE` 默认 `auto`（AI 提供确认身份且匹配当前用户猫档案时保留，否则未知猫）；设置为 `cat_only` 时强制未知/身份不确定。是否支持个体识别取决于 AI 视觉进度，后端不再写死为只识别猫。
 
-## 第一版识别范围（重要）
+## AI 身份识别兼容模式（重要）
 
-- 第一版只检测并跟踪“猫”：画面里有多只猫时可分别框出多个目标（每个目标有临时 `track_id`），但**不识别具体是哪一只猫**，也不显示猫名。
-- 实时画面标签统一显示“猫”或“猫 #track_id”；`track_id` 仅表示本次跟踪的临时编号，不是猫档案身份。
-- 事件和活动记录统一 `cat_id=null`、`identity=uncertain`，不把事件归因到某只猫；多猫共用同一容器时仍只生成一条整体事件（见“事件融合与关注提醒约定”）。
-- 猫档案保留基础信息增删改查，供用户记录自己的猫信息，不参与第一版识别；参考图上传与特征注册接口保留给后续扩展，`POST /api/cats/{cat_id}/register` 当前返回 `status=deferred`。
-- 接口和数据库中的 `cat_id`、`identity`、`cat_name` 字段为兼容和后续扩展保留，第一版不填充具体猫身份。
+后端不再写死“只识别猫”，由环境变量 `PURRWATCH_AI_IDENTITY_MODE` 和 AI 实际上报内容决定：
+
+- `auto`（默认）：
+  - AI 只上报检测框/`track_id`，或 `cat_id=null`、`identity=uncertain`：按未知猫记录，`cat_id=null`、`cat_name=null`、`identity=uncertain`；
+  - AI 上报 `identity=confirmed` 且 `cat_id` 或 `cat_name` 能匹配当前用户的猫档案（兼容 `cats.id` 字符串、猫名、旧别名 `cat_a` 等）：后端校验归属并规范化保存 `cat_id`（猫档案 ID 字符串），保留 `identity=confirmed`；跟踪接口同时返回猫档案 `cat_name`；
+  - AI 上报的身份无法匹配、未提供或属于其他用户：安全回退为 `cat_id=null`、`cat_name=null`、`identity=uncertain`，不会跨用户归因。
+- `cat_only`：无论 AI 上报什么，后端强制 `cat_id=null`、`cat_name=null`、`identity=uncertain`（保守验收模式）。
+
+补充约定：
+
+- 当前 AI 视觉阶段仍可能只输出猫检测；是否启用个体身份取决于 AI 视觉进度，后端已兼容两种输出，不需要再改代码。
+- 多猫共用区域仍生成一条整体事件并标记 `meta.shared=true`、`meta.track_ids`，该整体事件统一 `cat_id=null`、`identity=uncertain`；烟感等无视觉身份来源的事件也保持未知猫。
+- 猫档案基础 CRUD 保留；参考图上传/特征注册接口保留为后续扩展，`POST /api/cats/{cat_id}/register` 当前返回 `status=deferred`。
+- 事件/活动中的 `cat_id`、`identity` 为可选归属字段：确认身份时可按猫查询/统计趋势；未知猫时归入 `unknown/uncertain`。
 
 ## 健康检查
 
@@ -43,7 +53,7 @@
 | GET | `/api/cameras/{camera_id}` | 摄像头详情（仅本人） |
 | PUT / PATCH | `/api/cameras/{camera_id}` | 修改摄像头名称、位置、RTSP/HLS 地址 |
 | POST | `/api/cameras/{camera_id}/heartbeat` | 集成脚本/MediaMTX 上报心跳，body: `{"online": true, "ts_ms": ...}`；更新状态并推送 `camera_state`，超过 `offline_threshold_s` 未上报自动标记离线并告警 |
-| GET | `/api/cameras/{camera_id}/tracking` | 获取该摄像头最新实时跟踪结果（检测框、`track_id`）；第一版只表示检测到“猫”，`cat_id`/`cat_name` 固定为 `null`、`identity` 固定为 `uncertain`；无数据或超过 3 秒未更新时 `stale=true`、`detections=[]` |
+| GET | `/api/cameras/{camera_id}/tracking` | 获取该摄像头最新实时跟踪结果（检测框、`track_id`）；`auto` 模式下若 AI 给出 `identity=confirmed` 且匹配当前用户猫档案，则返回解析后的 `cat_id`/`cat_name`/`identity=confirmed`，否则 `cat_id=null`/`cat_name=null`/`identity=uncertain`；`cat_only` 模式强制未知；无数据或超过 3 秒未更新时 `stale=true`、`detections=[]` |
 
 传感器节点简单配置接口（仅本人数据）：
 
@@ -76,8 +86,8 @@
 }
 ```
 
-- 前端展示时以 `track_id` 区分多个临时跟踪目标，标签用“猫”或“猫 #12”，不要展示猫档案名称。
-- 后端会忽略 AI 上报的 `cat_id`、`cat_name`、`identity`，统一返回未知/身份不确定。
+- 前端以 `track_id` 区分多个临时跟踪目标；`identity=confirmed` 且 `cat_name` 非空时显示猫名，否则显示“猫”或“猫 #track_id”；多目标时可用“猫名 #track_id”辅助区分。
+- `auto` 模式下后端校验 AI 上报的 `cat_id`/`cat_name` 是否属于当前用户猫档案，匹配则规范化返回，否则回退未知/身份不确定；`cat_only` 模式忽略身份字段。示例中 `cat_id=null`、`identity=uncertain` 表示 AI 当前未提供身份。
 
 ## 猫档案（基础信息）与后续个体识别扩展
 
@@ -105,13 +115,13 @@
 }
 ```
 
-第一版事件约定：所有事件统一 `cat_id=null`、`identity=uncertain`；多猫共用容器时仅记录整体重量变化，并标记 `meta.shared=true` 与 `meta.track_ids`。具体猫个体身份识别和参考图特征比对为后续扩展。
+事件身份约定：`auto` 模式下 AI 上报 `identity=confirmed` 且 `cat_id`/`cat_name` 匹配当前用户猫档案时，事件保存解析后的 `cat_id` 和 `identity=confirmed`；未提供、无法匹配或属于其他用户时回退 `cat_id=null`、`identity=uncertain`；`cat_only` 模式强制未知。多猫共用容器仍记录整体事件并标记 `meta.shared=true` 与 `meta.track_ids`，该整体事件统一未知猫/身份不确定。参考图特征比对与个体识别能力仍取决于 AI 视觉进展。
 
 ## 事件与告警
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/events` | 事件列表，可按 `camera_id`、`category`、`event_type`、`from_ts_ms`、`to_ts_ms` 过滤，支持 `limit`、`offset` 分页；`cat_id` 过滤参数保留给后续扩展/旧数据兼容，第一版数据均为未知身份 |
+| GET | `/api/events` | 事件列表，可按 `camera_id`、`category`、`event_type`、`cat_id`、`from_ts_ms`、`to_ts_ms` 过滤，支持 `limit`、`offset` 分页；`cat_id` 过滤兼容猫档案 ID/旧别名/猫名，身份未知的事件统一按 `cat_id=null` 记录 |
 | GET | `/api/events/{event_id}` | 事件详情 |
 | GET | `/api/events/{event_id}/clip` | 事件片段信息，返回 `available` 与可播放地址 `clip_url`；没有 `clip_path` 返回 404 |
 | GET | `/api/events/{event_id}/clip/file` | 获取事件片段 MP4 文件；片段不存在或路径非法返回 404 |
@@ -122,7 +132,7 @@
 
 `GET /api/events` 时间范围按“事件时间段与查询范围有交集”过滤：`end_ts_ms >= from_ts_ms` 且 `start_ts_ms <= to_ts_ms`；`from_ts_ms > to_ts_ms` 返回 `422`；结果按 `start_ts_ms` 倒序、`id` 倒序排列。
 
-`cat_id` 与 `activity` 查询约定：第一版事件/活动不填充具体猫身份，统一 `cat_id=null`、`identity=uncertain`；`cat_id` 过滤和旧别名（`cat_a`、`cat_b`、`cat_c`…）/猫名称匹配仅为后续扩展和历史数据兼容保留，第一版前端不提供按猫筛选/按猫趋势作为验收功能，后端跟踪结果也不再解析猫名。
+`cat_id` 与 `activity` 查询约定：`auto` 模式下已确认身份的事件/活动保存规范化的猫档案 ID（`cats.id` 字符串）和 `identity=confirmed`，可按猫过滤/统计；未知或 `cat_only` 模式下统一 `cat_id=null`、`identity=uncertain`。查询兼容猫档案 ID、猫名称和旧别名（`cat_a`、`cat_b`、`cat_c`…）；跨用户猫 ID 不会被采用。
 
 事件片段响应字段：`event_id`、`clip_path`、`available`、`clip_url`、`message`；片段文件存在时 `available=true` 且 `clip_url=/api/events/{event_id}/clip/file`，否则 `available=false`、`clip_url=null`。片段文件只允许从 `storage/clips/` 下读取，缺失或路径越界返回 `404`。
 
@@ -130,21 +140,21 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/activity/records` | 活动记录列表，可按 `camera_id`、`zone`、`from_ts_ms`、`to_ts_ms` 过滤，支持 `limit`、`offset` 分页；`cat_id` 参数保留给后续扩展/旧数据兼容 |
-| GET | `/api/activity/summary` | 活动统计/趋势汇总，支持 `from_ts_ms`、`to_ts_ms`、`bucket=day\|hour`、`camera_id`、`zone`；`cat_id` 参数保留给后续扩展/旧数据兼容 |
+| GET | `/api/activity/records` | 活动记录列表，可按 `camera_id`、`cat_id`、`zone`、`from_ts_ms`、`to_ts_ms` 过滤，支持 `limit`、`offset` 分页；未知猫身份记录归入 `unknown` |
+| GET | `/api/activity/summary` | 活动统计/趋势汇总，支持 `from_ts_ms`、`to_ts_ms`、`bucket=day\|hour`、`camera_id`、`cat_id`、`zone`；未知猫身份归入 `counts_by_cat.unknown` |
 
 活动记录响应字段：`id`、`camera_id`、`zone`、`cat_id`、`identity`、`track_id`、`enter_ts_ms`、`leave_ts_ms`、`duration_s`、`created_ts_ms`。
 
 - `GET /api/activity/records` 时间范围按“活动时段与查询范围有交集”过滤，未离开的记录 `leave_ts_ms` 为 `null`；结果按 `enter_ts_ms` 倒序、`id` 倒序排列。
 - `GET /api/activity/summary` 不传时间范围时默认统计最近 7 天；`bucket` 默认 `day`，按 `enter_ts_ms` 落入的时间桶统计；`bucket` 数组会补齐没有活动的空桶。
 - 汇总响应字段：`from_ts_ms`、`to_ts_ms`、`bucket`、`total_count`、`total_duration_s`、`counts_by_zone`、`counts_by_cat`、`buckets`；每个桶包含 `bucket_start_ts_ms`、`bucket_end_ts_ms`、`count`、`total_duration_s`、`counts_by_zone`、`counts_by_cat`。
-- 时长 `total_duration_s` 只累加已有 `duration_s` 的记录，未结束记录不计入时长但计入次数；第一版活动均为未知猫身份，归属 `counts_by_cat.unknown`；`counts_by_cat` 字段保留给后续个体识别扩展。
+- 时长 `total_duration_s` 只累加已有 `duration_s` 的记录，未结束记录不计入时长但计入次数；已确认身份的记录按猫档案 ID 归类，未知身份归入 `counts_by_cat.unknown`。
 - `from_ts_ms > to_ts_ms` 返回 `422`；一次请求产生的桶数量超过 2000 时返回 `422`，请缩小时间范围或改用 `day` 桶。
 
 ## 事件融合与关注提醒约定
 
-- 后台根据 `pet/ai/{camera}/zone` 的进入/离开事件记录活动记录（`activity_records`），保存区域、`track_id` 与停留时长；第一版统一 `cat_id=null`、`identity=uncertain`。
-- 多猫共用区域：同一摄像头同一区域同时有 ≥2 只猫活动时，等所有相关猫都离开后只生成一条整体事件；事件标记 `cat_id=null`、`identity=uncertain`、`meta.shared=true`、`meta.track_ids=[...]`、`meta.duration_s`，重量变化只记录一次整体变化，不分别分摊给每只猫；参与的活动记录同样标记 `cat_id=null`、`identity=uncertain`。单猫区域事件同样不归属具体猫身份。水盆区域共享且下降 ≥100g 时生成一条共享的疑似水盆倾倒异常事件。
+- 后台根据 `pet/ai/{camera}/zone` 的进入/离开事件记录活动记录（`activity_records`），保存区域、`track_id` 与停留时长；`auto` 模式下根据 AI 上报的 `identity=confirmed` 与猫档案匹配结果决定是否填充 `cat_id`/`identity=confirmed`，否则 `cat_id=null`、`identity=uncertain`；`cat_only` 模式强制未知。
+- 多猫共用区域：同一摄像头同一区域同时有 ≥2 只猫活动时，等所有相关猫都离开后只生成一条整体事件；事件标记 `cat_id=null`、`identity=uncertain`、`meta.shared=true`、`meta.track_ids=[...]`、`meta.duration_s`，重量变化只记录一次整体变化，不分别分摊给每只猫；参与的活动记录同样强制 `cat_id=null`、`identity=uncertain`。单猫区域事件在 `auto` 模式下可按确认身份归因，否则未知。水盆区域共享且下降 ≥100g 时生成一条共享的疑似水盆倾倒异常事件。
 - 消息幂等与乱序：同一传感器节点相同 `node_id + ts_ms` 的重复遥测只保存一次；重复的 AI 区域 `enter` 被忽略；相同 `event_id` 只入库一次；旧时间戳遥测不会把节点最近在线时间回退。
 - 疑似水盆倾倒：水盆区域离开事件期间水盆重量下降 ≥ 100g 时，生成 `event_type=anomaly_bowl_tipped`、`category=anomaly` 事件，并生成 `critical` 告警“疑似水盆倾倒”；该次不再生成疑似饮水事件。
 - 长时间未检测到活动：最近一次活动（活动记录或事件）距今 ≥ 6 小时时，生成 `warning` 告警“长时间未检测到活动”；同一次无活动期间不重复告警，有新活动后重新计时。

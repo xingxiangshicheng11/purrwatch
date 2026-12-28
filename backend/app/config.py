@@ -27,6 +27,8 @@ class Settings:
         self.mqtt_port = int(os.getenv("PURRWATCH_MQTT_PORT", "1883"))
         self.mqtt_username = os.getenv("PURRWATCH_MQTT_USERNAME") or None
         self.mqtt_password = os.getenv("PURRWATCH_MQTT_PASSWORD") or None
+        ai_identity_mode = os.getenv("PURRWATCH_AI_IDENTITY_MODE", "auto").strip().lower()
+        self.ai_identity_mode = ai_identity_mode if ai_identity_mode in {"auto", "cat_only"} else "auto"
         origins = os.getenv(
             "PURRWATCH_CORS_ORIGINS",
             "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://127.0.0.1:4173,http://127.0.0.1:5402,http://localhost:5402",

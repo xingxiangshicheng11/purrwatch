@@ -872,7 +872,7 @@ function momentBody(date, evs, sec) {
       ? `<article class="moment-now">
           <div class="row wrap" style="gap:8px;align-items:center"><strong class="num">${near.time}</strong>
             <span class="chip ${MARK_TYPES[near.type]}">${near.type}</span>
-            <span class="chip chip-gray">猫 · 身份不确定</span></div>
+            <span class="chip chip-gray">${near.cat ? esc(catDisplayName(near.cat) || '猫') : (near.type === '异常' ? '异常事件' : '猫 · 身份不确定')}</span></div>
           <p class="muted" style="margin:6px 0 0;font-size:12.5px;line-height:1.6">${esc(near.desc)}</p>
           <div class="ev-meta" style="margin-top:8px"><span>重量 ${near.weight}</span><span>置信度 ${Math.round(near.conf * 100)}%</span>${near.clip ? `<button class="link-btn" data-action="event-clip" data-id="${near.id}">▶ ${esc(near.clip)}</button>` : '<span>无片段</span>'}</div>
         </article>`
@@ -1351,7 +1351,7 @@ renderers.home = () => {
           ${feed.length ? feed.map(e => `<button class="tl-item ${e.type === '进食' ? 'blue' : e.type === '饮水' ? 'blue' : 'rose'}" style="background:none;text-align:left;width:100%;padding:0 0 20px" data-action="open-event" data-id="${e.id}">
             <div class="tl-time num">${e.time} · ${e.type}${e.identity === '不确定' ? ' · 身份不确定' : ''}</div>
             <div class="tl-title" style="display:flex;gap:10px;align-items:center">${esc(e.desc.split('；')[0])}</div>
-            <div class="tl-desc">猫 · 身份不确定 · 重量 ${e.weight} · 置信度 ${Math.round(e.conf * 100)}%</div>
+            <div class="tl-desc">${e.cat ? esc(catDisplayName(e.cat) || '猫') : '猫 · 身份不确定'} · 重量 ${e.weight} · 置信度 ${Math.round(e.conf * 100)}%</div>
           </button>`).join('') : '<div class="empty">后端暂无事件记录（/api/events 返回 0 条）</div>'}
         </div></div>`)}
       </section>
@@ -1435,7 +1435,7 @@ renderers.live = () => {
         <section>
           <div class="section-head"><div><h3>AI 实时播报</h3><div class="sub">${online ? s.state : '摄像头离线，事件流暂停'}</div></div><span class="chip ${online ? 'chip-sage' : 'chip-gray'}">${online ? '识别中' : '已暂停'}</span></div>
           <div class="scroll-y" style="max-height:300px">
-          ${feed.map(e => `<div class="ai-feed-item"><span class="t num">${e.time}</span><p>${esc(e.title || e.type)} · 猫 · 身份不确定 · ${Math.round(e.conf * 100)}%
+          ${feed.map(e => `<div class="ai-feed-item"><span class="t num">${e.time}</span><p>${esc(e.title || e.type)} · ${Math.round(e.conf * 100)}%
             ${e.identity === '不确定' ? '<br><span class="faint" style="font-size:11px">身份不确定，仅记录整体重量</span>' : ''}</p></div>`).join('') || '<div class="empty" style="padding:12px 0">暂无事件</div>'}
           </div>
         </section>
@@ -1653,7 +1653,7 @@ renderers.replay = () => {
           ${visible.map(e => {
             const conf = Math.round(e.conf * 100);
             const note = e.type === '异常' ? '' : e.identity === '不确定' ? `最高 ${conf}%，未达 72% 阈值` : `${conf}%`;
-            const chipText = e.type === '异常' ? (e.tag || '异常') : '猫 · 身份不确定';
+            const chipText = e.type === '异常' ? (e.tag || '异常') : (e.cat ? (catDisplayName(e.cat) || '猫') : '猫 · 身份不确定');
             const chipCls = e.cat ? 'chip-gray' : (e.type === '异常' ? MARK_TYPES[e.type] : 'chip-amber');
             return `<div class="mark-row ${state.selectedEvent === e.id ? 'active' : ''}" data-action="open-event" data-id="${e.id}">
               <span class="mark-time num">${e.time}</span>
@@ -2293,6 +2293,11 @@ function mapCat(catId) {
   return CAT_ALIAS[catId] || null;
 }
 
+function catDisplayName(catKey) {
+  const cat = catKey ? CATS[catKey] : null;
+  return cat && cat.name ? cat.name : null;
+}
+
 function applyCats(list) {
   const old = Object.assign({}, CATS);
   Object.keys(CATS).forEach(k => { delete CATS[k]; });
@@ -2349,6 +2354,7 @@ function buildCare(list) {
 function mapEvent(ev, alertByEvent) {
   const p = tsParts(ev.start_ts_ms);
   const cat = mapCat(ev.cat_id);
+  const catLabel = catDisplayName(cat);
   const type = ev.category === 'eating' ? '进食' : ev.category === 'drinking' ? '饮水' : '异常';
   const label = EV_LABEL[ev.event_type] || (type === '异常' ? '异常事件' : type + '事件');
   const w = ev.weight_change_g;
@@ -2364,8 +2370,9 @@ function mapEvent(ev, alertByEvent) {
   return {
     id: ev.id, date: p.date, time: p.time, sec: p.sec, type,
     cameraId: ev.camera_id || null,
-    title: type === '异常' ? label : `${label} · 猫 · 身份不确定`,
+    title: type === '异常' ? label : `${label} · ${catLabel || '猫 · 身份不确定'}`,
     cat,
+    catName: catLabel,
     identity: ev.identity === 'confirmed' ? '确定' : ev.identity === 'uncertain' ? '不确定' : '不适用',
     conf: ev.confidence, weight,
     shared,
@@ -2946,7 +2953,7 @@ const actions = {
     openModal(`<div class="modal-head"><h3>${esc(e.title || e.type)}</h3><button class="icon-btn" data-action="close-modal" aria-label="关闭">✕</button></div>
       <div class="modal-sub num">${e.time} · ${e.type}${e.read ? '' : ' · 未读'}${e.cameraId ? ' · ' + esc(e.cameraId) : ''}</div>
       <div class="detail-list">
-        <div><span>疑似对象</span><strong>猫 · 身份不确定${e.shared ? ' · 共用容器' : ''}</strong></div>
+        <div><span>疑似对象</span><strong>${e.cat ? esc(catDisplayName(e.cat) || '猫') : '猫 · 身份不确定'}${e.shared ? ' · 共用容器' : ''}</strong></div>
         <div><span>重量变化</span><strong class="num">${e.weight}</strong></div>
         <div><span>置信度</span><strong class="num">${Math.round(e.conf * 100)}%${e.identity === '不确定' ? ' · 身份不确定' : ''}</strong></div>
 ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.length ? ' · 跟踪 ID ' + e.trackIds.join(' / ') : ''}</strong></div>` : ''}
@@ -3450,8 +3457,9 @@ function renderDetections(out) {
   layer.innerHTML = out.detections.map(d => {
     const b = d.bbox || [];
     if (b.length !== 4) return '';
-    const label = d.track_id ? `猫 #${d.track_id}` : '猫';
-    return `<span class="det-box" style="left:${(b[0] * 100).toFixed(2)}%;top:${(b[1] * 100).toFixed(2)}%;width:${(b[2] * 100).toFixed(2)}%;height:${(b[3] * 100).toFixed(2)}%"><span class="det-label">${label}</span></span>`;
+    const baseLabel = d.cat_name ? d.cat_name : '猫';
+    const label = d.track_id && d.cat_name ? `${baseLabel} #${d.track_id}` : (d.track_id ? `猫 #${d.track_id}` : baseLabel);
+    return `<span class="det-box" style="left:${(b[0] * 100).toFixed(2)}%;top:${(b[1] * 100).toFixed(2)}%;width:${(b[2] * 100).toFixed(2)}%;height:${(b[3] * 100).toFixed(2)}%"><span class="det-label">${esc(label)}</span></span>`;
   }).join('');
 }
 async function pollTracking() {
