@@ -52,7 +52,7 @@
 | POST | `/api/cameras` | 新增摄像头简单配置：`id`（可选，自动生成）、`name`、`location`、`rtsp_url`、`hls_url`；新摄像头初始为 `offline`，重复 ID 返回 409 |
 | GET | `/api/cameras/{camera_id}` | 摄像头详情（仅本人） |
 | PUT / PATCH | `/api/cameras/{camera_id}` | 修改摄像头名称、位置、RTSP/HLS 地址 |
-| POST | `/api/cameras/{camera_id}/heartbeat` | 集成脚本/MediaMTX 上报心跳，body: `{"online": true, "ts_ms": ...}`；更新状态并推送 `camera_state`，超过 `offline_threshold_s` 未上报自动标记离线并告警 |
+| POST | `/api/cameras/{camera_id}/heartbeat` | 集成脚本（如 `scripts/camera_heartbeat.py`）/MediaMTX 上报心跳，body: `{"online": true, "ts_ms": ...}`；更新状态并推送 `camera_state`，超过 `offline_threshold_s` 未上报自动标记离线并告警 |
 | GET | `/api/cameras/{camera_id}/tracking` | 获取该摄像头最新实时跟踪结果（检测框、`track_id`）；`auto` 模式下若 AI 给出 `identity=confirmed` 且匹配当前用户猫档案，则返回解析后的 `cat_id`/`cat_name`/`identity=confirmed`，否则 `cat_id=null`/`cat_name=null`/`identity=uncertain`；`cat_only` 模式强制未知；无数据或超过 3 秒未更新时 `stale=true`、`detections=[]` |
 
 传感器节点简单配置接口（仅本人数据）：

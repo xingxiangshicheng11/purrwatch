@@ -127,6 +127,16 @@ python scripts\media_pipeline.py cleanup --days 7
 前端侧：回放页点时间轴上的事件圆点会跳到那一刻并起播对应分段；事件详情和「此刻」卡片里的
 `▶ evt-xxx.mp4` 是**事件片段播放入口**，走 `/api/events/{id}/clip/file`（带 token 查询参数）。
 
+摄像头心跳（后台默认 30 秒无心跳会判离线；`deploy/demo.ps1` 在 MediaMTX 启动后会自动拉起此脚本）：
+
+```powershell
+# 使用已登录 token（演示脚本会写入 PURRWATCH_TOKEN 环境变量）
+python scripts\camera_heartbeat.py --camera-id cam_bowls --interval 10
+
+# 或直接提供演示账号密码（脚本自动登录取 token）
+python scripts\camera_heartbeat.py --camera-id cam_bowls --username demo --password demo123456 --once
+```
+
 传感器侧（板子到手前先用模拟器把契约跑通）：
 
 ```powershell

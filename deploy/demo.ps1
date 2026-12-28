@@ -211,6 +211,21 @@ if (-not $SkipMedia) {
     }
 }
 
+# ---------------------------------------------------------------- 摄像头心跳
+if ($MtxUp) {
+    $heartbeatToken = if ($Token) { $Token } else { $env:PURRWATCH_TOKEN }
+    if ($heartbeatToken) {
+        $HeartbeatProcess = Start-Process -FilePath 'python' `
+            -ArgumentList 'scripts\camera_heartbeat.py', '--camera-id', 'cam_bowls', `
+                '--api-base', "http://127.0.0.1:$BackendPort", '--interval', '10', '--run-seconds', "$DemoSeconds" `
+            -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden
+        $Started += $HeartbeatProcess
+        Write-Ok '摄像头心跳已启动（cam_bowls，每 10 秒；后台离线阈值默认 30 秒）'
+    } else {
+        Write-Warn2 '未取到 token，跳过摄像头心跳；摄像头约 30 秒后会判定离线'
+    }
+}
+
 # ---------------------------------------------------------------- 模拟数据源
 Write-Step "启动模拟数据源（运行 $DemoSeconds 秒）"
 
