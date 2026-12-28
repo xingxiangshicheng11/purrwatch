@@ -50,3 +50,9 @@ ai-service/assets/**/*.jpeg
 ai-service/assets/**/*.png
 ai-service/outputs/
 ai-service/configs/*.bak.*
+
+# Local demo clips for the replay page (keep the folder + README, not the videos)
+frontend/public/media/*.mp4
+frontend/public/media/*.avi
+frontend/public/media/*.mov
+frontend/public/media/*.mkv

@@ -66,7 +66,9 @@ onBeforeUnmount(() => {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  /* 摄像头原图是 4:3（640×480），容器是 16:9：用 contain 保留整幅画面，
+     检测框叠层由 console.js 按视频内容矩形对齐，不再裁掉画面上下 25% */
+  object-fit: contain;
   background: #0e1b2a;
 }
 
