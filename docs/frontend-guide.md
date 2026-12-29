@@ -1,8 +1,8 @@
-# Web 管理端操作说明（前端交付）
+# Web 管理端操作说明（当前版本）
 
-> 工程版入口：`http://localhost:5174/login`（默认端口 5173 也可，`npm run dev -- --port 5174`）
+> 入口：`http://localhost:5173/login`（也可 `npm --prefix frontend run dev -- --port 5174`）
 > 后端接口文档：`http://127.0.0.1:8000/docs`
-> 前端代码：`frontend/`（Vue3 + Vite + Vant + ECharts + hls.js，全部页面由 `src/prototype/console.js` 驱动，`src/views/Login.vue` 为登录页）
+> 前端代码：`frontend/`（Vue3 + Vite + ECharts + hls.js；全部控制台页面由 `src/prototype/console.js` 驱动，`src/views/Login.vue` 为登录/注册页）
 
 ## 1. 启动与登录
 
@@ -12,58 +12,57 @@
    ```
 2. 启动前端（另开终端）：
    ```powershell
-   npm --prefix frontend run dev -- --port 5174
+   npm --prefix frontend run dev
    ```
-3. 浏览器打开 `http://localhost:5174/login`：
+3. 浏览器打开 `http://127.0.0.1:5173/login`：
    - 演示账号：`demo` / `demo123456`（点「用演示账号直接进入」）；
-   - 后端没启动时可主动点「离线演示模式（MOCK，内置样例，只读）」查看内置样例，页面顶部明确标识 `MOCK`；写操作不会保存，也不会在真实 API 请求失败时自动切换 Mock。
-   - 真实登录后顶部标识 `REAL · 真实数据`；真实 API 失败时显示错误/旧数据（STALE），不伪装成实时数据。
-4. 登录后进入控制台 `/`，左侧页面包括：首页、三节点监测、实时监控、回放与标记、事件与告警、猫档案、环境与盆重、设备与授权、阈值与 ROI、个人中心。
-5. 右上角「退出登录」会清空 token（兼容 `pw_token`/`pw_user`/`pw_login` 与旧键迁移）并回到登录页，可再次登录；收到 401 时同样清会话并跳转登录。
+   - 新用户：切到「注册」，填写账号（2–32 位，字母/数字/下划线/横线/点/中文）、密码（至少 6 位）与确认密码，注册成功后自动登录；
+   - 后端没启动时可主动点「离线演示模式（MOCK，内置样例，只读）」查看内置样例；写操作不会保存，也不会在真实 API 请求失败时自动切换 Mock。
+4. 登录后进入控制台 `/`，左侧页面为：**首页、监控、事件与告警、猫档案、环境与盆重、设备与授权**；左下角用户菜单可修改用户名/退出登录。旧版独立的“三节点监测 / 回放与标记 / 阈值与 ROI / 个人中心”页面已合并到上述页面。
+5. 收到 401 时会清理会话并跳回登录页；退出登录会清空 `pw_token`/`pw_user`/`pw_login` 等会话键。
 
 ## 2. 各页面怎么用
 
 | 页面 | 数据接口 | 可做的操作 |
 | --- | --- | --- |
-| 首页 | `/api/events`、`/api/alerts`、`/api/telemetry/latest`、`/api/cameras`、`/health` | 查看今日事件、24 小时进食/饮水柱条、系统健康、当前摄像头状态；点事件跳到回放 |
-| 实时监控 | `GET /api/cameras`、`/api/cameras/{id}/tracking`、摄像头 `hls_url` | 顶部标签切换摄像头；用 hls.js 播放 MediaMTX 的 HLS 地址；叠加后端实时检测框（`猫` / `猫 #track_id`）；摄像头离线或没有视频流时显示占位/错误提示，不白屏 |
-| 回放与标记 | `/api/recordings`、`/api/events`、`/api/events/{id}/clip` | 选摄像头和日期；24 小时时间轴显示进食/饮水/异常标记和录像缺口；点标记或事件跳到对应时间并定位录像；右侧显示此刻事件与录像分段列表（可点分段跳转）；支持事件片段弹窗播放、播放/暂停、倍速 |
-| 事件与告警 | `/api/alerts`、`/api/alerts/{id}/read`、`/api/events` | 「告警」区列出全部告警，可按全部/未读/已读筛选，单条或全部标为已读（写回后端）；「事件」区可按日期 + 全部/进食/饮水/异常筛选，详情里显示「身份不确定」，多猫共用容器显示「仅记录整体重量变化」；页面打开时 WebSocket 收到新事件/告警会弹提示并自动刷新 |
-| 历史记录 | `/api/events`、`/api/activity/records`、`/api/devices/{id}/commands`、`/api/alerts` | 今天/近 7 天/近 30 天切换，按类型筛选活动、进食、饮水、异常、设备记录；近 7 天趋势；按真实记录计算「进食/饮水偏少」「长时间无活动」关注提醒；「重新加载」重新拉后端数据 |
-| 猫档案 | `/api/cats`、`POST/PATCH/DELETE /api/cats`、`POST /api/cats/{id}/reference-images`、`GET /api/cats/{id}/reference-images/{filename}` | 新增/编辑/删除猫档案；点「上传参考图」多选图片上传到后端 `storage/reference_images/{cat_id}/`，上传后从后端拉回并实际显示缩略图（无图时显示占位插画） |
-| 三节点监测 | `GET /api/sensor-nodes`、`GET /api/telemetry/latest?node_id=`、`GET /api/telemetry/series?node_id=&hours=` | 三张卡片分别展示 `env-01`（温度 ℃、湿度 %RH、光照 lux）、`pir-01`（PIR 人体/热源活动，非猫识别）、`smoke-01`（MQ-2 未经标定原始 ADC mV，不代表 ppm/准确浓度）；按节点选择 1/6/24/72 小时历史；遥测与节点状态优先通过 WebSocket `/ws/events` 的 `telemetry`/`sensor_state` 实时推送（状态变化即时更新并提示），WS 断开时自动退回 HTTP 轮询兜底（连接期间 30 秒低频、断开后 5 秒）、防重叠、失败保留旧数据并标 `STALE`；节点状态 `ONLINE/OFFLINE/UNKNOWN`；模拟称重标注 `SIMULATED` 不冒充真实数据；离线演示仅显示明确 `MOCK` 说明 |
-| 环境与盆重 | `/api/telemetry/latest`、`/api/telemetry/series?hours=720`、`/api/settings` | 显示实时温度、湿度、食盆/水盆重量（明确标注模拟称重）、烟感 mV（未标定原始 ADC 启发式阈值）；ECharts 画今日/近 7 天/近 30 天曲线并标阈值区间；WebSocket 收到 `telemetry` 后实时更新 env-01 温湿度/光照、smoke-01 烟感与 bowls-01 模拟称重，并把新点追加到当前曲线；阈值提示随 `/api/settings` 变化 |
-| 设备与授权 | `/api/devices`、`PATCH /api/devices/{id}/authorization`、`POST /api/devices/{id}/commands`、`/api/devices/{id}/commands`、`/api/devices/{id}/limits`、`/api/auto-rules` | 添加/移除设备；逐设备授权/取消授权；手动开关/出粮/出水（未授权或离线会被拦截，手动控制后后端按契约收回自动授权）；查看指令记录与回执/失败/超限拒绝；配置出粮器/饮水机每日操作次数与单次量；自动规则新增/编辑/删除/启用/停用并选择执行设备 |
-| 阈值与 ROI | `GET/PATCH /api/settings`、`GET/PUT /api/settings/roi` | 修改温湿度阈值、低粮/低水阈值、设备离线判定、录像保留天数、码率上限、烟感阈值；配置食盆区、水盆区以及任意多个禁入区（百分比输入，保存为 0–1 归一化坐标并推送 `pet/ai/{camera}/config/roi`） |
-| 个人中心 | `/api/auth/me`、`POST /api/auth/password` | 查看账号信息、重新校验登录状态；修改密码（校验当前密码、新密码 6～128 位、两次一致，成功后当前登录保持、下次用新密码登录） |
+| 首页 | `/api/events`、`/api/alerts`、`/api/telemetry/latest`、`/api/cameras` | 查看当前摄像头/系统概览、今日事件时间线与快捷入口；事件可跳到回放；实时数据失败时保留旧值并标记 STALE，不静默回退 Mock |
+| 监控 | `GET /api/cameras`、`/api/cameras/{id}/tracking`、`/api/recordings`、`/api/events/{id}/clip` | “今天”标签用 hls.js 播放当前摄像头 HLS 流并叠加 tracking 检测框/ROI 叠层；“回放”标签支持今天及保留期内日期、时间轴缩放/拖拽、事件跳转、录像分段与事件片段播放；右上角「摄像头管理」可添加/编辑摄像头（初版单账号仅 1 路，已有摄像头时不再显示新增）；无 `snapshot`/抓帧按钮 |
+| 事件与告警 | `/api/alerts`、`/api/alerts/{id}/read`、`GET/PATCH /api/settings`、`GET/PUT /api/settings/roi` | 按“需要处理/需要关注”和全部/未读/已读查看告警，单条或全部标为已读并写回后端；配置环境/盆重阈值、设备离线判定、录像保留、烟雾阈值；配置当前摄像头食盆区/水盆区/禁区 ROI（0–1 归一化坐标保存并推送 `pet/ai/{camera}/config/roi`），多摄像头历史账号可在 ROI 卡片切换摄像头 |
+| 猫档案 | `/api/cats`、`POST/PATCH/DELETE /api/cats`、`POST/GET/DELETE /api/cats/{id}/reference-images/...` | 新增/编辑/删除猫档案；一次上传多张参考图到后端 `storage/reference_images/{cat_id}/`，显示缩略图并可在缩略图右上角删除；参考图仅用于档案展示与后续扩展，第一版不做个体身份识别 |
+| 环境与盆重 | `/api/sensor-nodes`、`/api/telemetry/latest?node_id=`、`/api/telemetry/series?node_id=&hours=` | 查看温度/湿度/光照、食盆/水盆模拟称重、烟感原始 mV 等 KPI 与曲线；右上角「传感器管理」可添加/编辑 `env-* / pir-* / smoke-*` 前缀节点（如 `env-02`），节点列表与历史下拉动态更新；遥测/节点状态通过 WebSocket 实时更新，WS 断开自动退回 HTTP 轮询；模拟称重标注 `SIMULATED` |
+| 设备与授权 | `/api/devices`、`PATCH /api/devices/{id}/authorization`、`POST /api/devices/{id}/commands`、`/api/auto-rules` | 添加/移除设备；逐设备授权/取消授权；手动控制（未授权/离线会被拦截，超限返回原因）；查看指令记录；配置出粮器/饮水机操作限制；自动规则新增/编辑/删除/启用/停用 |
 
-## 3. 手机/热点访问与自适应
+## 3. 接入说明与边界
 
-- 前端所有请求都用同源相对路径 `/api`、`/ws`，由 Vite 开发服务器（或 Docker 的 Nginx）代理到后端；手机浏览器打开 `http://<笔记本IP>:5174/login` 即可，不需要后端监听局域网或改 CORS。
-- 摄像头 HLS 地址由后端 `hls_url` 给出（默认 `http://127.0.0.1:8888/cam_x/index.m3u8`）。页面检测到用非本机地址访问时会自动把 `127.0.0.1/localhost` 换成当前访问的笔记本 IP；需保证 MediaMTX 的 8888 端口对热点网段放行。
-- 侧栏自适应：桌面端窗口变窄时侧栏宽度自动从 232px 收窄到最小 184px；可点击侧栏右上角按钮收起为 74px 图标栏；可拖动侧栏右边缘调整宽度（160–320px，双击恢复默认，宽度会记住）；≤900px 未收起时为抽屉（左上角菜单按钮展开、带遮罩），收起后保留 74px 图标栏在页面左侧、内容区在右侧，图标栏顶部箭头可再次展开为抽屉，缩小窗口/浏览器缩放不会让侧栏消失或变回宽面板。
-- 响应式断点：≤1180px 首页主视觉与双栏页面改单列；≤900px 侧栏变抽屉（左上角菜单按钮展开）；≤768px 收窄页面/顶栏留白、弹窗可内部滚动、筛选条换行；≤560px 卡片/表单单列、告警操作按钮换行、ECharts 自适应宽度；≤480px 隐藏顶栏用户名、缩小按钮和间距。已实测 360/390/430/600/768/900/1024/1280/1440px 宽度下全部页面无横向溢出。
+- **摄像头（初版只做一路）**：平台只登记摄像头名称、位置、RTSP/HLS 地址；不会自动启动流媒体或 AI。完整接入还需要：
+  1. 在 MediaMTX 配置对应路径的视频源（HLS 地址形如 `http://127.0.0.1:8888/<camera_id>/index.m3u8`）；
+  2. 运行 `python scripts\camera_heartbeat.py --camera-id <camera_id> ...` 上报心跳，否则摄像头显示离线；
+  3. 在 `ai-service/configs` 配置同一 `camera_id` 的 YAML 并启动 AI 服务，才能产生 tracking/zone 事件。
+- **摄像头休眠时间**：当前版本没有单独的“摄像头休眠/无人自动停流”开关，设置中的“设备离线判定”（`offline_threshold_s`）只用于 MQTT 心跳超时判离线。
+- **传感器节点**：新增节点 ID 必须以 `env-` / `pir-` / `smoke-` 开头；后端 `node_id` 全局唯一，demo 账号已占用 `env-01`/`pir-01`/`smoke-01`/`bowls-01`，新账号请使用 `env-02` 等未占用 ID。`bowls-01` 为系统预置的模拟称重节点，不在“传感器管理”中新增。
+- **参考图与身份识别**：第一版只检测/跟踪“猫”，不做多猫个体身份识别、不按猫归因；参考图上传后仅存储/展示/可删除，特征注册接口固定返回 `deferred`。
+- **实时/回放**：没有真实 MediaMTX/FFmpeg 文件时显示占位/缺失提示，不伪造录像；事件片段需 `storage/clips/{event_id}.mp4` 存在才可播放。
+- **模拟数据边界**：`MOCK` 离线演示只在登录页主动选择后启用且只读；模拟称重（`SIMULATED`）不作为真实硬件重量或真实低重量告警依据；PIR 不代表猫识别，SF1 原始 ADC mV 不代表 ppm 或准确烟雾浓度。
+- **手机/热点访问**：前端请求统一走同源 `/api`、`/ws`，由 Vite/Nginx 代理；手机访问 `http://<笔记本IP>:5173/login` 即可，需保证 MediaMTX 的 8888 端口对热点网段放行。
+- **未提供能力**：不做手机 App/小程序/锁屏推送；漏水监测首版不实现；不做主机断电提醒或双向语音。
 
-## 4. 联调依赖（需要其他同学提供）
+## 4. 联调依赖
 
 | 需要的东西 | 提供方 | 前端现状 |
 | --- | --- | --- |
-| 摄像头 RTSP → MediaMTX HLS（`hls_url` 可访问） | 集成与设备接入 / 硬件与嵌入式模块 | 实时监控页已接 hls.js，无流时显示占位/错误提示；本机需装 MediaMTX 并推流后才有画面 |
-| FFmpeg 分段录像文件 + `recordings` 索引（`available=true`） | 集成与设备接入 / 后端平台模块 | 回放页按 `/api/recordings` 播放分段并支持跳转/倍速；没有 mp4 文件时段落显示「文件缺失」占位 |
-| 事件片段 `storage/clips/{event_id}.mp4` | 集成与设备接入 / AI 视觉服务模块 | 事件详情「播放事件片段」已接 `/api/events/{id}/clip`，有文件才可播 |
-| AI 检测/跟踪/区域事件经 MQTT 入库 | AI 视觉服务 / 后端平台模块 | 实时监控检测框读取 `/api/cameras/{id}/tracking`，事件/回放标记读取 `/api/events` |
-| 传感器遥测、烟感实时数据 | 硬件与嵌入式 / 集成模拟器模块 | 后端已通过 WebSocket 推送 `telemetry` / `sensor_state`；三节点监测页与环境页实时更新，WS 断开时自动退回 HTTP 轮询兜底 |
-| 猫参考图与测试视频（`data/cat_gallery/`、`data/test_videos/`、索引表） | 前端模块（需实际拍摄/收集） | 目录与采集计划已建好，页面已可上传并显示；真实素材需人工拍摄放入 |
-| 后端参考图读取/删除接口 `GET/DELETE /api/cats/{cat_id}/reference-images/{filename}` | 后端平台模块（已合入 #34） | 后端已提供，前端已接入读取并显示缩略图；删除接口已就绪，当前页面未放置单独删除按钮 |
+| 摄像头 RTSP → MediaMTX HLS | 集成与设备接入 / 硬件与嵌入式 | 监控页已接 hls.js，无流时显示占位/错误提示；新增摄像头需按第 3 节手工配置 |
+| FFmpeg 分段录像 + `recordings` 索引 | 集成与设备接入 / 后端平台 | 回放页按 `/api/recordings` 播放分段并支持时间轴/倍速；无文件时显示缺失占位 |
+| 事件片段 `storage/clips/{event_id}.mp4` | 集成与设备接入 / AI 视觉 | 事件详情/此刻卡片通过 `/api/events/{id}/clip` 播放 |
+| AI 检测/跟踪/区域事件 | AI 视觉 / 后端平台 | tracking 读取 `/api/cameras/{id}/tracking`；行为 A 由后端融合生成事件与告警 |
+| 传感器遥测/烟感实时数据 | 硬件与嵌入式 / 模拟器 | WebSocket + 轮询兜底；环境页显示动态节点数据与历史曲线 |
+| 猫参考图 | 前端/用户 | 上传、缩略图显示、删除均已接入后端接口 |
 
 ## 5. 页面截图
 
-各页面桌面端截图见 `docs/screenshots/`：`01-login.png`（登录）、`02-home.png`（首页）、`03-live.png`（实时监控）、`04-replay.png`（回放与标记）、`05-alerts.png`（事件与告警）、`06-history.png`（历史记录）、`07-cats.png`（猫档案与参考图）、`08-env.png`（环境与盆重）、`09-devices.png`（设备与授权）、`10-settings.png`（阈值与 ROI）。
+`docs/screenshots/` 中旧截图（含 `06-history.png`、`10-settings.png` 等）对应历史版多页面布局；当前精简版控制台的页面截图待最终 UI 冻结后统一补拍更新。当前页面结构以本说明和 `/login` 实际界面为准。
 
-## 6. 已知边界
+## 6. 回归与验证入口
 
-- 三节点监测只展示真实 `env-01`/`pir-01`/`smoke-01` 数据；`MOCK` 离线演示不生成/不伪造三节点遥测；模拟称重（`SIMULATED`）不作为真实硬件称重或真实低重量告警依据；PIR 不代表猫识别，SF1 原始 ADC mV 不代表 ppm 或准确烟雾浓度。
-- 第一版只识别「猫」并跟踪编号，不做多猫个体身份识别、不按猫归因；猫档案参考图上传后仅存储与显示，特征注册接口固定返回 `deferred`。
-- 不做手机 App / 小程序 / 锁屏推送；告警只在网页打开时通过 WebSocket 提示。
-- 漏水监测首版不实现（烟感已接入）；不做主机断电提醒；不提供双向语音。
-- 参考图读取已接入；单张参考图删除接口后端已具备，页面暂未提供删除入口。
+- 当前回归记录：`docs/test_report_2026-12-29.md`
+- 历史基线：`docs/test_report_2026-12-25.md`
+- 接口/MQTT 契约：`docs/contracts/api.md`、`docs/contracts/mqtt_topics.md`
