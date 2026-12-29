@@ -839,11 +839,26 @@ const speedPop = (scope, cur) => `<div class="speed-pop">${SPEEDS.map(v =>
   `<button class="${v === cur ? 'on' : ''}" data-action="speed-set" data-scope="${scope}" data-val="${v}"><span>${v}</span>${v === cur ? I.check : ''}</button>`).join('')}</div>`;
 
 function toast(text, emoji = '🐾') {
+  const stack = $('#toastStack');
+  // 同一条提示只保留一个：重复触发时复用已有那条并重新计时
+  const same = [...stack.children].find(n => n.dataset.text === text);
+  if (same) { resetToastTimer(same); return; }
   const el = document.createElement('div');
   el.className = 'toast';
+  el.dataset.text = text;
   el.innerHTML = `<span class="t-emoji">${emoji}</span><span>${esc(text)}</span>`;
-  $('#toastStack').appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; el.style.transition = '.25s'; setTimeout(() => el.remove(), 260); }, 2800);
+  stack.appendChild(el);
+  resetToastTimer(el);
+}
+
+function resetToastTimer(el) {
+  if (el._toastTimer) clearTimeout(el._toastTimer);
+  el.style.opacity = '1';
+  el.style.transform = 'none';
+  el._toastTimer = setTimeout(() => {
+    el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; el.style.transition = '.25s';
+    setTimeout(() => el.remove(), 260);
+  }, 2800);
 }
 
 function openModal(html) {
@@ -3535,17 +3550,26 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     }
     renderPage();
   },
-  'del-ref': async el => {
+  'del-ref': el => {
     const c = CATS[el.dataset.id];
     const name = el.dataset.file;
     if (!c || !name) return;
-    if (!window.confirm(`删除参考图「${name}」？后端文件会一起删掉。`)) return;
+    openModal(`<h3>删除这张参考图</h3>
+      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">先留着</button><button class="btn btn-primary" data-action="confirm-del-ref" data-id="${c.id}" data-file="${esc(name)}" style="background:#C04C5D">确认删除</button></div>`);
+  },
+  'confirm-del-ref': async el => {
+    const c = CATS[el.dataset.id];
+    const name = el.dataset.file;
+    if (!c || !name) { closeModal(); return; }
+    if (el.dataset.busy === '1') return;
+    el.dataset.busy = '1';
+    el.disabled = true;
     const path = (c.refPaths || []).find(p => String(p).split('/').pop() === name) || '';
     if (isMockMode()) {
       c.refPaths = (c.refPaths || []).filter(p => p !== path);
       c.refs = c.refPaths.length;
       buildCare(Object.values(CATS));
-      renderPage();
+      closeModal(); renderPage();
       toast('已删除这张参考图（演示数据）', '🗑️');
       return;
     }
@@ -3559,9 +3583,11 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       if (path && state.refBlobs[path]) { URL.revokeObjectURL(state.refBlobs[path]); delete state.refBlobs[path]; }
       await reloadCats();
       await loadRefImages();
-      renderPage();
+      closeModal(); renderPage();
       toast(`已删除参考图「${name}」`, '🗑️');
     } catch (err) {
+      el.dataset.busy = '';
+      el.disabled = false;
       apiErr(err);
     }
   },
@@ -3577,6 +3603,9 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     const input = document.getElementById('refFiles');
     const files = input && input.files ? Array.from(input.files) : [];
     if (!files.length) { toast('请先选择至少一张图片', '🖼️'); return; }
+    if (el.dataset.busy === '1') return;
+    el.dataset.busy = '1';
+    el.disabled = true;
     const form = new FormData();
     files.forEach(f => form.append('files', f));
     try {
@@ -3593,6 +3622,8 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       renderPage();
       toast(`已上传 ${files.length} 张参考图并保存到后端`, '🖼️');
     } catch (err) {
+      el.dataset.busy = '';
+      el.disabled = false;
       apiErr(err);
     }
   },
@@ -3648,7 +3679,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     const c = CATS[el.dataset.id];
     if (!c) return;
     if (Object.keys(CATS).length <= 1) { toast('至少要留一只猫的档案', '🐾'); return; }
-    openModal(`<h3>删除「${c.name}」的档案</h3><p class="modal-sub">档案和它的参考图目录会一起移除；历史事件里仍保留「${c.name}」的记录，不做批量改写。</p>
+    openModal(`<h3>删除「${c.name}」的档案</h3>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">先留着</button><button class="btn btn-primary" data-action="confirm-del-cat" data-id="${c.id}" style="background:#C04C5D">确认删除</button></div>`);
   },
   'confirm-del-cat': async el => {
