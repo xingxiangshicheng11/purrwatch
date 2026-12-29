@@ -1454,6 +1454,7 @@ function sensorSeriesReady() {
 }
 
 function updateSensorDom() {
+  updateLiveWeightDom();
   if (state.page !== 'env') return;
   const refreshBtn = document.getElementById('sensorRefreshBtn');
   if (refreshBtn) {
@@ -1480,7 +1481,8 @@ async function loadSensors({ signal, manual = false } = {}) {
   }
   if (manual) state.sensorRefreshing = true;
   if (!state.sensorUpdatedAt) state.sensorLoading = true;
-  const wantWeight = state.page === 'env';
+  /* 监控页右栏同样展示食盆/水盆重量，两页都要取称重节点 */
+  const wantWeight = state.page === 'env' || state.page === 'live';
   const previousIds = (state.sensorNodes || []).map((node) => node.node_id).join(',');
   const previousSelected = state.sensorSelected;
   let nodeListChanged = false;
@@ -1815,7 +1817,7 @@ renderers.home = () => {
 renderers.live = () => {
   const s = SCENES.living;
   const cams = state.cameras || [];
-  const feed = state.events.slice().sort((a, b) => b.sec - a.sec).slice(0, 4);
+  const feed = state.events.slice().sort((a, b) => b.sec - a.sec).slice(0, 60);
   const online = CAM.online;
   const hls = hlsUrlFor(CAM.hls);
   state.liveHlsUrl = hls;
@@ -1887,10 +1889,14 @@ renderers.live = () => {
       <div class="cam-side">
         <section>
           <div class="section-head"><div><h3>AI 实时播报</h3><div class="sub">${online ? s.state : ''}</div></div><span class="chip ${online ? 'chip-sage' : 'chip-gray'}">${online ? '识别中' : '已暂停'}</span></div>
-          <div class="scroll-y" style="max-height:300px">
+          <div class="scroll-y live-feed">
           ${feed.map(e => `<div class="ai-feed-item"><span class="t num">${e.time}</span><p>${esc(e.title || e.type)} · ${Math.round(e.conf * 100)}%
             ${e.identity === '不确定' ? '<br><span class="faint" style="font-size:11px">身份不确定，仅记录整体重量</span>' : ''}</p></div>`).join('') || '<div class="empty" style="padding:12px 0">暂无事件</div>'}
           </div>
+        </section>
+
+        <section>
+          <div class="live-weight-kpis" id="liveWeightKpis">${liveWeightKpisHtml()}</div>
         </section>
       </div>
     </div>
@@ -2610,6 +2616,34 @@ function envKpisHtml() {
       <div class="k-foot">${envGoodText(key)}</div>
     </article>`;
   }).join('');
+}
+
+/* 监控页「今天」右栏的食盆/水盆重量：与「环境与盆重」同口径同数据 */
+function liveWeightKpisHtml() {
+  const mock = isMockMode();
+  const weightLatest = envWeightLatest();
+  const th = state.thresholds || THRESHOLDS;
+  const pending = !mock && !weightLatest && !state.sensorUpdatedAt && !state.envWeightError;
+  const card = (key, ico, metric) => {
+    const field = key === 'food' ? 'food_g' : 'water_g';
+    const val = weightLatest && weightLatest[field] != null ? weightLatest[field] : null;
+    let badge;
+    if (val === null) badge = [pending ? '加载中' : '无读数', 'chip-gray'];
+    else if (key === 'food') badge = val < th.food_low ? [`低于 ${th.food_low} g`, 'chip-amber'] : ['正常', 'chip-sage'];
+    else badge = val < th.water_low ? [`低于 ${th.water_low} g`, 'chip-amber'] : ['正常', 'chip-sage'];
+    return `<article class="env-kpi live-kpi">
+      <div class="k-head"><span class="k-name">${ico} ${metric.name}</span><span class="chip ${badge[1]}">${badge[0]}</span></div>
+      <div class="k-val"><strong class="num">${val === null ? '—' : Math.round(val)}</strong><small>g</small></div>
+      <div class="k-foot">${envGoodText(key)}</div>
+    </article>`;
+  };
+  return card('food', '🍚', ENV_METRICS.food) + card('water', '🥣', ENV_METRICS.water);
+}
+
+function updateLiveWeightDom() {
+  if (state.page !== 'live') return;
+  const box = document.getElementById('liveWeightKpis');
+  if (box) box.innerHTML = liveWeightKpisHtml();
 }
 
 function updateEnvDom() {
@@ -3462,6 +3496,8 @@ const actions = {
       ensureEnvData();
       if (!isMockMode() && !sensorSeriesReady()) loadSensorSeries();
     }
+    /* 监控页右栏也展示食盆/水盆重量，进入该页时同样拉取一次 */
+    if (state.page === 'live' && state.liveTab !== 'replay') ensureEnvData();
   },
   'toggle-home-feed': () => {
     state.homeFeedOpen = !state.homeFeedOpen;
@@ -3474,6 +3510,7 @@ const actions = {
       snapReplayToEvent();
     } else {
       state.replaySkipSnap = false;
+      ensureEnvData();
     }
     renderPage();
   },
@@ -5074,7 +5111,7 @@ if (state.page === 'env' && !isMockMode()) {
   if (sensorPoller && !sensorPoller.isInFlight()) sensorPoller.refresh();
   loadSensorSeries();
 }
-if (state.page === 'env') ensureEnvData();
+if (state.page === 'env' || state.page === 'live') ensureEnvData();
 dateRolloverTimer = setInterval(() => {
   if (!syncToday()) return;
   const refresh = () => {
