@@ -159,8 +159,8 @@
 
 | 项目 | 命令 | 实际结果 |
 |---|---|---|
-| 新增便携部署测试 | `pytest scripts/tests/test_portable_deploy.py -q` | **20 passed**（项目根/优先级/脱敏/模型 SHA256/文件与目录/有界 search_dirs/诊断四态/MQTT CONNECT/RTSP OPTIONS/HTTP/心跳/Compose 参数/Progress 双指标/Pi 配置与命令/冲突检查（含旧 service 裸文件名与 LCD 占用）/心跳重试/worker display/桌面 AI 配置/无个人路径与 PS 解析） |
-| Scripts 全量 | `pytest scripts/tests -q` | **49 passed**（原 29 + 新增 20） |
+| 新增便携部署测试 | `pytest scripts/tests/test_portable_deploy.py -q` | **27 passed**（新增旧 local.json 8 字段迁移、legacy_test/behavior_a/config 事件口径、venv Python 路径保留、旧摄像头/FFmpeg 参数完全一致、Progress 字符串行/严格递增/8s 超时、心跳仅在推流健康时发送、Publisher 25s 宽限/8s 健康判断、_stop_process 升级 kill、0600 私有进度文件、部署包排除凭据/校验 SHA256；并保留原有项目根/优先级/脱敏/模型/诊断/Compose/冲突检查/桌面 AI 配置/PS 解析测试） |
+| Scripts 全量 | `pytest scripts/tests -q` | **56 passed**（原 29 + 新增 27） |
 | AI 全量 | `cd ai-service && pytest tests -q` | **417 passed**（9.51s） |
 | Backend 全量 | `pytest -c backend\pytest.ini backend\tests -q`（临时 DB/storage） | **111 passed, 1 warning**（10.20s） |
 | Backend 真实 MQTT 兼容 | `pytest -c backend\pytest.ini backend\tests\test_p1_mqtt.py -q` | **1 passed**（4.36s，真实本地 amqtt Broker + AI EdgeAdapter 子进程） |
@@ -294,7 +294,7 @@ PY
 1. **模型定位增强**：`models.py` 支持清单 `search_dir_name` + `search_dirs` 有界搜索（跳过 `.venv`/`node_modules`/缓存/输出目录，最多 3 层），Pi 模型清单新增 `~/purrwatch_pi_runtime`、`~/purrwatch_pi_lightweight_pipeline_eval`、`~/purrwatch_p1_scope_edge` 搜索目录；即使实机模型实际路径与默认候选不同，也可按真实路径自动发现并做 SHA256 校验；新增测试覆盖。
 2. **旧进程/LCD 冲突检测增强**：`pi_launcher.detect_conflicts` 在原有旧服务/旧路径检查基础上，新增对裸 `purrwatch_service.py` 进程名、进程 cwd 位于 `purrwatch-launcher`、以及占用 `/dev/fb0` 的其他进程检测（排除本便携 `pi_launcher.py`/`pi_worker.py`/`portable_cli.py`）；拒绝新旧版本同时占用摄像头/LCD；新增测试覆盖。
 3. **systemd 模板兼容**：用户级模板 `ExecStart` 改为 `/bin/bash __REPO_ROOT__/deploy/portable/pi/purrwatch-ctl.sh run`，避免 Windows 打包/文件权限导致脚本不可执行；文档命令统一使用 `bash deploy/portable/pi/purrwatch-ctl.sh ...`；结合实机 `Linger=yes` 记录用户级自启前提（仍不自动安装/启用）。
-4. 更新部署指南中实机环境、模型 SHA256 比对、手动只读 SCP 指令及路径核实命令；更新自动化测试计数（便携测试 20 passed，Scripts 全量 49 passed）；Ruff check/format 通过。
+4. 更新部署指南中实机环境、模型 SHA256 比对、手动只读 SCP 指令及路径核实命令；后续补充旧 launcher 源码对比后测试更新为便携测试 27 passed、Scripts 全量 56 passed；Ruff check/format 通过。
 
 ### 9.4 独立部署方案（计划，尚未写入树莓派）
 
@@ -361,3 +361,113 @@ PY
 ```
 
 > 后续待用户提供上述只读输出/旧 launcher 源码后：逐项对比日志并在需要时修正 `scripts/portable/pi_launcher.py` 的采集/FFmpeg/配置映射；重新运行测试；再提交部署计划等待确认。仍不 push、不创建 PR、不修改远端分支。
+
+
+## 10. 旧版 launcher 源码审计与最终兼容性修复（2026-12-29 更新）
+
+### 10.1 只读获取的旧版源码与安全范围
+
+已读取本地暂存 `$env:TEMP\opencode\pi_launcher_readonly` 中 9 个文件（`purrwatch_service.py`、`camera_heartbeat.py`、`purrwatch.sh`、`start_purrwatch.sh`、`status_purrwatch.sh`、`stop_purrwatch.sh`、`purrwatch-visual.service`、`README.md`、`test_launcher.py`），仅用于只读审计与兼容性修复；未复制/读取完整 `local.json`、密码、Token、日志或运行状态文件，未修改旧 launcher 或旧 systemd 服务，也未向树莓派写入任何文件。
+
+### 10.2 新旧 launcher 全部兼容性对比结论
+
+| 项目 | 旧版实机 launcher（源码事实） | P1.1 新版（本轮修复后） | 结果 |
+|---|---|---|---|
+| 虚拟环境路径 | `~/purrwatch_pi_runtime/.venv/bin/python`（`readlink -f` 为 `/usr/bin/python3.13`，但必须通过 venv 路径启动） | `purrwatch-ctl.sh` 默认使用 venv 路径；`PiSettings.python_executable` 固定保留 venv 路径（`PURRWATCH_PI_PYTHON` 可覆盖），worker 启动使用该路径而非 `sys.executable`/readlink 真实路径 | ✅ 已修复并测试 |
+| 旧 `local.json` 8 字段迁移 | `host/username/password/api_port/mqtt_port/rtsp_port/camera_id/framebuffer`；API 8001、MQTT 1883、RTSP 8554、`/dev/fb0`；权限 0600 | 自动只读复用 `~/purrwatch-launcher/local.json`，完整映射 8 字段：`host` 作为 API/MQTT/RTSP 主机，派生 `api_base=http://host:api_port`、`rtsp_url=rtsp://host:rtsp_port/camera_id`；`show-config` 脱敏（`password=***`），POSIX 权限过宽拒绝/告警；无需重新输入配置 | ✅ 已修复并测试 |
+| 旧边缘 YAML 配置复用 | `~/purrwatch_p1_scope_edge/configs/p1_cam_bowls.yaml`，校验 `camera_id` 一致 | 默认优先只读复用该旧 YAML（不改旧目录），解析结果写新目录 `storage/portable/pi/pi_runtime_config.yaml`（0600）；`camera_id` 不一致时明确报错 | ✅ 已对齐 |
+| AI 运行参数 | `source=RTSP/TCP`、`device=cpu`、`infer_fps=2.0`、`identity=false`、MQTT enabled、`feeding=false`、全部 anomalies=false（实机临时测试口径）、output=null、PiDetector 4 线程 | 默认 `infer_fps=2.0`、`cpu`、TCP、`identity=false`、MQTT enabled/host/port、`feeding=false`、`output=null`；默认 `event_profile=legacy_test` 关闭全部 AI anomalies（与旧实机一致），另提供 `behavior_a`（仅关 feeding/zone_intrusion，保留纯视觉异常）与 `config`（沿用 YAML）；默认线程 4 | ✅ 已对齐 |
+| 摄像头采集参数 | `rpicam-vid -t 0 --width 640 --height 480 --framerate 30 --codec h264 --inline --nopreview -o -` | 默认参数逐项一致；无 rpicam-vid 时回退 libcamera-vid；支持 `PURRWATCH_PI_CAMERA_CMD` 覆盖 | ✅ 已完全对齐 |
+| FFmpeg 推流参数 | `ffmpeg -nostdin -hide_banner -loglevel warning -nostats -progress pipe:1 -stats_period 1 -f h264 -r 30 -i pipe:0 -c:v copy -f rtsp -rtsp_transport tcp <rtsp_url>` | 默认参数逐项一致（含 `-nostdin/-stats_period 1/-r 30/pipe:0/-c:v copy`）；progress stdout 解析，stderr 写 `ffmpeg.log`；支持 `PURRWATCH_PI_FFMPEG_CMD` 覆盖 | ✅ 已完全对齐 |
+| Progress 健康检查修复 | `Progress.update` 同时跟踪 `frame` 与 `out_time_us`，仅严格递增计进展；`stream_healthy` 要求 camera/ffmpeg 存活且 `progress.age()<8s`；25s 启动后仍无进展重启推流；无进展时健康为 false | `Progress` 复刻字符串行/双指标/严格递增/8s/`age()` 初始 inf 语义；`PublisherProcess` 实现 25s 启动宽限、8s 健康判断、5s 重试 | ✅ 已完全对齐并保留修复 |
+| 摄像头心跳 | 仅当推流健康（两进程存活+进度前进）时登录并调用 `camera_heartbeat.py --once`；token 通过环境变量传递；失败清 token；每 10s；推流不健康不发心跳 | `HeartbeatWorker` 增加 `stream_ok_fn` 门控，仅推流健康时登录/发送；`POST /api/auth/login` 与 `/api/cameras/<id>/heartbeat` payload/Authorization 与旧脚本一致；token 存内存不写命令行/日志；有凭据时失败清 token；每 10s；后端不可用时等待重试 | ✅ 已对齐 |
+| LCD 显示 | 强制 `FramebufferDisplay(framebuffer)`，`/dev/fb0` 必须可写 | 默认 `auto`（实机 `/dev/fb0` 可写即启用）；`--display on` 校验可写、`off` 支持无屏；framebuffer 复用旧 `local.json` | ✅ 兼容有屏 + 新增无屏 |
+| 断线恢复 | 推流失败/25s 无进展 → 停 AI/ffmpeg/camera，5s 后重启推流；AI 仅在推流健康后启动；AI 退出 5s 后重启；AI 写 `ai_progress.json` 每 2s，60s 无新帧重启 AI | 逐项复刻：推流失败/25s 无进展时先停 AI 再重启推流、5s 重试；AI 仅在 stream_healthy 后启动、退出 5s 后重启；`pi_worker` 无论有无 LCD 都以 0600 原子写 `ai_progress.json`（pid/frames/monotonic），60s 无新帧重启 AI；状态文件含 `state/stream_healthy/camera_pid/ffmpeg_pid/ai_pid/last_heartbeat_ok/ai_frames_since_restart/ai_frame_age_s` | ✅ 已对齐 |
+| 行为 A/MQTT/ROI/称重/身份 | 实机临时配置关闭 Re-ID、AI feeding 与全部 anomalies，仍发 tracking/zone 并接收 ROI；后端融合唯一事件源 | 默认 `legacy_test` 与实机一致；`identity.enabled=false` 强制；`feeding=false`；不修改 MQTT/ROI/称重融合/Backend；通过 `--event-profile behavior_a` 可按正式行为 A 保留纯视觉异常 | ✅ 已对齐且可切换 |
+| 进程退出与资源释放 | `stop_process` terminate→wait 5s→kill→wait；先停 AI 再停 ffmpeg/camera；systemd `KillMode=control-group`、`UMask=0077`、`Restart=on-failure`、`RestartSec=5`、`StartLimitIntervalSec=0` | `_stop_process` 同样 terminate→5s→kill；停止顺序 AI→ffmpeg/camera；Publisher 启动异常自动清理子进程/log；`pi_worker` 关闭 LCD；新用户级模板已加入相同 KillMode/UMask/Restart/StartLimit 参数；只按 pidfile+/proc cmdline 停止本 launcher，不杀无关进程 | ✅ 已对齐 |
+| 冲突互斥 | 启动检查旧用户级服务 active、已有 `rpicam-vid` 进程；同一 camera_id 不并发 AI/心跳 | 检测旧服务 active、旧 `purrwatch_service.py`（含裸文件名/cwd）、旧 edge 进程、已有 `rpicam-vid`/`libcamera-vid` 进程、LCD `/dev/fb0` 占用；冲突拒绝启动；不改/不杀其他进程 | ✅ 已对齐并增强 |
+
+### 10.3 本轮本地修复与测试结果
+
+修复：
+- `scripts/portable/pi_launcher.py`：旧 `local.json` 8 字段映射/派生 URL/端口；旧 edge YAML 优先只读复用；`infer_fps=2.0`、`event_profile=legacy_test` 默认、`python_executable` 保留 venv 路径；旧精确摄像头/FFmpeg 参数；Progress 8s 严格双指标健康与 25s 启动宽限；心跳仅在推流健康时发送；AI 进度文件 0600 与 60s stall 看门狗；5s 重试；状态文件旧字段；`_stop_process` terminate/kill 语义；旧配置权限检查；冲突检测增加摄像头采集进程。
+- `scripts/portable/pi_worker.py`：独立于 LCD 的进度回调与 0600 原子 `ai_progress.json`（每 2s），支持 `--progress-file`；显示 `auto/on/off`。
+- `scripts/portable/ffmpeg_progress.py`：兼容旧 `update("key=value")`、严格递增、`frame`/`out_time_us` 双指标、`age()`/8s 超时语义。
+- `deploy/portable/pi/purrwatch-portable.service.in`：对齐旧 `KillMode=control-group`/`UMask=0077`/`Restart`/`StartLimitIntervalSec=0`，独立服务名 `purrwatch-portable.service`，`ExecStart=/bin/bash … purrwatch-ctl.sh run`（不修改旧 `purrwatch-visual.service`）。
+- `deploy/portable/model_manifest.json` + `models.py`：实机 SHA256 三项一致；有界模型目录搜索。
+- 新增打包工具 `scripts/portable/package.py` + CLI `package`，以及旧配置迁移/参数/Progress/心跳门控/Publisher/资源释放/打包校验测试。
+
+测试（本轮重新执行）：
+- `pytest scripts/tests -q`：**56 passed**（其中 `test_portable_deploy.py` **27 passed**）
+- `ruff check .`：**All checks passed**；`ruff format --check .`：**156 files already formatted**
+- 旧 launcher `test_launcher.py` 的核心语义（Progress 双指标、无进展不健康、进度过期、推流不健康不发心跳、token 不进入命令行、失败清 token、0600 私有文件、terminate/kill、AI 看门狗忽略旧 pid 等）已在新测试中对应覆盖并通过。
+- 现有 AI/Backend/Frontend/Simulator 代码与契约未改动；此前回归结果保持：AI 417 passed、Backend 111 passed、MQTT 1 passed、Frontend 17 passed/lint/format/build 通过、Simulator 46 passed/13 skipped。
+
+### 10.4 独立部署包与 SHA256
+
+本地已生成（`storage/portable/dist/`，已忽略不入 Git）：
+
+- 压缩包：`purrwatch_p1_1_deployment_20261229.tar.gz`
+- 大小：**107,824 bytes**；文件数：**48**
+- SHA256：**`3aa081812279c096cdbaf44e95643ccb10a9688737dd14722b4d8554f5f72307`**
+- 校验文件：`purrwatch_p1_1_deployment_20261229.tar.gz.sha256`，内容为上述 SHA256 + 文件名（`sha256sum -c` 兼容）。
+- 内容范围：`ai-service/app`、`ai-service/configs` 模板、`ai-service/requirements-*.txt`、`scripts/portable*`、`scripts/camera_heartbeat.py`、`deploy/portable/pi/*`、`deploy/portable/model_manifest.json`、`deploy/portable/deploy.env.example`、`docs/P1_1_PORTABLE_DEPLOYMENT.md`；**不含**模型权重/视频/数据库/`.env`/`local.json`/日志/状态/`storage`/虚拟环境/`node_modules`。
+
+### 10.5 树莓派实机部署操作步骤（等待用户确认后执行，当前未写入树莓派）
+
+Windows PowerShell（会提示输入 jizhi 密码；先上传压缩包与校验文件）：
+
+```powershell
+$dist = "E:\English file\pet visual model\team_integration\purrwatch_p1_1_deployment\storage\portable\dist"
+$pkg  = "purrwatch_p1_1_deployment_20261229.tar.gz"
+Get-FileHash -Algorithm SHA256 (Join-Path $dist $pkg)
+scp (Join-Path $dist $pkg) jizhi@10.205.254.4:~/
+scp (Join-Path $dist "$pkg.sha256") jizhi@10.205.254.4:~/
+```
+
+树莓派（校验 → 独立目录解压 → 只读配置/诊断；不覆盖旧 launcher/旧 AI 项目/模型/venv/旧 systemd）：
+
+```bash
+cd ~
+sha256sum -c purrwatch_p1_1_deployment_20261229.tar.gz.sha256
+test ! -e ~/purrwatch_p1_1_deployment
+mkdir -p ~/purrwatch_p1_1_deployment
+tar -xzf purrwatch_p1_1_deployment_20261229.tar.gz -C ~/purrwatch_p1_1_deployment
+cd ~/purrwatch_p1_1_deployment
+
+# 只读解析旧配置（自动复用 ~/purrwatch-launcher/local.json；password 应显示 ***）
+bash deploy/portable/pi/purrwatch-ctl.sh show-config
+# 只读诊断（不会写文件；验证 venv 路径/模型 SHA256/runtime/配置/LCD；如提供 PURRWATCH_TOKEN 可查登录态）
+bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http://10.205.254.104:8001
+```
+
+启动、状态、停止与验收：
+
+```bash
+bash deploy/portable/pi/purrwatch-ctl.sh start
+sleep 15
+bash deploy/portable/pi/purrwatch-ctl.sh status
+tail -n 80 storage/portable/pi/logs/camera.log storage/portable/pi/logs/ffmpeg.log storage/portable/pi/logs/worker.log
+
+# 验收：Windows Backend /api/cameras/cam_bowls/tracking、HLS 播放、前端检测框、LCD；
+# status: stream_healthy=true、camera_pid/ffmpeg_pid/ai_pid 存活、ai_frames_since_restart 增长、ai_frame_age_s 较小；
+# 推流断流恢复（停止/恢复 rpicam-vid 或网络）、SSH 断开重连后帧计数继续增长、心跳在线/离线切换。
+bash deploy/portable/pi/purrwatch-ctl.sh stop
+
+# 无屏模式验证
+bash deploy/portable/pi/purrwatch-ctl.sh start --display off
+bash deploy/portable/pi/purrwatch-ctl.sh status
+bash deploy/portable/pi/purrwatch-ctl.sh stop
+# 恢复默认有屏（/dev/fb0）
+bash deploy/portable/pi/purrwatch-ctl.sh start
+```
+
+### 10.6 回滚方案（保持旧版可用，当前未执行任何写操作）
+
+1. 停止新版：`cd ~/purrwatch_p1_1_deployment && bash deploy/portable/pi/purrwatch-ctl.sh stop`（只停止本 launcher 拥有的 camera/ffmpeg/AI 子进程，清理新目录下 pid/进度/状态文件；不杀旧服务/无关进程）。
+2. 确认旧版未被修改：`~/purrwatch-launcher`、`~/purrwatch_p1_scope_edge` 无写入；旧 `systemctl --user status purrwatch-visual.service` 仍为 inactive/disabled（本轮未安装/启用旧服务或新服务）。
+3. 恢复旧版（按需，等待确认）：`~/purrwatch-launcher/start_purrwatch.sh`（旧版仍使用原目录/原 local.json/原模型/原 venv）；或按原方法手动停止后直接保留旧版状态。
+4. 新版目录可整体保留/移动到备份位置（`~/purrwatch_p1_1_deployment` 独立目录，不删除任何旧数据/模型/虚拟环境）；如后续安装过新的用户级 `purrwatch-portable.service`，执行 `systemctl --user disable --now purrwatch-portable.service`（本轮未安装/未启用）。
+5. 未 push、未创建 PR、未修改远端分支；本地改动仅在 `feat/ai-portable-deployment` 分支。
+
+> 当前等待用户确认后才执行上传/解压/启动/验收；未确认前不向树莓派写入、不安装/启用 systemd、不切换旧服务。

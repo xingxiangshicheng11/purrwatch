@@ -56,6 +56,9 @@ class PiSettings:
     model_dir: Path | None
     local_json_path: Path | None
     runtime_dir: Path
+    host: str
+    api_port: int
+    rtsp_port: int
     camera_id: str
     mqtt_host: str
     mqtt_port: int
@@ -69,6 +72,9 @@ class PiSettings:
     framebuffer_device: str
     display_mode: str
     threads: int
+    infer_fps: float
+    event_profile: str
+    python_executable: str
     dry_run: bool
     jsonl_path: str | None
     heartbeat_interval: float
@@ -104,6 +110,38 @@ def _load_local_json(path: Path | None) -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError):
         return {}
+
+
+def check_local_json_permissions(path: Path | None) -> str | None:
+    """Legacy launcher requires local.json mode 0600; return a warning if too open on POSIX."""
+    if path is None or os.name == "nt" or not path.is_file():
+        return None
+    try:
+        mode = path.stat().st_mode & 0o777
+    except OSError:
+        return None
+    if mode & 0o077:
+        return f"local.json 权限过宽（{oct(mode)}），建议 chmod 600 local.json（旧 launcher 会拒绝）"
+    return None
+
+
+def _find_default_config(root: Path) -> Path:
+    """Prefer the existing real Pi edge YAML read-only (no overwrite), fallback to portable template."""
+    legacy = Path.home() / "purrwatch_p1_scope_edge" / "configs" / "p1_cam_bowls.yaml"
+    if legacy.is_file():
+        return legacy
+    return root / DEFAULT_CONFIG_REL
+
+
+def _default_python_executable(env: Mapping[str, str]) -> str:
+    """Always use the existing venv Python path (never replace with system python / readlink target)."""
+    override = str(env.get("PURRWATCH_PI_PYTHON") or "").strip()
+    if override:
+        return override
+    venv_python = Path.home() / "purrwatch_pi_runtime" / ".venv" / "bin" / "python"
+    if venv_python.exists():
+        return str(venv_python)  # keep symlink path; do NOT resolve to /usr/bin/python3.13
+    return sys.executable
 
 
 def find_pi_runtime_src(root: Path, env: Mapping[str, str], override: str | None = None) -> Path | None:
@@ -191,12 +229,12 @@ def resolve_pi_settings(
             return base_value, "config_yaml"
         return default, "defaults"
 
-    # Default YAML, then read defaults for camera_id/mqtt/source.
+    # Default YAML: reuse existing real Pi edge config read-only when present, else portable template.
     config_raw, config_source = pick(
         "config_path",
         ("PURRWATCH_PI_CONFIG",),
         [("config_path",), ("runtime", "config_path"), ("config",)],
-        default=str(root / DEFAULT_CONFIG_REL),
+        default=str(_find_default_config(root)),
     )
     config_path = Path(str(config_raw)).expanduser()
     if not config_path.is_absolute():
@@ -223,12 +261,21 @@ def resolve_pi_settings(
     )
     camera_id = str(camera_id)
 
+    # Legacy local.json field: top-level `host` is the shared Windows IPv4 (API/MQTT/RTSP).
+    host_raw, host_source = pick(
+        "host",
+        ("PURRWATCH_PI_HOST", "PURRWATCH_HOST"),
+        [("host",), ("windows_host",), ("server", "host")],
+        default=None,
+    )
+    host_value = str(host_raw) if host_raw not in (None, "") else ""
+
     base_mqtt = base_cfg.get("mqtt") if isinstance(base_cfg.get("mqtt"), dict) else {}
     mqtt_host, mqtt_host_source = pick(
         "mqtt_host",
         ("PURRWATCH_MQTT_HOST",),
-        [("mqtt_host",), ("mqtt", "host"), ("broker", "host"), ("broker_host",), ("broker", "ip")],
-        default=str(base_mqtt.get("host") or "127.0.0.1"),
+        [("mqtt_host",), ("mqtt", "host"), ("broker", "host"), ("broker_host",), ("broker", "ip"), ("host",)],
+        default=str(base_mqtt.get("host") or host_value or "127.0.0.1"),
         base_value=base_mqtt.get("host"),
     )
     mqtt_port_raw, mqtt_port_source = pick(
@@ -252,11 +299,17 @@ def resolve_pi_settings(
         default=str(base_mqtt.get("password") or ""),
         base_value=base_mqtt.get("password"),
     )
-    api_base, _ = pick(
+    api_port_raw, api_port_source = pick(
+        "api_port",
+        ("PURRWATCH_API_PORT", "PURRWATCH_BACKEND_PORT"),
+        [("api_port",), ("backend_port",), ("api", "port")],
+        default=8000,
+    )
+    api_base_raw, api_base_source = pick(
         "api_base",
         ("PURRWATCH_API_BASE", "PURRWATCH_BACKEND_URL"),
         [("api_base",), ("backend_url",), ("api", "base"), ("api", "url"), ("server", "url")],
-        default=f"http://{mqtt_host}:8000",
+        default=None,
     )
     token, _ = pick("token", ("PURRWATCH_TOKEN",), [("token",), ("api", "token")], default="")
     username, _ = pick(
@@ -271,13 +324,17 @@ def resolve_pi_settings(
         [("password",), ("api", "password"), ("auth", "password")],
         default="",
     )
-    base_source = str(base_cfg.get("source") or f"rtsp://127.0.0.1:8554/{camera_id}")
-    rtsp_url, _ = pick(
+    rtsp_port_raw, rtsp_port_source = pick(
+        "rtsp_port",
+        ("PURRWATCH_PI_RTSP_PORT", "PURRWATCH_RTSP_PORT"),
+        [("rtsp_port",), ("rtsp", "port")],
+        default=8554,
+    )
+    rtsp_url_raw, rtsp_url_source = pick(
         "rtsp_url",
         ("PURRWATCH_PI_RTSP_URL", "PURRWATCH_RTSP_URL"),
         [("rtsp_url",), ("rtsp", "url"), ("rtsp", "publish_url"), ("stream", "rtsp_url"), ("media", "rtsp_url")],
-        default=base_source,
-        base_value=base_source,
+        default=None,
     )
     framebuffer, _ = pick(
         "framebuffer",
@@ -296,6 +353,18 @@ def resolve_pi_settings(
         ("PURRWATCH_PI_THREADS",),
         [("threads",), ("ai", "threads"), ("ncnn_threads",)],
         default=4,
+    )
+    infer_fps_raw, infer_fps_source = pick(
+        "infer_fps",
+        ("PURRWATCH_PI_INFER_FPS",),
+        [("infer_fps",), ("inference", "infer_fps")],
+        default=2.0,
+    )
+    event_profile_raw, event_profile_source = pick(
+        "event_profile",
+        ("PURRWATCH_PI_EVENT_PROFILE",),
+        [("event_profile",), ("events", "profile")],
+        default="legacy_test",
     )
     dry_run_raw, dry_source = pick(
         "dry_run",
@@ -319,7 +388,7 @@ def resolve_pi_settings(
         "progress_timeout",
         ("PURRWATCH_PI_PROGRESS_TIMEOUT",),
         [("progress_timeout",), ("ffmpeg", "progress_timeout")],
-        default=20,
+        default=8.0,
     )
     runtime_src_raw, runtime_source = pick(
         "runtime_src",
@@ -358,7 +427,17 @@ def resolve_pi_settings(
     runtime_src = find_pi_runtime_src(root, env, str(runtime_src_raw) if runtime_src_raw else None)
     model_dir: Path | None = None
     if model_dir_raw:
-        model_dir = Path(str(model_dir_raw)).expanduser()
+        try:
+            model_result = verify_model("pi_yolo26n_cat_ncnn_fp16_640", root=root, env=env, override=str(model_dir_raw))
+            if model_result.status == "pass" and model_result.path:
+                model_dir = Path(model_result.path)
+            else:
+                logger.warning("指定模型目录校验失败: %s", model_result.detail)
+                model_source = f"{model_source}:failed"
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("指定模型目录校验异常: %s", exc)
+            model_dir = None
+            model_source = f"{model_source}:failed"
     else:
         try:
             model_result = verify_model("pi_yolo26n_cat_ncnn_fp16_640", root=root, env=env)
@@ -372,17 +451,48 @@ def resolve_pi_settings(
     except ValueError:
         mqtt_port = 1883
     try:
+        api_port = int(str(api_port_raw))
+    except ValueError:
+        api_port = 8000
+    try:
+        rtsp_port = int(str(rtsp_port_raw))
+    except ValueError:
+        rtsp_port = 8554
+    try:
         threads = min(4, max(1, int(str(threads_raw))))
     except ValueError:
         threads = 4
+    try:
+        infer_fps = float(str(infer_fps_raw))
+        if infer_fps <= 0:
+            raise ValueError
+    except ValueError:
+        infer_fps = 2.0
     try:
         heartbeat_interval = max(1.0, float(str(heartbeat_raw)))
     except ValueError:
         heartbeat_interval = 10.0
     try:
-        progress_timeout = max(5.0, float(str(progress_timeout_raw)))
+        progress_timeout = float(str(progress_timeout_raw))
+        if progress_timeout <= 0:
+            raise ValueError
     except ValueError:
-        progress_timeout = 20.0
+        progress_timeout = 8.0
+    event_profile = str(event_profile_raw or "legacy_test")
+    if event_profile not in {"legacy_test", "behavior_a", "config"}:
+        event_profile = "legacy_test"
+
+    api_host = host_value or str(mqtt_host)
+    if api_base_raw not in (None, ""):
+        api_base = str(api_base_raw)
+    else:
+        api_base = f"http://{api_host}:{api_port}"
+        api_base_source = host_source if host_value else mqtt_host_source
+    if rtsp_url_raw not in (None, ""):
+        rtsp_url = str(rtsp_url_raw)
+    else:
+        rtsp_url = f"rtsp://{api_host}:{rtsp_port}/{camera_id}"
+        rtsp_url_source = host_source if host_value else mqtt_host_source
 
     return PiSettings(
         root=root,
@@ -391,6 +501,9 @@ def resolve_pi_settings(
         model_dir=model_dir,
         local_json_path=local_path,
         runtime_dir=runtime_dir,
+        host=api_host,
+        api_port=api_port,
+        rtsp_port=rtsp_port,
         camera_id=camera_id,
         mqtt_host=str(mqtt_host),
         mqtt_port=mqtt_port,
@@ -404,6 +517,9 @@ def resolve_pi_settings(
         framebuffer_device=str(framebuffer),
         display_mode=str(display_mode),
         threads=threads,
+        infer_fps=infer_fps,
+        event_profile=event_profile,
+        python_executable=_default_python_executable(env),
         dry_run=coerce_bool(dry_run_raw),
         jsonl_path=str(jsonl_path) if jsonl_path else None,
         heartbeat_interval=heartbeat_interval,
@@ -413,8 +529,15 @@ def resolve_pi_settings(
         sources={
             "config_path": config_source,
             "camera_id": camera_source,
+            "host": host_source if host_value else "defaults",
+            "api_port": api_port_source,
+            "api_base": api_base_source,
+            "rtsp_port": rtsp_port_source,
+            "rtsp_url": rtsp_url_source,
             "mqtt_host": mqtt_host_source,
             "mqtt_port": mqtt_port_source,
+            "infer_fps": infer_fps_source,
+            "event_profile": event_profile_source,
             "dry_run": dry_source,
             "runtime_src": runtime_source,
             "model_dir": model_source,
@@ -424,7 +547,16 @@ def resolve_pi_settings(
 
 
 def build_runtime_config(settings: PiSettings, *, out_path: Path | None = None) -> Path:
-    """Write a resolved YAML config under storage/portable/pi (never overwrites repo templates)."""
+    """Write a resolved YAML config under storage/portable/pi (never overwrites templates/old edge config).
+
+    Mirrors the verified legacy Pi worker overrides:
+    - camera_id must match base config;
+    - source = rtsp://host:rtsp_port/camera_id, TCP, infer_fps default 2.0, device cpu;
+    - identity.enabled = false; mqtt enabled with host/port from local.json;
+    - feeding disabled; event profile: legacy_test (all AI anomalies off, verified real Pi profile),
+      behavior_a (feeding/zone_intrusion off, keep pure-vision anomalies from base), config (keep base);
+    - output jsonl/annotated/snapshot disabled (no unbounded files).
+    """
     import yaml
 
     if not settings.config_path.is_file():
@@ -432,13 +564,34 @@ def build_runtime_config(settings: PiSettings, *, out_path: Path | None = None) 
     data = yaml.safe_load(settings.config_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"Pi AI 配置根节点不是映射: {settings.config_path}")
+    base_camera = str(data.get("camera_id") or "")
+    if base_camera and base_camera != settings.camera_id:
+        raise RuntimeError(f"camera_id 与现有配置不一致: local={settings.camera_id}, config={base_camera}")
     data["camera_id"] = settings.camera_id
     data["source"] = settings.rtsp_url
     data["source_type"] = "rtsp"
+    data["rtsp_transport"] = "tcp"
+    model = data.setdefault("model", {})
+    if not isinstance(model, dict):
+        model = {}
+        data["model"] = model
+    model["device"] = "cpu"
+    inference = data.setdefault("inference", {})
+    if not isinstance(inference, dict):
+        inference = {}
+        data["inference"] = inference
+    inference["infer_fps"] = settings.infer_fps
+    inference.setdefault("tracker", "bytetrack.yaml")
+    identity = data.setdefault("identity", {})
+    if not isinstance(identity, dict):
+        identity = {}
+        data["identity"] = identity
+    identity["enabled"] = False
     mqtt = data.setdefault("mqtt", {})
     if not isinstance(mqtt, dict):
         mqtt = {}
         data["mqtt"] = mqtt
+    mqtt["enabled"] = True
     mqtt["host"] = settings.mqtt_host
     mqtt["port"] = settings.mqtt_port
     if settings.mqtt_username:
@@ -446,64 +599,122 @@ def build_runtime_config(settings: PiSettings, *, out_path: Path | None = None) 
     if settings.mqtt_password:
         mqtt["password"] = settings.mqtt_password
     mqtt.setdefault("client_id", f"purrwatch-ai-{settings.camera_id}-portable")
+    feeding = data.setdefault("feeding", {})
+    if not isinstance(feeding, dict):
+        feeding = {}
+        data["feeding"] = feeding
+    feeding["enabled"] = False
+    anomalies = data.setdefault("anomalies", {})
+    if not isinstance(anomalies, dict):
+        anomalies = {}
+        data["anomalies"] = anomalies
+    zone_intrusion = anomalies.setdefault("zone_intrusion", {})
+    if not isinstance(zone_intrusion, dict):
+        zone_intrusion = {}
+        anomalies["zone_intrusion"] = zone_intrusion
+    if settings.event_profile in {"legacy_test", "behavior_a"}:
+        zone_intrusion["enabled"] = False
+    if settings.event_profile == "legacy_test":
+        for kind in ("prolonged_stay", "cat_conflict", "abnormal_activity"):
+            section = anomalies.setdefault(kind, {})
+            if not isinstance(section, dict):
+                section = {}
+                anomalies[kind] = section
+            section["enabled"] = False
+    output = data.setdefault("output", {})
+    if not isinstance(output, dict):
+        output = {}
+        data["output"] = output
+    for key in ("jsonl_path", "annotated_video", "snapshot_dir"):
+        output[key] = None
     target = out_path or (settings.runtime_dir / "pi_runtime_config.yaml")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    if os.name != "nt":
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
     return target
 
 
 def build_camera_command(settings: PiSettings, *, which=shutil.which) -> list[str]:
-    """Default rpicam/libcamera H264 stdout pipeline; override via CAMERA_CMD/local.json."""
+    """Exact verified legacy rpicam-vid args; libcamera fallback; override via CAMERA_CMD/local.json."""
     if settings.camera_command.strip():
         return shlex.split(settings.camera_command, posix=os.name != "nt")
     exe = which("rpicam-vid") or which("libcamera-vid")
     if not exe:
-        raise RuntimeError("未找到 rpicam-vid/libcamera-vid；请复用实机已验证命令并通过 PURRWATCH_PI_CAMERA_CMD 指定")
-    base = [exe]
+        raise RuntimeError(
+            "缺少命令: rpicam-vid（或 libcamera-vid）；请复用实机已验证命令并通过 PURRWATCH_PI_CAMERA_CMD 指定"
+        )
     if Path(exe).name.startswith("rpicam"):
-        base += ["-t", "0"]
-    else:
-        base += ["--timeout", "0"]
-    base += [
-        "--codec",
-        "h264",
-        "--inline",
+        return [
+            exe,
+            "-t",
+            "0",
+            "--width",
+            "640",
+            "--height",
+            "480",
+            "--framerate",
+            "30",
+            "--codec",
+            "h264",
+            "--inline",
+            "--nopreview",
+            "-o",
+            "-",
+        ]
+    return [
+        exe,
+        "--timeout",
+        "0",
         "--width",
         "640",
         "--height",
         "480",
         "--framerate",
         "30",
+        "--codec",
+        "h264",
+        "--inline",
         "--nopreview",
         "-o",
         "-",
     ]
-    return base
 
 
 def build_ffmpeg_publish_command(settings: PiSettings, *, ffmpeg_exe: str | None = None) -> list[str]:
     if settings.ffmpeg_command.strip():
         raw = shlex.split(settings.ffmpeg_command, posix=os.name != "nt")
         return [part.replace("{rtsp_url}", settings.rtsp_url) for part in raw]
-    ffmpeg = ffmpeg_exe or shutil.which("ffmpeg") or "ffmpeg"
+    ffmpeg = ffmpeg_exe or shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("缺少命令: ffmpeg；请安装/加入 PATH 或用 PURRWATCH_PI_FFMPEG_CMD 指定")
+    # Exact verified legacy FFmpeg push args (TCP, copy H264, progress pipe:1, stats period 1s).
     return [
         ffmpeg,
+        "-nostdin",
         "-hide_banner",
         "-loglevel",
         "warning",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-stats_period",
+        "1",
         "-f",
         "h264",
+        "-r",
+        "30",
         "-i",
-        "-",
-        "-c",
+        "pipe:0",
+        "-c:v",
         "copy",
         "-f",
         "rtsp",
         "-rtsp_transport",
         "tcp",
-        "-progress",
-        "pipe:1",
-        "-nostats",
         settings.rtsp_url,
     ]
 
@@ -512,9 +723,9 @@ def build_worker_command(settings: PiSettings, runtime_config: Path) -> list[str
     if settings.runtime_src is None:
         raise RuntimeError("未定位到 pi_runtime 源码目录（可通过 PURRWATCH_PI_RUNTIME_SRC 指定）")
     if settings.model_dir is None:
-        raise RuntimeError("未定位到 NCNN 640 模型目录（可通过 PURRWATCH_PI_MODEL_DIR 指定）")
+        raise RuntimeError("未定位到通过 SHA256 校验的 NCNN 640 模型目录（可通过 PURRWATCH_PI_MODEL_DIR 指定）")
     command = [
-        sys.executable,
+        settings.python_executable,
         "-u",
         str(Path(__file__).resolve().with_name("pi_worker.py")),
         "--config",
@@ -529,6 +740,8 @@ def build_worker_command(settings: PiSettings, runtime_config: Path) -> list[str
         settings.display_mode,
         "--framebuffer",
         settings.framebuffer_device,
+        "--progress-file",
+        str(settings.runtime_dir / "ai_progress.json"),
     ]
     if settings.dry_run:
         command.append("--dry-run")
@@ -547,15 +760,18 @@ class HeartbeatWorker(threading.Thread):
         *,
         state_callback=None,
         request_fn=None,
+        stream_ok_fn=None,
     ) -> None:
         super().__init__(name="camera-heartbeat", daemon=True)
         self.settings = settings
         self.stop_event = stop_event
         self.state_callback = state_callback or (lambda _state: None)
         self.request_fn = request_fn or _http_json
+        self.stream_ok_fn = stream_ok_fn
         self._token = settings.token
         self.sent = 0
         self.last_ok_monotonic: float | None = None
+        self.last_ok_wall: float | None = None
         self.last_error = ""
         self.wait_seconds = min(5.0, max(1.0, settings.heartbeat_interval))
 
@@ -579,7 +795,14 @@ class HeartbeatWorker(threading.Thread):
         return False
 
     def step(self) -> bool:
-        """One heartbeat attempt; returns True on success."""
+        """One heartbeat attempt; returns True on success.
+
+        Legacy compatibility: only send online heartbeat when the camera+FFmpeg stream
+        is alive and its progress (frame/out_time_us) is advancing.
+        """
+        if self.stream_ok_fn is not None and not self.stream_ok_fn():
+            self.last_error = "stream unhealthy; heartbeat skipped"
+            return False
         if not self._token and not self._login():
             self.last_error = self.last_error or "缺少 token 或后端暂不可用，等待重试"
             return False
@@ -589,11 +812,13 @@ class HeartbeatWorker(threading.Thread):
         try:
             status, body = self.request_fn("POST", url, payload, self._token, 5.0)
         except urllib.error.HTTPError as exc:
-            if exc.code in (401, 403):
+            if exc.code in (401, 403) or (self.settings.username and self.settings.password):
                 self._token = ""
             self.last_error = f"heartbeat HTTP {exc.code}"
             return False
         except Exception as exc:  # noqa: BLE001
+            if self.settings.username and self.settings.password:
+                self._token = ""
             self.last_error = f"heartbeat error: {redact_text(exc)}"
             return False
         if status in (401, 403):
@@ -603,8 +828,11 @@ class HeartbeatWorker(threading.Thread):
         if 200 <= status < 300:
             self.sent += 1
             self.last_ok_monotonic = time.monotonic()
+            self.last_ok_wall = time.time()
             self.last_error = ""
             return True
+        if self.settings.username and self.settings.password:
+            self._token = ""
         self.last_error = f"heartbeat HTTP {status}"
         return False
 
@@ -616,6 +844,7 @@ class HeartbeatWorker(threading.Thread):
                     "ok": ok,
                     "sent": self.sent,
                     "last_ok_monotonic": self.last_ok_monotonic,
+                    "last_ok_wall": self.last_ok_wall,
                     "last_error": redact_text(self.last_error),
                     "token_present": bool(self._token),
                 }
@@ -659,8 +888,8 @@ class PublisherProcess:
         ffmpeg_cmd: list[str],
         *,
         log_dir: Path,
-        progress_timeout_s: float = 20.0,
-        startup_grace_s: float = 15.0,
+        progress_timeout_s: float = 8.0,
+        startup_grace_s: float = 25.0,
     ) -> None:
         self.camera_cmd = camera_cmd
         self.ffmpeg_cmd = ffmpeg_cmd
@@ -680,22 +909,26 @@ class PublisherProcess:
         cam_log = (self.log_dir / "camera.log").open("ab")
         ff_log = (self.log_dir / "ffmpeg.log").open("ab")
         self._log_handles = [cam_log, ff_log]
-        self.camera = subprocess.Popen(
-            self.camera_cmd,
-            stdout=subprocess.PIPE,
-            stderr=cam_log,
-            stdin=subprocess.DEVNULL,
-        )
-        if self.camera.stdout is None:
-            raise RuntimeError("camera process stdout pipe unavailable")
-        self.ffmpeg = subprocess.Popen(
-            self.ffmpeg_cmd,
-            stdin=self.camera.stdout,
-            stdout=subprocess.PIPE,
-            stderr=ff_log,
-            text=True,
-            bufsize=1,
-        )
+        try:
+            self.camera = subprocess.Popen(
+                self.camera_cmd,
+                stdout=subprocess.PIPE,
+                stderr=cam_log,
+                stdin=subprocess.DEVNULL,
+            )
+            if self.camera.stdout is None:
+                raise RuntimeError("camera process stdout pipe unavailable")
+            self.ffmpeg = subprocess.Popen(
+                self.ffmpeg_cmd,
+                stdin=self.camera.stdout,
+                stdout=subprocess.PIPE,
+                stderr=ff_log,
+                text=True,
+                bufsize=1,
+            )
+        except Exception:
+            self.stop()
+            raise
         # Parent closes its copy of camera stdout so camera gets SIGPIPE if ffmpeg exits.
         self.camera.stdout.close()
         self.started_at = time.monotonic()
@@ -706,9 +939,7 @@ class PublisherProcess:
         assert self.ffmpeg is not None and self.ffmpeg.stdout is not None
         try:
             for line in self.ffmpeg.stdout:
-                parsed = line.strip().split("=", 1)
-                if len(parsed) == 2:
-                    self.progress.update(parsed[0].strip(), parsed[1].strip())
+                self.progress.update(line.strip())
         except (OSError, ValueError):
             return
 
@@ -720,13 +951,24 @@ class PublisherProcess:
             and self.ffmpeg.poll() is None
         )
 
-    def healthy(self, *, now: float | None = None) -> bool:
+    def progress_healthy(self, *, now: float | None = None) -> bool:
+        """Legacy stream_healthy: both processes alive AND progress age < timeout (8s)."""
         timestamp = time.monotonic() if now is None else now
         if not self.alive():
             return False
-        if self.started_at is not None and timestamp - self.started_at < self.startup_grace_s:
-            return True
         return self.progress.healthy(now=timestamp, timeout_s=self.progress_timeout_s)
+
+    def healthy(self, *, now: float | None = None) -> bool:
+        return self.progress_healthy(now=now)
+
+    def should_restart(self, *, now: float | None = None) -> bool:
+        """Legacy restart rule: process dead, or >25s since start and still not progressing."""
+        timestamp = time.monotonic() if now is None else now
+        if not self.alive():
+            return True
+        if self.started_at is not None and timestamp - self.started_at > self.startup_grace_s:
+            return not self.progress_healthy(now=timestamp)
+        return False
 
     def stop(self) -> None:
         for proc in (self.ffmpeg, self.camera):
@@ -805,6 +1047,10 @@ def detect_conflicts(
             if not is_own and (any(needle in cmdline for needle in needles) or "purrwatch-launcher" in cwd):
                 conflicts.append(f"检测到旧版 purrwatch 进程 PID {pid}: {redact_text(cmdline[:120])}")
                 continue
+            # Legacy start refused when any rpicam-vid process existed (camera can only be owned by one process).
+            if not is_own and ("rpicam-vid" in cmdline or "libcamera-vid" in cmdline):
+                conflicts.append(f"检测到已有摄像头采集进程 PID {pid}: {redact_text(cmdline[:120])}")
+                continue
             # Detect any other process holding the LCD framebuffer (new/old cannot share LCD).
             if framebuffer_device and pid != own_pid:
                 fd_dir = entry / "fd"
@@ -879,6 +1125,11 @@ def _build_parser() -> argparse.ArgumentParser:
     common.add_argument("--model-dir", default=None, help="已有 NCNN 640 模型目录")
     common.add_argument("--local-json", default=None, help="复用现有 local.json 路径")
     common.add_argument("--camera-id", default=None)
+    common.add_argument("--host", default=None, help="Windows IPv4（旧 local.json host 字段）")
+    common.add_argument("--api-port", type=int, default=None, help="Windows Backend API 端口（旧 local.json api_port）")
+    common.add_argument(
+        "--rtsp-port", type=int, default=None, help="Windows MediaMTX RTSP 端口（旧 local.json rtsp_port）"
+    )
     common.add_argument("--mqtt-host", default=None)
     common.add_argument("--mqtt-port", type=int, default=None)
     common.add_argument("--api-base", default=None)
@@ -886,6 +1137,13 @@ def _build_parser() -> argparse.ArgumentParser:
     common.add_argument("--framebuffer", default=None)
     common.add_argument("--display", choices=["auto", "on", "off"], default=None)
     common.add_argument("--threads", type=int, choices=range(1, 5), default=None)
+    common.add_argument("--infer-fps", type=float, default=None, help="推理 FPS（默认 2.0，与旧实机 launcher 一致）")
+    common.add_argument(
+        "--event-profile",
+        choices=["legacy_test", "behavior_a", "config"],
+        default=None,
+        help="legacy_test=旧实机临时配置（全部 AI 事件关闭）；behavior_a=仅关闭 feeding/zone_intrusion；config=沿用 YAML",
+    )
     common.add_argument("--dry-run", action="store_true", default=None)
     common.add_argument("--jsonl", default=None)
     common.add_argument("--heartbeat-interval", type=float, default=None)
@@ -911,6 +1169,9 @@ def _cli_mapping(args: argparse.Namespace) -> dict[str, Any]:
         ("model_dir", "model_dir"),
         ("local_json", "local_json"),
         ("camera_id", "camera_id"),
+        ("host", "host"),
+        ("api_port", "api_port"),
+        ("rtsp_port", "rtsp_port"),
         ("mqtt_host", "mqtt_host"),
         ("mqtt_port", "mqtt_port"),
         ("api_base", "api_base"),
@@ -918,6 +1179,8 @@ def _cli_mapping(args: argparse.Namespace) -> dict[str, Any]:
         ("framebuffer", "framebuffer"),
         ("display_mode", "display"),
         ("threads", "threads"),
+        ("infer_fps", "infer_fps"),
+        ("event_profile", "event_profile"),
         ("dry_run", "dry_run"),
         ("jsonl_path", "jsonl"),
         ("heartbeat_interval", "heartbeat_interval"),
@@ -950,7 +1213,7 @@ def _start(settings: PiSettings, argv: list[str]) -> int:
         if _pid_alive(pid):
             print(f"PurrWatch portable launcher 已在运行 (PID {pid})")
             return 1
-    conflicts = detect_conflicts()
+    conflicts = detect_conflicts(framebuffer_device=settings.framebuffer_device)
     if conflicts:
         print("启动被拒绝：检测到冲突，请先停止旧版本（不允许同时占用摄像头/LCD/推流路径）：")
         for item in conflicts:
@@ -959,7 +1222,7 @@ def _start(settings: PiSettings, argv: list[str]) -> int:
     settings.runtime_dir.mkdir(parents=True, exist_ok=True)
     log_path = settings.runtime_dir / "launcher.log"
     log_handle = log_path.open("ab")
-    cmd = [sys.executable, "-u", str(Path(__file__).resolve()), "run", *argv]
+    cmd = [settings.python_executable, "-u", str(Path(__file__).resolve()), "run", *argv]
     kwargs: dict[str, Any] = {"stdout": log_handle, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
     if os.name != "nt":
         kwargs["start_new_session"] = True
@@ -1037,6 +1300,14 @@ def _status(settings: PiSettings) -> int:
     payload = {
         "running": running,
         "pid": pid if running else None,
+        "state": state.get("state"),
+        "stream_healthy": state.get("stream_healthy"),
+        "camera_pid": state.get("camera_pid"),
+        "ffmpeg_pid": state.get("ffmpeg_pid"),
+        "ai_pid": state.get("ai_pid"),
+        "last_heartbeat_ok": state.get("last_heartbeat_ok"),
+        "ai_frames_since_restart": state.get("ai_frames_since_restart"),
+        "ai_frame_age_s": state.get("ai_frame_age_s"),
         "camera_id": settings.camera_id,
         "display_mode": settings.display_mode,
         "framebuffer": settings.framebuffer_device,
@@ -1052,33 +1323,72 @@ def _status(settings: PiSettings) -> int:
     return 0 if running else 1
 
 
+def _stop_process(proc: subprocess.Popen | None, seconds: float = 5.0) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except OSError:
+        return
+    try:
+        proc.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+            proc.wait(timeout=2.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
 def _run(settings: PiSettings) -> int:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         stream=sys.stdout,
     )
-    conflicts = detect_conflicts()
+    perm_warning = check_local_json_permissions(settings.local_json_path)
+    if perm_warning:
+        logger.error("%s", perm_warning)
+        return 2
+    conflicts = detect_conflicts(framebuffer_device=settings.framebuffer_device)
     if conflicts:
         for item in conflicts:
             logger.error("启动被拒绝：%s", item)
         return 3
-    if settings.display_mode == "on" and not Path(settings.framebuffer_device).exists():
-        logger.error("显示模式为 on，但 framebuffer 不存在: %s", settings.framebuffer_device)
+    framebuffer_path = Path(settings.framebuffer_device)
+    if settings.display_mode == "on" and not (framebuffer_path.exists() and os.access(framebuffer_path, os.W_OK)):
+        logger.error("显示模式为 on，但 LCD framebuffer 不存在或不可写: %s", settings.framebuffer_device)
         return 2
+    if settings.display_mode != "off" and (not framebuffer_path.exists() or not os.access(framebuffer_path, os.W_OK)):
+        logger.warning("LCD framebuffer 不可用/不可写，将使用无屏模式: %s", settings.framebuffer_device)
     if settings.model_dir is None:
-        logger.error("未定位到 NCNN 模型目录（PURRWATCH_PI_MODEL_DIR 或模型清单校验）")
+        logger.error("未定位到通过 SHA256 校验的 NCNN 640 模型目录（PURRWATCH_PI_MODEL_DIR 或模型清单）")
         return 2
     if settings.runtime_src is None:
         logger.error("未定位到 pi_runtime 源码目录（PURRWATCH_PI_RUNTIME_SRC）")
         return 2
+    for required in (
+        settings.runtime_src / "pi_runtime" / "tracker_standalone.py",
+        settings.runtime_src / "pi_runtime" / "detector_ncnn.py",
+    ):
+        if not required.is_file():
+            logger.error("缺少运行时文件: %s", required)
+            return 2
+    if not settings.config_path.is_file():
+        logger.error("缺少 AI 配置: %s", settings.config_path)
+        return 2
     settings.runtime_dir.mkdir(parents=True, exist_ok=True)
-    runtime_config = build_runtime_config(settings)
-    camera_cmd = build_camera_command(settings)
-    ffmpeg_cmd = build_ffmpeg_publish_command(settings)
-    worker_cmd = build_worker_command(settings, runtime_config)
+    try:
+        runtime_config = build_runtime_config(settings)
+        camera_cmd = build_camera_command(settings)
+        ffmpeg_cmd = build_ffmpeg_publish_command(settings)
+        worker_cmd = build_worker_command(settings, runtime_config)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("预检失败: %s", redact_text(exc))
+        return 2
     pidfile = _pidfile(settings)
     pidfile.write_text(str(os.getpid()), encoding="utf-8")
+    worker_progress_path = settings.runtime_dir / "ai_progress.json"
 
     stop_event = threading.Event()
 
@@ -1094,8 +1404,19 @@ def _run(settings: PiSettings) -> int:
                 except (ValueError, OSError):
                     pass
 
+    publisher_holder: dict[str, PublisherProcess | None] = {"publisher": None}
+
+    def stream_is_healthy() -> bool:
+        pub = publisher_holder.get("publisher")
+        return bool(pub is not None and pub.progress_healthy())
+
     heartbeat_state: dict[str, Any] = {}
-    hb = HeartbeatWorker(settings, stop_event, state_callback=lambda st: heartbeat_state.update(st))
+    hb = HeartbeatWorker(
+        settings,
+        stop_event,
+        state_callback=lambda st: heartbeat_state.update(st),
+        stream_ok_fn=stream_is_healthy,
+    )
     if settings.api_base:
         hb.start()
     else:
@@ -1106,80 +1427,153 @@ def _run(settings: PiSettings) -> int:
     worker_log_handle = None
     restarts = {"publisher": 0, "worker": 0}
     worker_started_at: float | None = None
-    worker_backoff = 1.0
-    publisher_backoff = 1.0
+    retry_stream_at = 0.0
+    retry_ai_at = 0.0
+    retry_delay_s = 5.0
+
+    def read_ai_progress() -> dict[str, Any] | None:
+        if worker_proc is None or worker_proc.poll() is not None:
+            return None
+        info = _read_json(worker_progress_path)
+        try:
+            if int(info.get("pid", -1)) == int(worker_proc.pid):
+                monotonic = float(info.get("monotonic", -1))
+                if 0 <= monotonic <= time.monotonic():
+                    return info
+        except (TypeError, ValueError):
+            return None
+        return None
+
+    def ai_stalled(now: float) -> bool:
+        if worker_proc is None or worker_proc.poll() is not None:
+            return False
+        info = read_ai_progress()
+        last = float(info["monotonic"]) if info else (worker_started_at or now)
+        return now - last > 60.0
+
+    def stop_worker() -> None:
+        nonlocal worker_proc, worker_log_handle, worker_started_at
+        _stop_process(worker_proc, 5.0)
+        worker_proc = None
+        if worker_log_handle is not None:
+            try:
+                worker_log_handle.close()
+            except OSError:
+                pass
+            worker_log_handle = None
+        worker_started_at = None
+        worker_progress_path.unlink(missing_ok=True)
+
+    def start_worker() -> None:
+        nonlocal worker_proc, worker_log_handle, worker_started_at
+        worker_log = settings.runtime_dir / "logs" / "worker.log"
+        worker_log.parent.mkdir(parents=True, exist_ok=True)
+        worker_log_handle = worker_log.open("ab")
+        try:
+            worker_proc = subprocess.Popen(
+                worker_cmd,
+                stdout=worker_log_handle,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+            )
+            worker_started_at = time.monotonic()
+            restarts["worker"] += 1
+            logger.info("已启动 AI worker (PID %s)", worker_proc.pid)
+        except Exception as exc:  # noqa: BLE001
+            worker_proc = None
+            worker_started_at = None
+            if worker_log_handle is not None:
+                worker_log_handle.close()
+                worker_log_handle = None
+            logger.error("启动 AI worker 失败: %s", redact_text(exc))
+
     logger.info(
-        "启动便携 Pi launcher: camera=%s rtsp=%s display=%s framebuffer=%s model=%s",
+        "启动便携 Pi launcher: camera=%s rtsp=%s display=%s framebuffer=%s model=%s infer_fps=%s python=%s event_profile=%s",
         settings.camera_id,
         redact_text(settings.rtsp_url),
         settings.display_mode,
         settings.framebuffer_device,
         settings.model_dir,
+        settings.infer_fps,
+        settings.python_executable,
+        settings.event_profile,
     )
     try:
         while not stop_event.is_set():
             now = time.monotonic()
-            if publisher is not None and not publisher.healthy(now=now):
-                logger.warning("FFmpeg/摄像头推流进程异常或无进度（frame/out_time_us），准备重启")
-                publisher.stop()
-                publisher = None
-            if publisher is None:
+            if publisher is not None:
+                failed = not publisher.alive()
+                stalled = (
+                    publisher.started_at is not None
+                    and now - publisher.started_at > publisher.startup_grace_s
+                    and not publisher.progress_healthy(now=now)
+                )
+                if failed or stalled:
+                    logger.warning("推流停止或长时间无输出；5秒后重启，不再发送在线心跳")
+                    stop_worker()
+                    publisher.stop()
+                    publisher = None
+                    publisher_holder["publisher"] = None
+                    retry_stream_at = time.monotonic() + retry_delay_s
+            if publisher is None and now >= retry_stream_at:
+                candidate = PublisherProcess(
+                    camera_cmd,
+                    ffmpeg_cmd,
+                    log_dir=settings.runtime_dir / "logs",
+                    progress_timeout_s=settings.progress_timeout_s,
+                )
                 try:
-                    publisher = PublisherProcess(
-                        camera_cmd,
-                        ffmpeg_cmd,
-                        log_dir=settings.runtime_dir / "logs",
-                        progress_timeout_s=settings.progress_timeout_s,
-                    )
-                    publisher.start()
+                    candidate.start()
+                    publisher = candidate
+                    publisher_holder["publisher"] = candidate
                     restarts["publisher"] += 1
-                    publisher_backoff = 1.0
                     logger.info("已启动摄像头采集 + RTSP 推流")
                 except Exception as exc:  # noqa: BLE001
-                    publisher = None
-                    logger.error("启动推流失败: %s；%.1fs 后重试", redact_text(exc), publisher_backoff)
-                    stop_event.wait(publisher_backoff)
-                    publisher_backoff = min(30.0, publisher_backoff * 2)
-                    continue
-            if worker_proc is None or worker_proc.poll() is not None:
-                if worker_proc is not None:
-                    exit_code = worker_proc.poll()
-                    if worker_started_at is not None and now - worker_started_at > 30.0:
-                        worker_backoff = 1.0
-                    logger.warning("AI worker 已退出（code=%s），%.1fs 后重启", exit_code, worker_backoff)
-                    worker_proc = None
-                    if worker_log_handle is not None:
-                        worker_log_handle.close()
-                        worker_log_handle = None
-                    if stop_event.wait(worker_backoff):
-                        break
-                    worker_backoff = min(30.0, worker_backoff * 2)
-                    continue
-                worker_log = settings.runtime_dir / "logs" / "worker.log"
-                worker_log.parent.mkdir(parents=True, exist_ok=True)
-                worker_log_handle = worker_log.open("ab")
+                    candidate.stop()
+                    logger.warning("推流启动失败: %s；%.0f秒后重试", redact_text(exc), retry_delay_s)
+                    retry_stream_at = time.monotonic() + retry_delay_s
+            stream_ok = bool(publisher is not None and publisher.progress_healthy(now=time.monotonic()))
+            if stream_ok:
+                if worker_proc is not None and worker_proc.poll() is not None:
+                    logger.warning("AI 已退出 rc=%s；5秒后重启", worker_proc.returncode)
+                    stop_worker()
+                    retry_ai_at = time.monotonic() + retry_delay_s
+                if worker_proc is not None and ai_stalled(time.monotonic()):
+                    logger.warning("AI 超过60秒无新处理帧，重启 AI")
+                    stop_worker()
+                    retry_ai_at = time.monotonic() + retry_delay_s
+                if worker_proc is None and time.monotonic() >= retry_ai_at:
+                    worker_progress_path.unlink(missing_ok=True)
+                    start_worker()
+            ai_info = read_ai_progress()
+            ai_frames = None
+            ai_frame_age = None
+            if ai_info is not None:
                 try:
-                    worker_proc = subprocess.Popen(
-                        worker_cmd,
-                        stdout=worker_log_handle,
-                        stderr=subprocess.STDOUT,
-                        stdin=subprocess.DEVNULL,
-                    )
-                    worker_started_at = time.monotonic()
-                    restarts["worker"] += 1
-                    logger.info("已启动 AI worker (PID %s)", worker_proc.pid)
-                except Exception as exc:  # noqa: BLE001
-                    worker_proc = None
-                    logger.error("启动 AI worker 失败: %s", redact_text(exc))
+                    ai_frames = int(ai_info.get("frames"))
+                    ai_frame_age = round(time.monotonic() - float(ai_info.get("monotonic")), 1)
+                except (TypeError, ValueError):
+                    ai_frames = None
+                    ai_frame_age = None
+            state_name = "running" if stream_ok else "waiting_stream"
             state = {
-                "status": "running",
+                "status": state_name,
+                "state": state_name,
                 "pid": os.getpid(),
+                "updated": time.time(),
                 "updated_at": time.time(),
                 "camera_id": settings.camera_id,
                 "display_mode": settings.display_mode,
                 "framebuffer": settings.framebuffer_device,
+                "stream_healthy": stream_ok,
+                "camera_pid": publisher.camera.pid if publisher and publisher.alive() else None,
+                "ffmpeg_pid": publisher.ffmpeg.pid if publisher and publisher.alive() else None,
+                "ai_pid": worker_proc.pid if worker_proc and worker_proc.poll() is None else None,
+                "last_heartbeat_ok": heartbeat_state.get("last_ok_wall") or None,
+                "ai_frames_since_restart": ai_frames,
+                "ai_frame_age_s": ai_frame_age,
                 "progress": publisher.progress.as_dict() if publisher else {},
-                "progress_healthy": publisher.healthy() if publisher else False,
+                "progress_healthy": stream_ok,
                 "publisher": {
                     "alive": bool(publisher and publisher.alive()),
                     "camera_pid": publisher.camera.pid if publisher and publisher.camera else None,
@@ -1201,29 +1595,29 @@ def _run(settings: PiSettings) -> int:
                 _write_state(settings, state)
             except OSError as exc:
                 logger.warning("写状态文件失败: %s", exc)
-            stop_event.wait(2.0)
+            stop_event.wait(1.0)
     finally:
         stop_event.set()
+        stop_worker()
         if publisher is not None:
             publisher.stop()
-        if worker_proc is not None and worker_proc.poll() is None:
-            try:
-                worker_proc.terminate()
-                worker_proc.wait(timeout=5.0)
-            except (OSError, subprocess.TimeoutExpired):
-                try:
-                    worker_proc.kill()
-                except OSError:
-                    pass
-        if worker_log_handle is not None:
-            worker_log_handle.close()
+            publisher = None
+            publisher_holder["publisher"] = None
+        if hb.is_alive():
+            hb.join(timeout=2.0)
         try:
             _write_state(
                 settings,
                 {
                     "status": "stopped",
+                    "state": "stopped",
                     "pid": None,
+                    "updated": time.time(),
                     "updated_at": time.time(),
+                    "stream_healthy": False,
+                    "camera_pid": None,
+                    "ffmpeg_pid": None,
+                    "ai_pid": None,
                     "heartbeat": {"ok": False, "sent": heartbeat_state.get("sent", 0), "last_error": "stopped"},
                     "restarts": restarts,
                 },
@@ -1231,6 +1625,7 @@ def _run(settings: PiSettings) -> int:
         except OSError:
             pass
         pidfile.unlink(missing_ok=True)
+        worker_progress_path.unlink(missing_ok=True)
         logger.info("便携 Pi launcher 已停止")
     return 0
 

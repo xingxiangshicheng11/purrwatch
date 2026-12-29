@@ -2,6 +2,8 @@
 
 Calls PiDetector / VideoSource (sync RTSP, no P1.3 async changes) / optional
 FramebufferDisplay / pipeline.run. No Torch, ORT or identity model is loaded.
+Writes an atomic 0600 progress file (pid/frames/monotonic) for the launcher's
+AI stall watchdog, matching the legacy launcher mechanism.
 """
 
 from __future__ import annotations
@@ -10,7 +12,21 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
+
+
+def _write_private_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(value, out, ensure_ascii=False, indent=2)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
 
 
 def _resolve_display(display_mode: str, device: str, logger):
@@ -40,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--threads", type=int, default=4, choices=range(1, 5))
     parser.add_argument("--display", choices=["auto", "on", "off"], default="auto")
     parser.add_argument("--framebuffer", default="/dev/fb0")
+    parser.add_argument("--progress-file", default="")
     parser.add_argument("--max-frames", type=int)
     parser.add_argument("--jsonl")
     parser.add_argument("--dry-run", action="store_true")
@@ -58,8 +75,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[错误] model-dir 不存在: {args.model_dir}", file=sys.stderr)
         return 2
     ai_service_dir = Path(__file__).resolve().parents[2] / "ai-service"
-    sys.path.insert(0, str(ai_service_dir))
-    sys.path.insert(0, str(args.runtime_src.resolve()))
+    if str(ai_service_dir) not in sys.path:
+        sys.path.insert(0, str(ai_service_dir))
+    if str(args.runtime_src.resolve()) not in sys.path:
+        sys.path.insert(0, str(args.runtime_src.resolve()))
     try:
         from app.config import load_config
         from app.pi_main import PiDetector
@@ -77,6 +96,23 @@ def main(argv: list[str] | None = None) -> int:
         source_value = str(cfg.resolve_path(cfg.source))
     detector = PiDetector(args.model_dir, cfg, args.threads)
     display = _resolve_display(args.display, args.framebuffer, logger)
+    progress_path = Path(args.progress_file) if args.progress_file else None
+    frames = 0
+    last_report = 0.0
+
+    def display_and_report(frame, observations, zones):
+        nonlocal frames, last_report
+        if display is not None:
+            display(frame, observations, zones)
+        frames += 1
+        now = time.monotonic()
+        if progress_path is not None and now - last_report >= 2:
+            try:
+                _write_private_json(progress_path, {"pid": os.getpid(), "frames": frames, "monotonic": now})
+            except OSError as exc:
+                logger.warning("写 AI 进度文件失败: %s", exc)
+            last_report = now
+
     try:
         stats = run(
             cfg,
@@ -89,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
                 reconnect=True,
             ),
             detector_backend=detector,
-            display=display,
+            display=display_and_report,
             dry_run=args.dry_run,
             jsonl_path=args.jsonl,
             max_frames=args.max_frames,

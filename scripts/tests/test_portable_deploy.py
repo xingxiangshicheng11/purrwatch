@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import socket
 import threading
 import time
@@ -385,6 +386,16 @@ def test_ffmpeg_progress_dual_metric_health_check() -> None:
     assert p3.feed_lines(lines, now_fn=lambda: next(clock)) >= 2
     assert p3.frame == 1 and p3.out_time_us == 100 and p3.fps == 30.0 and p3.speed == "1.0x"
     assert "frame" in p3.as_dict()
+    # Legacy Progress.update semantics: string line input, strictly increasing, age/8s timeout.
+    legacy = ffmpeg_progress.Progress()
+    assert legacy.update("out_time_us=0") is False
+    assert legacy.healthy(now=100.0) is False
+    assert legacy.update("out_time_us=1000000") is True
+    legacy.last_update_monotonic = 100.0
+    assert legacy.healthy(now=107.9, timeout_s=8.0) is True
+    assert legacy.healthy(now=108.0, timeout_s=8.0) is False
+    assert legacy.update("out_time_us=900000") is False  # legacy only accepts strictly increasing
+    assert legacy.age(now=109.0) == 9.0
 
 
 def _pi_root(tmp_path: Path, local_json: dict | None = None) -> Path:
@@ -492,6 +503,10 @@ def test_pi_runtime_config_commands_and_conflicts(tmp_path: Path) -> None:
     (proc_root / "790" / "cmdline").write_bytes(b"python\x00scripts/portable/pi_worker.py\x00--config\x00x\x00")
     conflicts3 = pi_launcher.detect_conflicts(proc_root=proc_root, which=lambda name: None)
     assert not any("790" in item for item in conflicts3)
+    (proc_root / "791").mkdir()
+    (proc_root / "791" / "cmdline").write_bytes(b"rpicam-vid\x00-t\x000\x00-o\x00-\x00")
+    conflicts4 = pi_launcher.detect_conflicts(proc_root=proc_root, which=lambda name: None)
+    assert any("791" in item and "摄像头采集进程" in item for item in conflicts4)
     empty_proc = tmp_path / "empty_proc"
     empty_proc.mkdir()
     assert pi_launcher.detect_conflicts(proc_root=empty_proc, which=lambda name: None) == []
@@ -605,6 +620,296 @@ def test_desktop_ai_config_prepare_preserves_template_and_checks_model(tmp_path:
     model_path.unlink()
     with pytest.raises(FileNotFoundError, match="缺少模型"):
         ai_config.prepare_desktop_ai_config(tmp_path, cli={}, env={})
+
+
+def test_legacy_local_json_field_migration(tmp_path: Path) -> None:
+    root = _pi_root(tmp_path)
+    legacy_fields = {
+        "host": "10.205.254.104",
+        "username": "demo",
+        "password": "pw-secret",
+        "api_port": 8001,
+        "mqtt_port": 1883,
+        "rtsp_port": 8554,
+        "camera_id": "cam_bowls",
+        "framebuffer": "/dev/fb0",
+    }
+    local_path = root / "legacy_local.json"
+    local_path.write_text(json.dumps(legacy_fields), encoding="utf-8")
+    settings = pi_launcher.resolve_pi_settings(
+        root,
+        cli={"config_path": str(root / "deploy" / "portable" / "pi" / "pi_cam_bowls.yaml")},
+        env={},
+        local_json_path=local_path,
+    )
+    assert settings.host == "10.205.254.104"
+    assert settings.api_port == 8001
+    assert settings.rtsp_port == 8554
+    assert settings.mqtt_host == "10.205.254.104"
+    assert settings.mqtt_port == 1883
+    assert settings.api_base == "http://10.205.254.104:8001"
+    assert settings.rtsp_url == "rtsp://10.205.254.104:8554/cam_bowls"
+    assert settings.framebuffer_device == "/dev/fb0"
+    assert settings.camera_id == "cam_bowls"
+    assert settings.username == "demo" and settings.password == "pw-secret"
+    assert settings.sources["mqtt_host"] == "local_json"
+    assert settings.sources["api_port"] == "local_json"
+    assert settings.sources["rtsp_port"] == "local_json"
+    public = settings.public_dict()
+    assert public["password"] == "***" and "pw-secret" not in json.dumps(public)
+    # Environment/CLI still overrides legacy local.json fields.
+    override = pi_launcher.resolve_pi_settings(
+        root,
+        cli={"config_path": str(root / "deploy" / "portable" / "pi" / "pi_cam_bowls.yaml"), "api_port": 9001},
+        env={"PURRWATCH_MQTT_PORT": "2883"},
+        local_json_path=local_path,
+    )
+    assert override.api_base == "http://10.205.254.104:9001"
+    assert override.mqtt_port == 2883
+
+
+def test_pi_runtime_profiles_and_venv_python_preserved(tmp_path: Path) -> None:
+    import yaml
+
+    root = _pi_root(tmp_path)
+    config_path = root / "deploy" / "portable" / "pi" / "pi_cam_bowls.yaml"
+    venv_python = "/home/jizhi/purrwatch_pi_runtime/.venv/bin/python"
+    settings = pi_launcher.resolve_pi_settings(
+        root,
+        cli={"config_path": str(config_path), "rtsp_url": "rtsp://10.0.0.5:8554/cam_bowls"},
+        env={"PURRWATCH_PI_PYTHON": venv_python},
+        local_json_path=root / "missing.json",
+    )
+    settings.runtime_dir = tmp_path / "runtime"
+    settings.runtime_src = tmp_path / "runtime_src"
+    settings.model_dir = tmp_path / "model"
+    assert settings.python_executable == venv_python
+    runtime = pi_launcher.build_runtime_config(settings)
+    cfg = yaml.safe_load(runtime.read_text(encoding="utf-8"))
+    assert cfg["camera_id"] == "cam_bowls"
+    assert cfg["source"] == "rtsp://10.0.0.5:8554/cam_bowls"
+    assert cfg["source_type"] == "rtsp" and cfg["rtsp_transport"] == "tcp"
+    assert cfg["inference"]["infer_fps"] == 2.0  # legacy verified 2 FPS
+    assert cfg["model"]["device"] == "cpu"
+    assert cfg["identity"]["enabled"] is False
+    assert cfg["mqtt"]["enabled"] is True and cfg["mqtt"]["host"] == "127.0.0.1"
+    assert cfg["feeding"]["enabled"] is False
+    for kind in ("zone_intrusion", "prolonged_stay", "cat_conflict", "abnormal_activity"):
+        assert cfg["anomalies"][kind]["enabled"] is False  # legacy_test profile
+    assert cfg["output"]["jsonl_path"] is None and cfg["output"]["annotated_video"] is None
+    worker_cmd = pi_launcher.build_worker_command(settings, runtime)
+    assert worker_cmd[0] == venv_python  # never replace with /usr/bin/python3.13
+    assert worker_cmd[worker_cmd.index("--progress-file") + 1] == str(tmp_path / "runtime" / "ai_progress.json")
+
+    behavior_settings = pi_launcher.PiSettings(**{**settings.__dict__, "event_profile": "behavior_a"})
+    behavior_cfg = yaml.safe_load(
+        pi_launcher.build_runtime_config(behavior_settings, out_path=tmp_path / "behavior_a.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert behavior_cfg["feeding"]["enabled"] is False
+    assert behavior_cfg["anomalies"]["zone_intrusion"]["enabled"] is False
+    assert behavior_cfg["anomalies"]["prolonged_stay"]["enabled"] is True
+    assert behavior_cfg["identity"]["enabled"] is False
+
+    config_profile = pi_launcher.PiSettings(**{**settings.__dict__, "event_profile": "config"})
+    config_cfg = yaml.safe_load(
+        pi_launcher.build_runtime_config(config_profile, out_path=tmp_path / "config_profile.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert config_cfg["anomalies"]["prolonged_stay"]["enabled"] is True
+    assert config_cfg["identity"]["enabled"] is False
+
+    # camera_id mismatch must fail (legacy behavior).
+    mismatch = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    mismatch["camera_id"] = "other_cam"
+    mismatch_path = tmp_path / "mismatch.yaml"
+    mismatch_path.write_text(yaml.safe_dump(mismatch, allow_unicode=True), encoding="utf-8")
+    mismatch_settings = pi_launcher.PiSettings(**{**settings.__dict__, "config_path": mismatch_path})
+    with pytest.raises(RuntimeError, match="camera_id 与现有配置不一致"):
+        pi_launcher.build_runtime_config(mismatch_settings, out_path=tmp_path / "mismatch_out.yaml")
+
+
+def test_camera_ffmpeg_commands_match_legacy_verified_args(tmp_path: Path) -> None:
+    root = _pi_root(tmp_path)
+    settings = pi_launcher.resolve_pi_settings(
+        root,
+        cli={
+            "config_path": str(root / "deploy" / "portable" / "pi" / "pi_cam_bowls.yaml"),
+            "rtsp_url": "rtsp://h:8554/cam_bowls",
+        },
+        env={},
+        local_json_path=root / "missing.json",
+    )
+    camera_cmd = pi_launcher.build_camera_command(
+        settings, which=lambda name: "/usr/bin/rpicam-vid" if name == "rpicam-vid" else None
+    )
+    assert camera_cmd == [
+        "/usr/bin/rpicam-vid",
+        "-t",
+        "0",
+        "--width",
+        "640",
+        "--height",
+        "480",
+        "--framerate",
+        "30",
+        "--codec",
+        "h264",
+        "--inline",
+        "--nopreview",
+        "-o",
+        "-",
+    ]
+    ffmpeg_cmd = pi_launcher.build_ffmpeg_publish_command(settings, ffmpeg_exe="/usr/bin/ffmpeg")
+    assert ffmpeg_cmd == [
+        "/usr/bin/ffmpeg",
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "warning",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-stats_period",
+        "1",
+        "-f",
+        "h264",
+        "-r",
+        "30",
+        "-i",
+        "pipe:0",
+        "-c:v",
+        "copy",
+        "-f",
+        "rtsp",
+        "-rtsp_transport",
+        "tcp",
+        "rtsp://h:8554/cam_bowls",
+    ]
+    settings_ffmpeg_missing = pi_launcher.PiSettings(**{**settings.__dict__, "ffmpeg_command": ""})
+    original_which = pi_launcher.shutil.which
+    try:
+        pi_launcher.shutil.which = lambda name: None
+        with pytest.raises(RuntimeError, match="缺少命令: ffmpeg"):
+            pi_launcher.build_ffmpeg_publish_command(settings_ffmpeg_missing)
+    finally:
+        pi_launcher.shutil.which = original_which
+
+
+def test_heartbeat_requires_healthy_stream_before_login_or_send(tmp_path: Path) -> None:
+    root = _pi_root(tmp_path)
+    settings = pi_launcher.resolve_pi_settings(
+        root,
+        cli={"config_path": str(root / "deploy" / "portable" / "pi" / "pi_cam_bowls.yaml")},
+        env={
+            "PURRWATCH_API_BASE": "http://127.0.0.1:8001",
+            "PURRWATCH_USERNAME": "demo",
+            "PURRWATCH_PASSWORD": "pw-secret",
+            "PURRWATCH_PI_LOCAL_JSON": str(root / "missing.json"),
+        },
+        local_json_path=root / "missing.json",
+    )
+    calls: list[tuple[str, str]] = []
+
+    def fake_request(method, url, payload, token=None, timeout=5.0):
+        calls.append((method, url))
+        if url.endswith("/api/auth/login"):
+            return 200, {"access_token": "tok"}
+        return 200, {"status": "online"}
+
+    healthy = {"ok": False}
+    worker = pi_launcher.HeartbeatWorker(
+        settings, threading.Event(), request_fn=fake_request, stream_ok_fn=lambda: healthy["ok"]
+    )
+    assert worker.step() is False
+    assert calls == []
+    assert "stream unhealthy" in worker.last_error
+    healthy["ok"] = True
+    assert worker.step() is True
+    assert calls[0][1].endswith("/api/auth/login")
+    assert calls[1][1].endswith("/api/cameras/cam_bowls/heartbeat")
+    assert worker.last_ok_wall is not None
+
+
+def test_publisher_progress_strict_health_and_restart_rule(tmp_path: Path) -> None:
+    publisher = pi_launcher.PublisherProcess(
+        ["camera"], ["ffmpeg"], log_dir=tmp_path / "logs", progress_timeout_s=8.0, startup_grace_s=25.0
+    )
+    publisher.camera = SimpleNamespace(poll=lambda: None)
+    publisher.ffmpeg = SimpleNamespace(poll=lambda: None)
+    publisher.started_at = 100.0
+    assert publisher.alive() is True
+    assert publisher.progress_healthy(now=110.0) is False  # no progress yet
+    assert publisher.should_restart(now=110.0) is False  # startup grace 25s
+    assert publisher.should_restart(now=126.0) is True  # stalled >25s without progress
+    assert publisher.progress.update("frame=3", now=130.0) is True
+    assert publisher.progress_healthy(now=137.9) is True
+    assert publisher.should_restart(now=137.9) is False
+    assert publisher.progress_healthy(now=138.0) is False  # age >= 8s
+    assert publisher.should_restart(now=138.0) is True
+    publisher.camera = SimpleNamespace(poll=lambda: 1)
+    assert publisher.should_restart(now=131.0) is True and publisher.progress_healthy(now=131.0) is False
+
+
+def test_stop_process_escalates_and_private_progress_json(tmp_path: Path) -> None:
+    class FakeProc:
+        def __init__(self) -> None:
+            self.terminated = False
+            self.killed = False
+            self.waits = 0
+
+        def poll(self):
+            return None if not self.killed else 0
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits == 1:
+                raise pi_launcher.subprocess.TimeoutExpired("fake", timeout)
+            return 0
+
+        def kill(self) -> None:
+            self.killed = True
+
+    proc = FakeProc()
+    pi_launcher._stop_process(proc, 1.0)
+    assert proc.terminated is True and proc.killed is True and proc.waits >= 2
+    progress = tmp_path / "ai_progress.json"
+    pi_worker._write_private_json(progress, {"pid": 123, "frames": 4, "monotonic": 5.5})
+    assert json.loads(progress.read_text(encoding="utf-8")) == {"pid": 123, "frames": 4, "monotonic": 5.5}
+    if os.name != "nt":
+        assert progress.stat().st_mode & 0o777 == 0o600
+
+
+def test_build_pi_package_excludes_secrets_and_checksum_verifies(tmp_path: Path) -> None:
+    from scripts.portable import package
+
+    result = package.build_pi_package(ROOT, name="purrwatch_p1_1_test_pkg", out_dir=tmp_path)
+    archive = Path(result["archive"])
+    checksum = Path(result["checksum_file"])
+    assert archive.is_file() and checksum.is_file()
+    files = result["files"]
+    assert "scripts/portable/pi_launcher.py" in files
+    assert "scripts/portable/pi_worker.py" in files
+    assert "deploy/portable/pi/purrwatch-ctl.sh" in files
+    assert "deploy/portable/pi/pi_cam_bowls.yaml" in files
+    assert "deploy/portable/model_manifest.json" in files
+    assert "ai-service/app/pi_main.py" in files
+    assert "scripts/camera_heartbeat.py" in files
+    for name in files:
+        lower = name.lower()
+        assert "local.json" not in lower or "local.example.json" in lower
+        assert not lower.endswith((".log", ".pid", ".state", ".db", ".pt", ".onnx", ".bin", ".mp4"))
+        assert ".env" not in lower.split("/")[-1] or lower.endswith("deploy.env.example")
+    ok, message = package.verify_checksum_file(checksum, tmp_path)
+    assert ok is True and "通过" in message
+    archive.write_bytes(archive.read_bytes() + b"tamper")
+    ok2, message2 = package.verify_checksum_file(checksum, tmp_path)
+    assert ok2 is False and "不一致" in message2
 
 
 def test_portable_deploy_has_no_personal_paths_and_ps_scripts_parse() -> None:

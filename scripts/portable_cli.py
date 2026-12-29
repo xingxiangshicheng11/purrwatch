@@ -112,6 +112,12 @@ def main(argv: list[str] | None = None) -> int:
     p_compose.add_argument("--check-ports", action="store_true")
     p_compose.add_argument("--json", dest="json_path", default="")
 
+    p_pkg = sub.add_parser("package", help="生成树莓派独立部署压缩包及 SHA256")
+    p_pkg.add_argument("--root", type=Path, default=None)
+    p_pkg.add_argument("--name", default="purrwatch_p1_1_deployment_20261229")
+    p_pkg.add_argument("--out-dir", default=None)
+    p_pkg.add_argument("--verify-only", default=None, help="只校验 .sha256 文件")
+
     p_ai = sub.add_parser("ai-config", help="生成桌面 PyTorch AI 运行时本地 YAML（不改模板）")
     p_ai.add_argument("--root", type=Path, default=None)
     p_ai.add_argument("--base-config", default=None)
@@ -197,6 +203,17 @@ def main(argv: list[str] | None = None) -> int:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "package":
+        from scripts.portable.package import build_pi_package, verify_checksum_file
+
+        if args.verify_only:
+            ok, message = verify_checksum_file(Path(args.verify_only))
+            print(message)
+            return 0 if ok else 1
+        root = Path(args.root).resolve() if args.root else find_project_root()
+        result = build_pi_package(root, name=args.name, out_dir=args.out_dir)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.command == "ai-config":
         from scripts.portable.ai_config import prepare_desktop_ai_config

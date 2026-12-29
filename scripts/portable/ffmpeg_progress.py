@@ -1,8 +1,9 @@
 """FFmpeg `-progress pipe:1` parser with the verified dual-metric health check.
 
-The real Pi launcher fix must keep checking BOTH `frame` and `out_time_us`:
-a stream is progressing when either counter advances; no progress for longer
-than the timeout means the ffmpeg process is stalled and should be restarted.
+Mirrors the real legacy Pi launcher `Progress.update` semantics:
+- only `frame` and `out_time_us` advancing (strictly increasing) count as progress;
+- health means both processes alive + progress age < timeout (legacy: 8s);
+- a stream with no progress (`age()` infinite) is NOT healthy.
 """
 
 from __future__ import annotations
@@ -22,56 +23,60 @@ class Progress:
     updates: int = 0
     last_frame_change: float | None = None
     last_out_time_change: float | None = None
+    values: dict[str, int] = field(default_factory=lambda: {"frame": 0, "out_time_us": 0})
     _last_frame_value: int = field(default=0, repr=False)
     _last_out_time_value: int = field(default=0, repr=False)
 
-    def update(self, key: str, value: str, *, now: float | None = None) -> bool:
-        """Apply one progress key/value; return True when a progress metric changed."""
+    def update(self, key: str, value: str | None = None, *, now: float | None = None) -> bool:
+        """Apply one progress `key=value` line (or key/value args); return True if progress advanced."""
+        if value is None:
+            text = str(key).strip()
+            if "=" not in text:
+                return False
+            key, value = text.split("=", 1)
+        key = str(key).strip()
+        raw = str(value).strip()
         timestamp = time.monotonic() if now is None else float(now)
-        changed = False
-        if key == "frame":
+        if key in self.values:
             try:
-                number = int(float(value))
+                number = int(float(raw))
             except (TypeError, ValueError):
                 return False
-            if number != self._last_frame_value:
+            # Legacy Progress.update only accepts strictly increasing values.
+            if number <= self.values.get(key, 0):
+                return False
+            self.values[key] = number
+            if key == "frame":
                 self.frame = number
                 self._last_frame_value = number
                 self.last_frame_change = timestamp
-                changed = True
-        elif key == "out_time_us":
-            try:
-                number = int(float(value))
-            except (TypeError, ValueError):
-                return False
-            if number != self._last_out_time_value:
+            else:
                 self.out_time_us = number
                 self._last_out_time_value = number
                 self.last_out_time_change = timestamp
-                changed = True
-        elif key == "out_time_ms":
+            self.last_update_monotonic = timestamp
+            self.updates += 1
+            return True
+        if key == "out_time_ms":
             try:
-                self.out_time_ms = int(float(value))
+                self.out_time_ms = int(float(raw))
             except (TypeError, ValueError):
-                return False
+                pass
         elif key == "fps":
             try:
-                if "/" in value:
-                    numerator, denominator = value.split("/", 1)
+                if "/" in raw:
+                    numerator, denominator = raw.split("/", 1)
                     self.fps = float(numerator) / max(1.0, float(denominator))
                 else:
-                    self.fps = float(value)
+                    self.fps = float(raw)
             except (TypeError, ValueError, ZeroDivisionError):
                 pass
         elif key == "speed":
-            self.speed = value.strip()
-        if changed:
-            self.last_update_monotonic = timestamp
-            self.updates += 1
-        return changed
+            self.speed = raw
+        return False
 
     def feed_lines(self, lines, *, now_fn=time.monotonic) -> int:
-        """Feed ffmpeg progress lines; returns number of changed updates."""
+        """Feed ffmpeg progress lines; returns number of advancing updates."""
         updates = 0
         for raw in lines:
             parsed = parse_progress_line(raw)
@@ -86,17 +91,21 @@ class Progress:
         """Both metric families count as progress (frame OR out_time_us > 0)."""
         return self.frame > 0 or self.out_time_us > 0 or self.out_time_ms > 0
 
-    def healthy(self, *, now: float | None = None, timeout_s: float = 20.0) -> bool:
+    def age(self, *, now: float | None = None) -> float:
+        if self.last_update_monotonic is None:
+            return float("inf")
+        timestamp = time.monotonic() if now is None else float(now)
+        return max(0.0, timestamp - self.last_update_monotonic)
+
+    def healthy(self, *, now: float | None = None, timeout_s: float = 8.0) -> bool:
         if not self.has_any_progress() or self.last_update_monotonic is None:
             return False
-        timestamp = time.monotonic() if now is None else float(now)
-        return timestamp - self.last_update_monotonic <= timeout_s
+        return self.age(now=now) < timeout_s
 
-    def stalled(self, *, now: float | None = None, timeout_s: float = 20.0) -> bool:
+    def stalled(self, *, now: float | None = None, timeout_s: float = 8.0) -> bool:
         if self.last_update_monotonic is None:
             return False
-        timestamp = time.monotonic() if now is None else float(now)
-        return timestamp - self.last_update_monotonic > timeout_s
+        return self.age(now=now) >= timeout_s
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -125,6 +134,6 @@ def parse_progress_line(line: str) -> tuple[str, str] | None:
     return key, value
 
 
-def progress_healthy(progress: Progress, *, now: float | None = None, timeout_s: float = 20.0) -> bool:
+def progress_healthy(progress: Progress, *, now: float | None = None, timeout_s: float = 8.0) -> bool:
     """Compatibility helper mirroring the verified launcher Progress.update check."""
     return progress.healthy(now=now, timeout_s=timeout_s)

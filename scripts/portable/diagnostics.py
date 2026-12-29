@@ -441,7 +441,7 @@ def check_local_json(path: str | Path | None) -> list[CheckResult]:
         ]
     if not isinstance(data, dict):
         return [CheckResult("本地连接配置 local.json", "fail", "根节点不是对象", "检查 local.json 格式", "config")]
-    return [
+    results = [
         CheckResult(
             "本地连接配置 local.json",
             "pass",
@@ -449,6 +449,22 @@ def check_local_json(path: str | Path | None) -> list[CheckResult]:
             category="config",
         )
     ]
+    if os.name != "nt":
+        try:
+            mode = target.stat().st_mode & 0o777
+            if mode & 0o077:
+                results.append(
+                    CheckResult(
+                        "本地配置权限",
+                        "warn",
+                        f"local.json 权限过宽（{oct(mode)}），旧 launcher 要求 0600",
+                        "chmod 600 local.json（不输出文件内容）",
+                        "config",
+                    )
+                )
+        except OSError:
+            pass
+    return results
 
 
 def check_network(host: str, port: int, *, timeout: float = 3.0) -> list[CheckResult]:
