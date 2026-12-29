@@ -36,7 +36,7 @@
 
 - 当前 AI 视觉阶段仍可能只输出猫检测；是否启用个体身份取决于 AI 视觉进度，后端已兼容两种输出，不需要再改代码。
 - 多猫共用区域仍生成一条整体事件并标记 `meta.shared=true`、`meta.track_ids`，该整体事件统一 `cat_id=null`、`identity=uncertain`；烟感等无视觉身份来源的事件也保持未知猫。
-- 猫档案基础 CRUD 保留；参考图上传/特征注册接口保留为后续扩展，`POST /api/cats/{cat_id}/register` 当前返回 `status=deferred`。
+- 猫档案基础 CRUD 与参考图上传接口保留；第一版不做个体识别，未实现特征注册接口。
 - 事件/活动中的 `cat_id`、`identity` 为可选归属字段：确认身份时可按猫查询/统计趋势；未知猫时归入 `unknown/uncertain`。
 
 ## 健康检查
@@ -99,10 +99,9 @@
 | GET | `/api/cats/{cat_id}` | 单个猫档案 |
 | PUT / PATCH | `/api/cats/{cat_id}` | 编辑猫档案（名称、品种、年龄、体重、性别 `gender`、一句话 `tag` 等） |
 | DELETE | `/api/cats/{cat_id}` | 删除猫档案及其关联参考图记录 |
-| POST | `/api/cats/{cat_id}/reference-images` | 上传参考图片（`multipart/form-data`，字段 `files`，可多张）；保留给后续个体识别扩展，第一版不参与识别 |
+| POST | `/api/cats/{cat_id}/reference-images` | 上传参考图片（`multipart/form-data`，字段 `files`，可多张）；仅支持 jpg/jpeg/png/webp/gif，其他扩展名返回 422；保留给后续个体识别扩展，第一版不参与识别 |
 | GET | `/api/cats/{cat_id}/reference-images/{filename}` | 读取已上传的参考图片文件流；需登录且猫档案属于当前用户，支持 `?token=<token>`；仅允许读取已登记在 `reference_images` 中且位于该猫目录下的图片文件（jpg/jpeg/png/webp/gif），文件不存在、越权或路径非法返回 404 |
 | DELETE | `/api/cats/{cat_id}/reference-images/{filename}` | 删除单张参考图片（同时移除磁盘文件和 `reference_images` 记录并返回更新后的猫档案）；安全校验与 GET 相同，未登记或不存在返回 404 |
-| POST | `/api/cats/{cat_id}/register` | 特征注册预留接口：第一版固定返回 `status=deferred`，仅返回已存储的参考图数量，不触发识别 |
 
 新增/编辑请求示例：
 
@@ -130,10 +129,11 @@
 | GET | `/api/events/{event_id}` | 事件详情 |
 | GET | `/api/events/{event_id}/clip` | 事件片段信息，返回 `available` 与可播放地址 `clip_url`；没有 `clip_path` 返回 404 |
 | GET | `/api/events/{event_id}/clip/file` | 获取事件片段 MP4 文件；片段不存在或路径非法返回 404 |
+| GET | `/api/events/{event_id}/snapshot` | 获取事件抓拍 JPG 文件（`storage/snapshots/{camera_id}/{event_id}.jpg`）；AI 管线在事件产生时保存，文件不存在返回 404 |
 | GET | `/api/alerts` | 告警列表 |
 | POST | `/api/alerts/{alert_id}/read` | 标记告警已读 |
 
-事件响应字段：`id`、`camera_id`、`event_type`、`category`、`cat_id`、`identity`、`confidence`、`start_ts_ms`、`end_ts_ms`、`weight_change_g`、`clip_path`、`meta`。
+事件响应字段：`id`、`camera_id`、`event_type`、`category`、`cat_id`、`identity`、`confidence`、`start_ts_ms`、`end_ts_ms`、`weight_change_g`、`clip_path`、`clip_available`、`snapshot_available`、`meta`。`clip_available` 表示片段文件已实际生成，`snapshot_available` 表示抓拍文件已存在；前端据此决定是否展示播放片段与真实缩略图。
 
 `GET /api/events` 时间范围按“事件时间段与查询范围有交集”过滤：`end_ts_ms >= from_ts_ms` 且 `start_ts_ms <= to_ts_ms`；`from_ts_ms > to_ts_ms` 返回 `422`；结果按 `start_ts_ms` 倒序、`id` 倒序排列。
 
@@ -274,7 +274,7 @@
 
 自动规则防重复触发约定：同一规则默认冷却时间为 60 秒（可在规则 `condition` 中用 `cooldown_s` 覆盖），冷却期内不重复下发指令；同一设备存在 `pending` 指令时跳过自动触发，避免温度持续超限时每秒重复控制；规则条件或描述变更后会重新计时。
 
-手动控制优先约定：手动控制成功后设备的自动控制授权会被取消并记录 `manual_override_ts_ms`；若已启用的自动规则条件仍满足，后台只生成“自动控制已暂停，请重新授权”告警提醒（同一次手动覆盖只提醒一次），不自动执行控制；用户重新调用授权接口设置为 `authorized=true` 后清除手动覆盖，自动规则恢复执行。
+手动控制优先约定：`DeviceAuthorization.authorized` 控制的是**自动控制授权**，手动控制不要求先授权（设备在线即可下发，前端不再以未授权阻止手动操作）；手动控制成功后自动控制授权会被取消并记录 `manual_override_ts_ms`；若已启用的自动规则条件仍满足，后台只生成“自动控制已暂停，请重新授权”告警提醒（同一次手动覆盖只提醒一次），不自动执行控制；用户重新调用授权接口设置为 `authorized=true` 后清除手动覆盖，自动规则恢复执行。
 
 自动规则可用指标：`temp_c`、`humidity`、`food_g`、`water_g`、`illuminance`、`pir_motion`、`activity_count`（当前用户近 24 小时活动记录数）；`condition` 可选 `time_range: ["22:00", "07:00"]` 表示仅在**北京时间**该时间段内生效，支持跨午夜区间。
 

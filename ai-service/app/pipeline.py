@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,6 +68,31 @@ def _resolve_output(cfg: CameraConfig, value: str | None) -> Path | None:
     return cfg.resolve_path(value)
 
 
+def _make_snapshot_writer(cfg: CameraConfig):
+    raw_dir = cfg.output.snapshot_dir
+    env_storage = os.getenv("PURRWATCH_STORAGE_DIR", "").strip()
+    if env_storage:
+        snapshot_dir = Path(env_storage).resolve() / "snapshots" / cfg.camera_id
+    elif raw_dir:
+        snapshot_dir = cfg.resolve_path(str(raw_dir))
+    else:
+        return None
+
+    def write(frame: Any, event_id: str) -> bool:
+        if frame is None or not event_id:
+            return False
+        try:
+            import cv2
+
+            snapshot_dir.mkdir(parents=True, exist_ok=True)
+            return bool(cv2.imwrite(str(snapshot_dir / f"{event_id}.jpg"), frame))
+        except Exception:  # noqa: BLE001
+            logger.warning("事件抓拍保存失败: %s", event_id, exc_info=True)
+            return False
+
+    return write
+
+
 def run(
     cfg: CameraConfig,
     *,
@@ -122,7 +148,8 @@ def run(
     publisher = Publisher(cfg, dry_run=dry_run, jsonl_path=jsonl_target)
     visualizer: Visualizer | None = None
 
-    adapter = EdgeAdapter(cfg, publisher)
+    snapshot_writer = None if dry_run or jsonl_target is not None else _make_snapshot_writer(cfg)
+    adapter = EdgeAdapter(cfg, publisher, snapshot_writer=snapshot_writer)
     frames = source.frames()
     try:
         for packet in frames:
@@ -136,7 +163,7 @@ def run(
                 for d in detections
                 if d.track_id is not None
             ]
-            observations = adapter.process(ts_ms, observations, width, height)
+            observations = adapter.process(ts_ms, observations, width, height, frame=frame)
             stats.detections += len(observations)
             stats.zone_events = adapter.zone_count
             stats.event_types = dict(adapter.event_types)

@@ -98,5 +98,5 @@ mqtt:
 output:
   jsonl_path: null
   annotated_video: null
-  snapshot_dir: null
+  snapshot_dir: "../storage/snapshots/cam_living"
   log_level: INFO

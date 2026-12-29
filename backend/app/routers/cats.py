@@ -11,7 +11,7 @@ from ..auth import get_current_user
 from ..config import settings
 from ..database import get_db
 from ..models import Cat, User
-from ..schemas import CatCreate, CatOut, CatRegisterOut, CatUpdate
+from ..schemas import CatCreate, CatOut, CatUpdate
 
 router = APIRouter(prefix="/api/cats", tags=["cats"])
 
@@ -125,10 +125,16 @@ def upload_reference_images(
     cat = _get_owned_cat(db, cat_id, current_user.id)
     target_dir = settings.storage_dir / "reference_images" / str(cat_id)
     target_dir.mkdir(parents=True, exist_ok=True)
-    saved: list[str] = []
+    normalized: list[tuple[UploadFile, str]] = []
     for upload in files:
         original_name = Path(upload.filename or "image.jpg").name
         suffix = Path(original_name).suffix.lower() or ".jpg"
+        if suffix not in REFERENCE_IMAGE_MEDIA_TYPES:
+            upload.file.close()
+            raise HTTPException(status_code=422, detail="unsupported reference image type")
+        normalized.append((upload, suffix))
+    saved: list[str] = []
+    for upload, suffix in normalized:
         stored_name = f"{uuid.uuid4().hex}{suffix}"
         dest = target_dir / stored_name
         with dest.open("wb") as out:
@@ -170,15 +176,3 @@ def delete_reference_image(
     db.commit()
     db.refresh(cat)
     return cat
-
-
-@router.post("/{cat_id}/register", response_model=CatRegisterOut)
-def register_cat_features(
-    cat_id: int,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    cat = _get_owned_cat(db, cat_id, current_user.id)
-    count = len(cat.reference_images or [])
-    message = "individual cat recognition is not available in v1; reference images are stored only for future extension"
-    return CatRegisterOut(cat_id=cat.id, status="deferred", reference_image_count=count, message=message)
