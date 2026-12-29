@@ -408,8 +408,8 @@ PY
 本地已生成（`storage/portable/dist/`，已忽略不入 Git）：
 
 - 压缩包：`purrwatch_p1_1_deployment_20261229.tar.gz`
-- 大小：**108,914 bytes**；文件数：**48**
-- SHA256：**`6d1ad27cdbf4227be96f686c670c7c7ae8fb4259e0eb05356309106a6257b19d`**
+- 大小：**106,796 bytes**；文件数：**48**
+- SHA256：**`3e8361ead064169373c091171aae9561d1763eb13407cc7eb7a4561e0cf84d6a`**
 - 校验文件：`purrwatch_p1_1_deployment_20261229.tar.gz.sha256`，内容为上述 SHA256 + 文件名（`sha256sum -c` 兼容）。
 - 内容范围：`ai-service/app`、`ai-service/configs` 模板、`ai-service/requirements-*.txt`、`scripts/portable*`、`scripts/camera_heartbeat.py`、`deploy/portable/pi/*`、`deploy/portable/model_manifest.json`、`deploy/portable/deploy.env.example`、`docs/P1_1_PORTABLE_DEPLOYMENT.md`；**不含**模型权重/视频/数据库/`.env`/`local.json`/日志/状态/`storage`/虚拟环境/`node_modules`。
 
@@ -499,8 +499,8 @@ bash deploy/portable/pi/purrwatch-ctl.sh start
 5. **测试与打包**：
    - 新增 `test_default_event_profile_is_behavior_a_regression`（默认 behavior_a、legacy_test 仅显式 CLI/env、模板/systemd/ctl 一致性）与 `test_worker_guarantees_new_package_ai_app_origin`（新包 app 来源校验）；
    - `pytest scripts/tests -q`：**58 passed**（`test_portable_deploy.py` **29 passed**）；`ruff check .` 全部通过；`ruff format --check .` 156 files formatted；
-   - 重新生成部署包：`storage/portable/dist/purrwatch_p1_1_deployment_20261229.tar.gz`（**108,914 bytes**，48 个文件）；
-   - 新 SHA256：**`6d1ad27cdbf4227be96f686c670c7c7ae8fb4259e0eb05356309106a6257b19d`**；`.sha256` 已生成并用 `portable_cli.py package --verify-only` 校验通过；压缩包列表确认含新 `ai-service/app`、`scripts/portable/pi_launcher.py`、`scripts/portable/package.py`、`deploy/portable/model_manifest.json`、`deploy/portable/pi/purrwatch-ctl.sh`，无 `local.json`/`.env`/权重/日志/数据库。
+   - 重新生成部署包：`storage/portable/dist/purrwatch_p1_1_deployment_20261229.tar.gz`（**106,796 bytes**，48 个文件）；
+   - 新 SHA256：**`3e8361ead064169373c091171aae9561d1763eb13407cc7eb7a4561e0cf84d6a`**；`.sha256` 已生成并用 `portable_cli.py package --verify-only` 校验通过；压缩包列表确认含新 `ai-service/app`、`scripts/portable/pi_launcher.py`、`scripts/portable/package.py`、`deploy/portable/model_manifest.json`、`deploy/portable/pi/purrwatch-ctl.sh`，无 `local.json`/`.env`/权重/日志/数据库。
 
 ### 11.1 最终上传、校验、解压、启动命令（等待用户确认后执行）
 
@@ -508,7 +508,7 @@ bash deploy/portable/pi/purrwatch-ctl.sh start
 $dist = "E:\English file\pet visual model\team_integration\purrwatch_p1_1_deployment\storage\portable\dist"
 $pkg  = "purrwatch_p1_1_deployment_20261229.tar.gz"
 Get-FileHash -Algorithm SHA256 (Join-Path $dist $pkg)
-# 期望 SHA256: 6d1ad27cdbf4227be96f686c670c7c7ae8fb4259e0eb05356309106a6257b19d
+# 期望 SHA256: 3e8361ead064169373c091171aae9561d1763eb13407cc7eb7a4561e0cf84d6a
 scp (Join-Path $dist $pkg) jizhi@10.205.254.4:~/
 scp (Join-Path $dist "$pkg.sha256") jizhi@10.205.254.4:~/
 ```

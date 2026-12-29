@@ -6,6 +6,7 @@ databases, .env, local.json, logs, storage and venv/node_modules are excluded.
 
 from __future__ import annotations
 
+import gzip
 import tarfile
 from pathlib import Path
 
@@ -73,17 +74,21 @@ def build_pi_package(
     files = collect_package_files(root)
     if not files:
         raise RuntimeError(f"未找到可打包文件: {root}")
-    with tarfile.open(archive, "w:gz") as tar:
-        for path in files:
-            rel = path.relative_to(root).as_posix()
-            info = tar.gettarinfo(str(path), arcname=rel)
-            info.uid = 0
-            info.gid = 0
-            info.uname = ""
-            info.gname = ""
-            info.mode = 0o755 if path.suffix == ".sh" else 0o644
-            with path.open("rb") as handle:
-                tar.addfile(info, handle)
+    # Deterministic gzip/tar (mtime=0, normalized owner/mode) for reproducible SHA256.
+    with archive.open("wb") as raw:
+        with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz:
+            with tarfile.open(fileobj=gz, mode="w") as tar:
+                for path in files:
+                    rel = path.relative_to(root).as_posix()
+                    info = tar.gettarinfo(str(path), arcname=rel)
+                    info.uid = 0
+                    info.gid = 0
+                    info.uname = ""
+                    info.gname = ""
+                    info.mtime = 0
+                    info.mode = 0o755 if path.suffix == ".sh" else 0o644
+                    with path.open("rb") as handle:
+                        tar.addfile(info, handle)
     digest = sha256_file(archive)
     checksum_file.write_text(f"{digest}  {archive.name}\n", encoding="utf-8", newline="\n")
     return {

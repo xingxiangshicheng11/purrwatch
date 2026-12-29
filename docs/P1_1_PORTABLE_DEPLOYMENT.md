@@ -416,8 +416,14 @@ scp (Join-Path $dist "$pkg.sha256") jizhi@10.205.254.4:~/
 
 ```bash
 cd ~
-sha256sum -c purrwatch_p1_1_deployment_20261229.tar.gz.sha256
-test ! -e ~/purrwatch_p1_1_deployment
+# 校验失败必须停止（不继续解压/启动）
+if ! sha256sum -c purrwatch_p1_1_deployment_20261229.tar.gz.sha256; then
+  echo "SHA256 校验失败，已停止"; exit 1
+fi
+# 目标目录已存在必须停止（不覆盖旧目录）
+if [ -e ~/purrwatch_p1_1_deployment ]; then
+  echo "目标目录已存在，已停止（不覆盖旧目录）"; exit 1
+fi
 mkdir -p ~/purrwatch_p1_1_deployment
 tar -xzf purrwatch_p1_1_deployment_20261229.tar.gz -C ~/purrwatch_p1_1_deployment
 cd ~/purrwatch_p1_1_deployment
