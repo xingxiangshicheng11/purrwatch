@@ -23,6 +23,7 @@ import {
   formatPirState,
   formatSmokeAlarm,
   getNodeDef,
+  isSupportedSensorNodeId,
   nodeStatusCode,
   resolveLastActivityTs,
   SENSOR_NODE_DEFS,
@@ -493,6 +494,27 @@ const ROI = {
 const normToPct = arr => (Array.isArray(arr) && arr.length === 4)
   ? { x: +(arr[0] * 100).toFixed(2), y: +(arr[1] * 100).toFixed(2), w: +(arr[2] * 100).toFixed(2), h: +(arr[3] * 100).toFixed(2) }
   : null;
+let roiSeq = 0;
+function resetRoi() {
+  state.roi = JSON.parse(JSON.stringify(ROI));
+}
+async function loadRoiForCurrentCamera() {
+  roiSeq += 1;
+  const seq = roiSeq;
+  const cameraId = CAM.id;
+  resetRoi();
+  if (!cameraId) return;
+  try {
+    const roi = await apiGet('/api/settings/roi?camera_id=' + encodeURIComponent(cameraId));
+    if (seq !== roiSeq || CAM.id !== cameraId) return;
+    const z = (roi && roi.zones) || {};
+    state.roi.feeder = normToPct(z.food) || state.roi.feeder;
+    state.roi.water = normToPct(z.water) || state.roi.water;
+    state.roi.forbid = Array.isArray(z.forbidden)
+      ? z.forbidden.map(normToPct).filter(Boolean)
+      : [];
+  } catch (e) { /* 没存过 ROI 就使用默认比例，避免串用上一路摄像头 */ }
+}
 
 const API_BASE = '';
 const isMockMode = () => authToken() === 'mock-offline' || localStorage.getItem('pw_mock') === '1';
@@ -914,11 +936,27 @@ function goodText(key) {
   if (key === 'light') return '参考区间 100–1000 lux';
   return `低水阈值 ${th.water_low} g`;
 }
+function envNodeId() {
+  const card = (state.sensorNodes || []).find(n => n.kind === 'env');
+  if (card) return card.node_id;
+  const raw = (state.sensors || []).find(n => String(n.node_id || '').startsWith('env-'));
+  return raw ? raw.node_id : '';
+}
+function smokeNodeId() {
+  const card = (state.sensorNodes || []).find(n => n.kind === 'smoke');
+  if (card) return card.node_id;
+  const raw = (state.sensors || []).find(n => String(n.node_id || '').startsWith('smoke-'));
+  return raw ? raw.node_id : '';
+}
 function envLatest() {
-  return isMockMode() ? state.latest || null : state.sensorLatest['env-01'] || null;
+  if (isMockMode()) return state.latest || null;
+  const id = envNodeId();
+  return id ? state.sensorLatest[id] || null : null;
 }
 function envSmokeLatest() {
-  return isMockMode() ? state.latest || null : state.sensorLatest['smoke-01'] || null;
+  if (isMockMode()) return state.latest || null;
+  const id = smokeNodeId();
+  return id ? state.sensorLatest[id] || null : null;
 }
 function envMetricSeries(metric, range) {
   if (isMockMode()) return metricSeries(metric, range, state.telemetry);
@@ -956,8 +994,8 @@ function lineChart(metric, range) {
       : (mock
           ? '这一时段还没有遥测数据'
           : weightMetric
-            ? '称重节点在这一时段暂无读数'
-            : '环境传感器在这一时段暂无温湿度数据');
+            ? 'bowls-01 模拟称重节点在这一时段暂无数据（SIMULATED）'
+            : `${envNodeId() || 'env-*'} 在这一时段暂无温湿度数据（/api/telemetry/series 返回空）`);
     return `<div class="empty" style="padding:44px 0">${msg}</div>`;
   }
   return '<div class="chart-wrap" style="position:relative"><div id="envChart" style="width:100%;height:280px"></div></div>';
@@ -1102,7 +1140,7 @@ function sensorCardsHtml() {
     return '<div class="empty">加载三节点数据中...</div>';
   }
   if (!state.sensorNodes.length) {
-    return `<div class="empty">${state.sensorError ? '尚未取得三节点数据，请重试。' : '后端未返回 env-01 / pir-01 / smoke-01 节点。'}</div>`;
+    return `<div class="empty">${state.sensorError ? '尚未取得节点数据，请重试。' : '尚未登记 env-* / pir-* / smoke-* 节点，可在右上角「传感器管理」添加。'}</div>`;
   }
   return state.sensorNodes
     .map((card) => {
@@ -1192,7 +1230,8 @@ function handleWsTelemetry(data) {
   } else {
     const known =
       (state.sensorNodes || []).some((n) => n.node_id === nodeId) ||
-      Object.prototype.hasOwnProperty.call(SENSOR_NODE_DEFS, nodeId);
+      Object.prototype.hasOwnProperty.call(SENSOR_NODE_DEFS, nodeId) ||
+      isSupportedSensorNodeId(nodeId);
     if (!known) return;
     state.sensorLatest = { ...state.sensorLatest, [nodeId]: data };
     const nextErrors = { ...state.sensorErrors };
@@ -1209,7 +1248,7 @@ function handleWsTelemetry(data) {
       if (Number.isFinite(ts) && (!node.last_seen_ts_ms || ts > node.last_seen_ts_ms)) node.last_seen_ts_ms = ts;
       if (data.sampling_mode) node.sampling_mode = data.sampling_mode;
     }
-    if (nodeId === 'env-01') state.envSeries = appendTelemetrySeries(state.envSeries, data);
+    if (nodeId === envNodeId()) state.envSeries = appendTelemetrySeries(state.envSeries, data);
     if (state.sensorSeriesNode === nodeId) state.sensorSeries = appendTelemetrySeries(state.sensorSeries, data);
   }
   if (nodeId === 'bowls-01' && (!state.latest || state.latest.node_id === 'bowls-01')) {
@@ -1276,6 +1315,9 @@ async function loadSensors({ signal, manual = false } = {}) {
   if (manual) state.sensorRefreshing = true;
   if (!state.sensorUpdatedAt) state.sensorLoading = true;
   const wantWeight = state.page === 'env';
+  const previousIds = (state.sensorNodes || []).map((node) => node.node_id).join(',');
+  const previousSelected = state.sensorSelected;
+  let nodeListChanged = false;
   try {
     const nodeData = await apiGet('/api/sensor-nodes', { signal });
     const list = buildSensorCards(Array.isArray(nodeData) ? nodeData : []);
@@ -1306,6 +1348,12 @@ async function loadSensors({ signal, manual = false } = {}) {
     state.sensorLatest = nextLatest;
     state.sensorErrors = nextErrors;
     state.lastActivityByNode = nextActivity;
+    if (list.length && !list.some((node) => node.node_id === state.sensorSelected)) {
+      state.sensorSelected = (list.find((node) => node.kind === 'env') || list[0]).node_id;
+      if (state.page === 'env') loadSensorSeries();
+    }
+    nodeListChanged =
+      previousIds !== list.map((node) => node.node_id).join(',') || previousSelected !== state.sensorSelected;
     if (weightSignal) {
       const weightResult = results[list.length];
       if (weightResult.status === 'fulfilled') {
@@ -1330,6 +1378,7 @@ async function loadSensors({ signal, manual = false } = {}) {
   } finally {
     if (manual) state.sensorRefreshing = false;
     updateSensorDom();
+    if (nodeListChanged && state.page === 'env') rerenderSensorHistory();
   }
 }
 
@@ -1442,10 +1491,13 @@ async function loadEnvSeries() {
   state.envWeightSeriesError = '';
   if (state.page === 'env') renderPage();
   try {
+    const envId = envNodeId();
     const [envResult, weightResult] = await Promise.allSettled([
-      apiGet(`/api/telemetry/series?node_id=env-01&hours=${encodeURIComponent(hours)}`, {
-        signal: controller.signal
-      }),
+      envId
+        ? apiGet(`/api/telemetry/series?node_id=${encodeURIComponent(envId)}&hours=${encodeURIComponent(hours)}`, {
+            signal: controller.signal
+          })
+        : Promise.resolve([]),
       apiGet(`/api/telemetry/series?node_id=bowls-01&hours=${encodeURIComponent(hours)}`, {
         signal: controller.signal
       })
@@ -1618,9 +1670,9 @@ renderers.live = () => {
     </div>`;
   }
   const placeholder = !cams.length
-    ? { title: '还没有摄像头', desc: '后台还没有配置摄像头，请先在设备/后台登记 RTSP 与 HLS 地址，刷新后这里会显示画面。' }
+    ? { title: '还没有摄像头', desc: '请点击右上角「摄像头管理」登记 1 路摄像头；平台只负责登记配置，MediaMTX、心跳脚本与 AI YAML 需按部署说明配置。' }
     : !online
-      ? { title: '摄像头离线', desc: `最后在线 ${CAM.offlineSince}` }
+      ? { title: '摄像头离线', desc: hls ? `已登记 HLS，但未收到心跳；请启动 scripts/camera_heartbeat.py 并检查 MediaMTX。最后在线 ${CAM.offlineSince}` : '后台按心跳判定离线；请先完善 HLS/RTSP 配置并启动心跳脚本。' }
       : !hls
         ? { title: '没有配置 HLS 地址', desc: '摄像头记录缺少 hls_url，无法播放实时画面；请检查 MediaMTX 链路。' }
         : null;
@@ -1751,7 +1803,7 @@ const replayBody = (hideToday = false) => {
   const maxAct = Math.max(4, ...trend7.map(t => t.act));
   return `
     ${hideToday ? '' : `<div class="row-between wrap" style="margin-bottom:12px">
-      <div class="tabs">${CAM_TABS().map(c => `<button class="${state.replayCam === c.id ? 'active' : ''}" data-action="replay-cam" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>
+      ${CAM_TABS().length > 1 ? `<div class="tabs">${CAM_TABS().map(c => `<button class="${state.replayCam === c.id ? 'active' : ''}" data-action="replay-cam" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>` : '<span class="faint" style="font-size:12px">单路摄像头回放</span>'}
       <span class="faint" style="font-size:12px">回放画面取 ${esc(CAM.name)} 的录像分段${camFilter ? `，事件只看 ${esc(camFilter)}` : ''}</span>
     </div>`}
     <div class="day-bar">
@@ -2216,6 +2268,36 @@ renderers.alerts = () => {
       ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
       ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
     </section>
+
+    <section class="card card-focus" style="margin-top:26px">
+      <div class="section-head" style="margin-bottom:14px"><div><h3>ROI 配置</h3><div class="sub">当前摄像头：${esc(CAM.name || CAM.id || '未配置')} · 预览按摄像头原图 640×480（4:3）铺满；0–1 归一化坐标与 AI 同一口径，保存后 PUT /api/settings/roi 并推给 pet/ai/{camera}/config/roi</div></div><button class="btn btn-ghost btn-sm" data-action="save-roi">${I.check} 保存 ROI</button></div>
+      ${(state.cameras || []).length > 1 ? `<div class="tabs" style="margin-bottom:12px">${state.cameras.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
+      <div class="roi-preview" id="roiPreview">
+        ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
+        ${[['feeder', '食盆区域'], ['water', '水盆区域']].map(([k, label]) => `<span class="roi-box" data-roi="${k}" style="left:${state.roi[k].x}%;top:${state.roi[k].y}%;width:${state.roi[k].w}%;height:${state.roi[k].h}%"><span>${label}</span></span>`).join('')}
+        ${(state.roi.forbid || []).map((b, idx) => `<span class="roi-box forbid" data-roi="forbid-${idx}" style="left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%"><span>禁区 ${idx + 1}</span></span>`).join('')}
+      </div>
+      <div class="roi-grid" style="margin-top:16px">
+        ${[['feeder', '食盆区域'], ['water', '水盆区域']].map(([k, label]) => `<div>
+          <div class="faint" style="font-size:11px;margin-bottom:6px">${label}</div>
+          <div class="th-inline" style="gap:6px">
+            <input class="num-input roi-input" data-box="${k}" data-pos="x" type="number" step="0.1" value="${state.roi[k].x}" min="0" max="100" /><span class="faint" style="font-size:11px">%x</span>
+            <input class="num-input roi-input" data-box="${k}" data-pos="y" type="number" step="0.1" value="${state.roi[k].y}" min="0" max="100" /><span class="faint" style="font-size:11px">%y</span>
+          </div>
+          <div class="th-inline" style="gap:6px;margin-top:6px">
+            <input class="num-input roi-input" data-box="${k}" data-pos="w" type="number" step="0.1" value="${state.roi[k].w}" min="4" max="100" /><span class="faint" style="font-size:11px">宽</span>
+            <input class="num-input roi-input" data-box="${k}" data-pos="h" type="number" step="0.1" value="${state.roi[k].h}" min="4" max="100" /><span class="faint" style="font-size:11px">高</span>
+          </div>
+        </div>`).join('')}
+      </div>
+      <div class="section-head" style="margin-top:18px;margin-bottom:8px"><div><h3 style="font-size:14px">禁入区域</h3><div class="sub">猫进入这些区域会生成 zone_intrusion 事件与告警</div></div><button class="link-btn" data-action="add-forbid">${I.plus} 添加禁区</button></div>
+      ${(state.roi.forbid || []).map((b, idx) => `<div class="row wrap" style="gap:6px;align-items:center;margin-bottom:6px">
+        <span class="faint" style="font-size:11px;flex:0 0 42px">禁区 ${idx + 1}</span>
+        ${['x', 'y', 'w', 'h'].map(pos => `<input class="num-input roi-input" data-box="forbid" data-idx="${idx}" data-pos="${pos}" type="number" step="0.1" value="${b[pos]}" min="0" max="100" style="width:58px" title="${pos}" />`).join('')}
+        <button class="link-btn" data-action="del-forbid" data-idx="${idx}" style="color:#C04C5D;margin-left:4px">删除</button>
+      </div>`).join('') || '<div class="faint" style="font-size:11.5px">还没有禁区（可选）</div>'}
+      <p class="faint" style="font-size:11.5px;margin:14px 0 0">食盆区、水盆区用来判断「有没有猫在吃 / 在喝」；画面其余区域一并检测，用于识别猫的位置和活动。判定锚点取猫框底边中点（bottom_center），和 AI 的 zones 口径一致；可在监控页顶部切换已配置摄像头。</p>
+    </section>
   </div>`;
 };
 
@@ -2254,7 +2336,8 @@ renderers.cats = () => {
                 const name = String(path).split('/').pop();
                 return `<div class="ref-thumb-item" title="${esc(name)}">${url ? `<img src="${url}" alt="参考图 ${i + 1}" />` : catAvatar(c.id)}<button class="ref-del" data-action="del-ref" data-id="${c.id}" data-file="${esc(name)}" title="删除这张参考图" aria-label="删除参考图 ${i + 1}">×</button></div>`;
               }).join('')}</div>`
-            : ''}
+            : '<div class="faint" style="font-size:12px">还没有参考图，点右上角上传</div>'}
+          <div class="faint" style="font-size:11.5px;margin-top:10px">参考图仅用于档案展示与后续扩展，第一版不做个体身份识别。</div>
         </div>
       </section>
 
@@ -2271,8 +2354,9 @@ function envNoticeHtml() {
   if (isMockMode()) return '';
   const errs = [];
   if (state.sensorError) errs.push(state.sensorError);
-  if (state.sensorErrors['env-01']) errs.push(`env-01：${state.sensorErrors['env-01']}`);
-  if (state.sensorErrors['smoke-01']) errs.push(`smoke-01：${state.sensorErrors['smoke-01']}`);
+  Object.entries(state.sensorErrors || {}).forEach(([nodeId, message]) => {
+    if (message) errs.push(`${nodeId}：${message}`);
+  });
   if (state.envWeightError) errs.push(`bowls-01（模拟称重）：${state.envWeightError}`);
   if (!errs.length) return '';
   return `<div class="sensor-error-banner"><strong>数据加载失败</strong><span>${esc(errs.join('；'))}（保留上次有效数据，不是实时数据）</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
@@ -2965,16 +3049,8 @@ async function loadBackend() {
       ? `${state.devices.filter(d => d.online).length}/${state.devices.length} 台在线`
       : '未接入设备';
 
-    /* ROI 用后端存的值（contracts 里是 0–1 归一化坐标，界面按百分比显示） */
-    try {
-      const roi = await apiGet('/api/settings/roi?camera_id=' + encodeURIComponent(CAM.id));
-      const z = (roi && roi.zones) || {};
-      state.roi.feeder = normToPct(z.food) || state.roi.feeder;
-      state.roi.water = normToPct(z.water) || state.roi.water;
-      state.roi.forbid = Array.isArray(z.forbidden)
-        ? z.forbidden.map(normToPct).filter(Boolean)
-        : [];
-    } catch (e) { /* 没存过 ROI 就沿用默认比例，只是预览框 */ }
+    /* ROI 按当前摄像头隔离读取：先重置默认值，再覆盖后端已存配置 */
+    await loadRoiForCurrentCamera();
 
     backendLoaded = true;
     markDataState('');
@@ -3143,11 +3219,11 @@ function cameraFormModal(cam) {
 function sensorFormModal(node) {
   const editing = !!node;
   const v = node || {};
-  openModal(`<h3>${editing ? '编辑传感器节点' : '添加传感器节点'}</h3><p class="modal-sub">node_id 要与固件配置一致（例如 env-01 / pir-01 / smoke-01 / bowls-01）；创建后不可修改 node_id。</p>
-    <div class="field"><label>节点 ID（字母/数字/下划线/横线）</label><input id="sensorNodeId" value="${esc(v.node_id || '')}" ${editing ? 'disabled' : ''} placeholder="例如：env-01" /></div>
+  openModal(`<h3>${editing ? '编辑传感器节点' : '添加传感器节点'}</h3><p class="modal-sub">node_id 必须以 env- / pir- / smoke- 开头并与固件一致（如 env-01、smoke-02）；创建后不可修改 node_id。</p>
+    <div class="field"><label>节点 ID（env-* / pir-* / smoke-*）</label><input id="sensorNodeId" value="${esc(v.node_id || '')}" ${editing ? 'disabled' : ''} placeholder="例如：env-02" /></div>
     <div class="field"><label>名称</label><input id="sensorName" value="${esc(v.name || '')}" placeholder="例如：环境监测节点" /></div>
     <div class="field"><label>位置</label><input id="sensorLocation" value="${esc(v.location || '')}" placeholder="例如：客厅" /></div>
-    <p class="field-hint">节点创建后初始为离线，收到第一条 MQTT 遥测后自动上线；遥测字段需符合当前节点类型契约。</p>
+    <p class="field-hint">节点创建后初始为离线，收到第一条 MQTT 遥测（pet/sensor/&lt;node_id&gt;/telemetry）后自动上线；遥测字段按前缀类型隔离。称重模拟节点 bowls-01 由系统预置，不在这里新增。</p>
     <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-sensor" data-edit="${editing ? '1' : '0'}" data-id="${esc(v.node_id || '')}">保存</button></div>`);
 }
 
@@ -3186,11 +3262,13 @@ const actions = {
       updateSensorDom();
     }
   },
-  'cam-select': el => {
+  'cam-select': async el => {
     const cam = (state.cameras || []).find(c => c.id === el.dataset.id);
     if (!cam) return;
     applyCamera(cam);
     state.liveError = '';
+    resetRoi();
+    await loadRoiForCurrentCamera();
     renderPage();
   },
   'manage-cameras': () => {
@@ -3229,6 +3307,7 @@ const actions = {
     const id = el.dataset.id || '';
     const cam = id ? (state.cameras || []).find(c => c.id === id) : null;
     if (id && !cam) { toast('摄像头已不存在，请刷新后重试', '📷'); return; }
+    if (!id && (state.cameras || []).length) { toast('初版仅支持 1 路摄像头，请编辑现有摄像头', '📷'); return; }
     cameraFormModal(cam);
   },
   'save-camera': async el => {
@@ -3282,6 +3361,7 @@ const actions = {
   'save-sensor': async el => {
     const editing = el.dataset.edit === '1';
     const nodeId = editing ? (el.dataset.id || '') : ($('#sensorNodeId')?.value || '').trim();
+    if (!editing && !isSupportedSensorNodeId(nodeId)) { toast('节点 ID 必须以 env- / pir- / smoke- 开头，例如 env-02', '📡'); return; }
     if (!/^[A-Za-z0-9_-]+$/.test(nodeId)) { toast('节点 ID 只能包含字母、数字、下划线、横线', '📡'); return; }
     const payload = {
       name: ($('#sensorName')?.value || '').trim() || null,
@@ -4717,4 +4797,3 @@ export function teardownConsole() {
   if (sensorChart) { sensorChart.dispose(); sensorChart = null; }
   if (envChart) { envChart.dispose(); envChart = null; }
 }
-
