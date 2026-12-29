@@ -546,3 +546,62 @@ bash deploy/portable/pi/purrwatch-ctl.sh stop
 
 - 不启用开机自启；不安装/不修改旧 `purrwatch-visual.service`；不覆盖旧 launcher/旧 P1 scope 目录/模型/虚拟环境。
 - 如目标目录已存在、SHA256 失败或任何预检失败，命令会停止，不覆盖。等待用户确认后再执行上传/解压/启动。
+
+
+## 12. Windows 录像依赖补充（install/diagnose）与真实摄像头测试记录（2026-12-29）
+
+### 12.1 本轮范围与边界
+
+本轮仅针对真实树莓派录像测试暴露的 Windows 缺失依赖做小范围补充，**不修改** AI 识别核心代码、树莓派 launcher/部署包（`scripts/portable/pi_*`、`deploy/portable/pi/*`、`package.py` 与既有 `.tar.gz` 均未改动/未重打包）、Backend/Frontend 业务逻辑、MQTT/ROI/行为 A/称重融合契约；**不实现新的常驻录像服务**、**不默认启动录像**；不修改 MediaMTX 配置；未 push、未创建 PR。
+
+### 12.2 修改文件与实现
+
+| 文件 | 修改内容 |
+|---|---|
+| `deploy/portable/windows/install.ps1` | 新增 `-WithRecording`（可选开关）与可选 `-RecordingPython`/`PURRWATCH_RECORDING_PYTHON`；始终检查并复用已有 `ffmpeg`/`ffprobe`（PATH 或 WinGet 用户包目录）和实际执行录像脚本 Python 的 `httpx`，已存在时不重复安装；基础部署模式缺少录像依赖仅 `Write-Warn2` 警告、不计失败；`-WithRecording` 时缺失 FFmpeg/ffprobe 才执行 `winget install --id Gyan.FFmpeg -e --scope user ...`，若当前为管理员上下文则拒绝执行 `--scope user` 并提示改用普通（非管理员）PowerShell 或手动安装；安装后明确提示关闭并重新打开 PowerShell（或注销/重新登录）刷新 PATH；`httpx` 仅在其缺失时安装到实际执行录像脚本的 Python 环境并打印解释器路径；不启动录像 |
+| `deploy/portable/windows/diagnose.ps1` | 新增 `-WithRecording` 开关，映射为 `portable_cli.py diagnose --require-recording` |
+| `scripts/portable/diagnostics.py` | `DiagnosticContext` 新增 `require_recording`；新增 `find_ffmpeg_tool`、`check_recording_tools`、`check_recording_httpx`、`check_recording_storage`、`check_recording_dependencies`（类别 `recording`）：检查 FFmpeg/ffprobe（PATH + WinGet 目录兜底，并提示 PATH 刷新）、`httpx`（当前诊断/录像 Python 环境并显示解释器路径）、录像存储目录可写性（`PURRWATCH_STORAGE_DIR` 或 `storage/recordings`，临时探针写入后删除）；Windows 诊断默认缺依赖/目录不可写为 `warn`，`--require-recording` 时为 `fail`；Pi 侧该检查为 `na` |
+| `scripts/portable_cli.py` | `diagnose` 新增 `--require-recording`（兼容别名 `--with-recording`），传入 `DiagnosticContext.require_recording` |
+| `scripts/tests/test_portable_deploy.py` | 新增 `test_recording_dependency_diagnostics_optional_and_required`（ffmpeg/ffprobe 缺失 warn/fail、已有 pass、WinGet 目录兜底、httpx 缺失 warn/fail/存在 pass、存储目录可写/pass、路径被文件占用 warn/fail、环境变量目录解析、三项聚合）；新增 `test_windows_recording_dependency_scripts_are_opt_in`（PS 脚本可选开关/复用逻辑/管理员冲突提示/PATH 刷新提示/`--scope user`/`start.ps1` 不启动录像、CLI `--require-recording` 上下文） |
+| `docs/P1_1_PORTABLE_DEPLOYMENT.md` | 第 3 节补充 `-WithRecording` 安装行为、复用与 PATH 刷新/管理员上下文说明；第 7 节补充录像依赖/存储可写性诊断及 warn/fail 口径；第 10 节补充故障排查项；新增第 13 节“Windows 手动录像测试流程”（实际 Backend 端口默认 8001、`media_pipeline.py` 命令、仅录制结束后登记、不声称自动连续录像）与真实摄像头测试记录 |
+
+未修改文件/范围：`ai-service/app/*`、`scripts/portable/pi_launcher.py`、`scripts/portable/pi_worker.py`、`deploy/portable/pi/*`、`scripts/portable/package.py`、已有部署压缩包、`backend/app/*`、`frontend/src/*`、`deploy/mediamtx/mediamtx.yml`、行为 A/ROI/MQTT 模板与契约。
+
+### 12.3 真实摄像头录像测试记录（基于用户实机反馈，如实记录）
+
+- 测试环境：Windows P1.1 部署主机 + 真实树莓派摄像头 RTSP 推流；时间 2026-12-29。
+- 发现 1：Windows 缺少 FFmpeg 和 ffprobe。
+- 发现 2：执行录像脚本的 Python 环境缺少 `httpx`。
+- 已发生结果：安装 FFmpeg 后，现有 `scripts/media_pipeline.py` **成功录制 120 秒真实摄像头视频，生成 2 个 MP4**。
+- 失败项：数据库自动登记因缺少 `httpx` 失败（`POST /api/recordings` 未完成）。
+- 本轮补充后状态：
+  - `install.ps1 -WithRecording` 可检查/复用 FFmpeg、ffprobe 并将缺失的 `httpx` 安装到实际执行录像脚本的 Python 环境；
+  - **尚待 Windows 实机重新验证**：安装 httpx 后重新执行 120 秒手动录像并确认 `--register` 登记成功（`GET /api/recordings` 返回 `available=true`）；本轮开发环境无真实树莓派摄像头推流，未重复执行该实机录像，不虚构登记成功结果；
+  - 当前仅支持**手动录像结束后登记**（`media_pipeline.py record` 退出后批量 `POST /api/recordings`），不支持正式自动连续录像，不默认启动录像。
+
+### 12.4 本轮本地验证结果
+
+- `pytest scripts/tests/test_portable_deploy.py -q`：**31 passed**
+- `pytest scripts/tests -q`：**60 passed**
+- `ruff check .`：**All checks passed**；`ruff format --check .`：**156 files already formatted**
+- PowerShell 脚本解析（`deploy/portable/windows/*.ps1`）：全部通过
+- `portable_cli.py diagnose --help`：已出现 `--require-recording, --with-recording`
+- 未运行真实摄像头/Docker 启动/视频写入/数据库写入；未提交任何录像、数据库、密码或 Token。
+
+### 12.5 验收清单
+
+| 验收项 | 状态 | 证据/说明 |
+|---|---|---|
+| 基础部署模式缺少录像依赖仅提示警告 | 已通过（本地自动化） | `check_recording_tools`/`check_recording_httpx`/`check_recording_storage` 在 `require_recording=False` 下返回 `warn`，不阻断基础部署 |
+| 启用录像模式缺少 FFmpeg/ffprobe/httpx 判定失败 | 已通过（本地自动化） | `require_recording=True` 下返回 `fail`；`diagnose.ps1 -WithRecording` 传 `--require-recording` |
+| 检查并复用已有 FFmpeg、ffprobe、httpx，不重复安装 | 已实现（脚本检查）；实机复测待做 | `install.ps1` 先检测 PATH/WinGet 目录与目标 Python 的 `httpx`，存在则复用不执行安装 |
+| FFmpeg 用户范围安装避免管理员上下文冲突 | 已实现（脚本检查）；实机复测待做 | 管理员上下文拒绝 `winget --scope user` 并提示普通 PowerShell 或手动安装 |
+| 安装后明确提示 PATH 刷新要求 | 已通过（静态检查/脚本实现） | `install.ps1` 提示关闭并重新打开 PowerShell 刷新 PATH；非 PATH 但 WinGet 目录命中时诊断也提示刷新 |
+| httpx 安装到实际执行录像脚本的 Python 环境 | 已实现（脚本检查）；实机复测待做 | 按 `-RecordingPython`/`PURRWATCH_RECORDING_PYTHON`/PATH `python`/`PURRWATCH_PYTHON`/后端 Python 解析并打印解释器路径 |
+| 录像存储目录可写性检查 | 已通过（本地自动化） | 可写目录 `pass`、被文件占用路径在基础模式 `warn`/录像模式 `fail`，探针文件自动清理 |
+| 默认不启动录像、不影响基础部署 | 已通过（静态/回归测试） | `start.ps1` 无 `media_pipeline`/录像启动逻辑；基础部署测试全部通过 |
+| 真实摄像头 120 秒录像生成 2 个 MP4 | 用户实机已通过 | 2026-12-29 用户反馈，现有 `media_pipeline.py` 录制成功 |
+| 真实摄像头录像自动登记 `POST /api/recordings` | 待实机复测 | 上轮因缺少 httpx 失败；本轮补安装能力后按部署指南第 13.3 节复测，不虚构成功 |
+| 更新中文部署文档与验收清单 | 已完成 | `docs/P1_1_PORTABLE_DEPLOYMENT.md` 第 3/7/10/13 节、本报告第 12 节 |
+| 不修改 AI 核心/Pi launcher/部署包/Backend/Frontend/契约 | 已遵守 | 改动仅涉及安装/诊断脚本、CLI 参数、测试与文档；部署包未重打包 |
+| 不提交录像/数据库/密码/Token，未 push/未建 PR | 已遵守 | 未新增二进制/数据/凭据文件；仅在本地 `feat/ai-portable-deployment` 分支改动 |

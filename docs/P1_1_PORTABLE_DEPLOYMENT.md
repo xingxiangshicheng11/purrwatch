@@ -59,6 +59,9 @@
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1
 # 如需要安装/验证桌面 PyTorch AI 依赖（PyTorch 较大，仅在缺少 AI 环境时使用）：
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1 -WithAI
+# 可选：检查/安装录像测试依赖（FFmpeg、ffprobe、httpx；不会启动录像）：
+# 请在普通（非管理员）PowerShell 中运行，FFmpeg 使用 winget 用户范围安装
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1 -WithRecording
 # 已有 AI 环境（如 Conda）时优先复用，不重复安装：
 $env:PURRWATCH_AI_PYTHON = "C:\path\to\existing\python.exe"
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1
@@ -69,6 +72,12 @@ powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1
 - 检查 Node/npm；已有 `frontend/node_modules` 时跳过 `npm ci/install`；
 - 检查 Docker Desktop、Docker Compose 与 Docker daemon 是否就绪（不强制结束其他进程）；
 - 检测/复用已有桌面 AI 环境（`-AiPython`/`PURRWATCH_AI_PYTHON`/当前环境），默认不重复安装 PyTorch，`-WithAI` 才安装 `requirements-heavy.txt`；
+- **可选录像依赖（不默认安装、不启动录像）**：
+  - 始终检查并复用已有 `ffmpeg`、`ffprobe`（PATH 或 WinGet 用户包目录）和实际执行 `scripts\media_pipeline.py` 的 Python 环境中的 `httpx`；已存在时不重复安装；
+  - 基础部署（不带 `-WithRecording`）缺少上述依赖时仅输出警告，不影响基础部署退出码；
+  - `-WithRecording` 时：缺少 FFmpeg/ffprobe 才通过 `winget install --id Gyan.FFmpeg -e --scope user` 安装；若当前 PowerShell 是管理员上下文，会拒绝执行 `--scope user` 并提示改用普通（非管理员）PowerShell 或手工安装，避免管理员上下文冲突；
+  - FFmpeg 安装完成后会明确提示 **PATH 刷新要求**：关闭并重新打开 PowerShell（或注销/重新登录）后再运行 `install.ps1` / `diagnose.ps1` / `scripts\media_pipeline.py`；
+  - 缺少 `httpx` 且带 `-WithRecording` 时，将 `httpx` 安装到实际执行录像脚本的 Python 环境（`-RecordingPython` > `PURRWATCH_RECORDING_PYTHON` > 普通终端 PATH 的 `python` > `PURRWATCH_PYTHON` > 本次解析的后端 Python），并打印该解释器路径；后续手动录像请使用该解释器或将其加入 PATH/激活对应 `.venv`；
 - 调用 `scripts/portable_cli.py models verify` 校验模型 SHA256，缺失/不一致给出明确提示。
 
 ## 4. 模型部署与校验
@@ -272,13 +281,19 @@ powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start-ai.ps1 `
 ## 7. 一键诊断（Windows 与树莓派）
 
 ```powershell
-# Windows
+# Windows 基础部署诊断（缺少录像依赖仅警告）
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -JsonPath storage\test\windows_diag.json
+# Windows 录像模式诊断（FFmpeg/ffprobe/httpx 缺失或录像存储目录不可写判为失败）
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -WithRecording -JsonPath storage\test\windows_diag.json
+# 等价的 Python CLI 参数：--require-recording（兼容别名 --with-recording）
+# python scripts\portable_cli.py diagnose --platform windows --require-recording
 # 树莓派（含 API 查询时设置 PURRWATCH_TOKEN 或账号/密码环境变量；不打印凭据）
 bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http://<windows-ip>:8001 --json storage/test/pi_diag.json
 ```
 
 诊断项包括：Python 版本/依赖、模型文件与 SHA256、YAML/local.json 配置有效性（行为 A/身份关闭检查）、IP 解析/网络连接、MQTT Broker（真实 MQTT CONNECT/CONNACK）、RTSP 服务（真实 RTSP OPTIONS）、HLS 播放列表、Backend `/health`、Frontend、端口监听、摄像头/AI/心跳（登录态 API，未提供 Token 时标为不适用）、systemd 用户服务、LCD（无屏/无 `/proc/fb` 标为不适用）、树莓派温度/内存/`vcgencmd get_throttled`。每项输出 `通过/警告/失败/不适用`，不会仅凭进程存在判定服务正常；输出前统一脱敏 URL 凭据、密码、Token。
+- **Windows 录像依赖检查（可选）**：`录像依赖 FFmpeg/ffprobe`、`录像登记依赖 httpx`（检查当前执行诊断的 Python 环境并显示解释器路径）、`录像存储目录可写性`（`PURRWATCH_STORAGE_DIR` 或仓库 `storage/recordings`，用临时探针文件验证可写后删除）。
+- 基础部署模式（不带 `-WithRecording`/`--require-recording`）缺少上述录像依赖或目录不可写时仅标记 **警告**，不阻断基础部署；启用录像模式时上述任一项不满足标记 **失败**，诊断退出码非 0。
 
 ## 8. 更换组员电脑时的配置流程
 
@@ -310,6 +325,9 @@ bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http:
 | 端口被占用 | `diagnose.ps1`/`start.ps1` 会列出占用端口；修改 `-MqttPort/-BackendPort/-FrontendPort/-RtspPort/-HlsPort` 或 `.env`，不要杀无关进程 |
 | 模型缺失/SHA256 不一致 | 设置 `PURRWATCH_DESKTOP_WEIGHTS`/`PURRWATCH_PI_MODEL_DIR` 指向真实模型，或放到候选目录；`models verify` 查看期望/实际 SHA256 |
 | 桌面 AI 找不到 torch/ultralytics | 复用已有 Conda/venv 并设置 `PURRWATCH_AI_PYTHON`，或 `install.ps1 -WithAI`；`diagnose.ps1` 查看桌面 AI 依赖项 |
+| Windows 缺少 FFmpeg/ffprobe 导致录像失败 | 在普通（非管理员）PowerShell 运行 `install.ps1 -WithRecording`（复用已有安装，不重复装；winget 用户范围安装）；安装后按提示关闭并重开 PowerShell 刷新 PATH，再跑 `diagnose.ps1 -WithRecording` |
+| 录像自动登记失败提示 No module named httpx | 运行 `install.ps1 -WithRecording` 将 `httpx` 安装到实际执行录像脚本的 Python 环境（脚本会打印解释器路径），或执行 `"<该 python>" -m pip install httpx`；不要装到无关环境；诊断用 `diagnose.ps1 -WithRecording` |
+| 录像存储目录不可写 | 检查部署根目录 `storage/` 与 Docker Backend 的 `../storage:/app/storage` 挂载是否为同一目录及当前用户权限；设置 `PURRWATCH_STORAGE_DIR` 时需与 Backend 一致 |
 | Frontend 401/500/无法访问 | 检查 `http://<host>:<FrontendPort>/` 与 Backend `/health`；检查 CORS/HLS 基址环境变量 |
 | HLS 404/无画面 | MediaMTX 正常但暂无推流：启动树莓派摄像头/FFmpeg 推流或使用测试流；检查 `PURRWATCH_MEDIA_HLS_BASE`/HLS 端口 |
 | MQTT 连接失败 | 检查 Mosquitto 容器/端口、`PURRWATCH_MQTT_HOST/PORT/USERNAME/PASSWORD`；诊断使用真实 MQTT CONNECT 校验 |
@@ -457,3 +475,79 @@ bash deploy/portable/pi/purrwatch-ctl.sh start
 
 - 退出/回滚：`bash deploy/portable/pi/purrwatch-ctl.sh stop` 停止新服务拥有的 camera/ffmpeg/AI 子进程并清理 pid/进度文件；旧 `~/purrwatch-launcher` 与旧 `purrwatch-visual.service` 未被修改，旧服务保持 inactive/disabled，可按原方式回滚启动；如需回滚旧版：先停新 launcher，再按旧方式 `~/purrwatch-launcher/start_purrwatch.sh`（旧服务当前未启用自启，需手动启动）。
 - systemd 独立用户级服务（**本轮不安装/不启用，需再次确认**）：按第 5.4 节复制模板到 `~/.config/systemd/user/purrwatch-portable.service`，将 `__REPO_ROOT__` 替换为 `/home/jizhi/purrwatch_p1_1_deployment`；`Linger=yes` 已满足 SSH 退出后运行；启用开机自启 `systemctl --user enable purrwatch-portable.service` 需用户另行确认。
+
+
+## 13. Windows 手动录像测试流程（使用现有 scripts/media_pipeline.py）
+
+> 当前仅支持**手动运行现有 `scripts/media_pipeline.py record`，在录制结束后批量登记**到 `POST /api/recordings`；**不支持/不声称已支持正式自动连续录像**，不实现新的常驻录像服务，**不默认启动任何录像进程**。AI 识别核心、树莓派 launcher/部署包、Backend/Frontend 业务逻辑、MQTT/ROI/行为 A 契约均未改变。
+
+### 13.1 前置依赖与诊断
+
+1. 安装/复用录像依赖（普通非管理员 PowerShell；已安装的 FFmpeg/ffprobe/httpx 会复用，不重复安装）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1 -WithRecording
+# 若本次新安装了 FFmpeg：按脚本提示关闭并重新打开 PowerShell 刷新 PATH 后再继续
+```
+
+2. 录像模式诊断（缺少 FFmpeg/ffprobe/httpx 或录像目录不可写会判失败）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -WithRecording
+```
+
+基础部署诊断 `diagnose.ps1`（不带 `-WithRecording`）在缺少录像依赖时只输出警告，不影响 P1.1 基础部署。`install.ps1` 会打印实际执行录像脚本的 Python 路径，后续命令请使用该解释器（或把该环境加入 PATH/激活对应 `.venv`）。
+
+### 13.2 实际 Backend 端口（由 P1.1 配置解析，当前默认 8001）
+
+- P1.1 便携 Compose 默认 Backend 端口为 **8001**（与树莓派旧 `local.json` 的 `api_port=8001` 对齐）；若通过 `-BackendPort`、`PURRWATCH_BACKEND_PORT` 或 `.env` 修改，以实际解析结果为准。
+- 查看当前解析端口（只读）：
+
+```powershell
+python scripts\portable_cli.py compose --root . --json storage\test\compose.json
+Get-Content storage\test\compose.json
+# 或直接查看 start.ps1 / diagnose.ps1 输出的 Backend 端口
+```
+
+- 下方的 `--api-base http://127.0.0.1:8001` 需替换为实际解析到的 Backend 端口；不要使用团队 Compose 未覆盖时的 8000 替代端口。
+
+### 13.3 手动录像测试命令（真实树莓派摄像头推流链路）
+
+前提：P1.1 Windows 部署已运行（MediaMTX RTSP 8554、Backend 实际端口、本地 `storage/` 已挂载到 Backend），树莓派摄像头已推流到 MediaMTX 的 `cam_bowls` 路径。
+
+```powershell
+# 1) 取登录 Token（用现有账号；不要回显/提交真实 Token 或密码）
+$login = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8001/api/auth/login" `
+  -ContentType 'application/json' -Body (@{ username = '<用户名>'; password = '<密码>' } | ConvertTo-Json)
+$env:PURRWATCH_TOKEN = $login.access_token
+
+# 2) 手动录制 120 秒（2 个 60 秒分段），结束后才登记到数据库；使用 install.ps1 打印的录像 Python 解释器
+python scripts\media_pipeline.py record `
+  --source rtsp://127.0.0.1:8554/cam_bowls `
+  --camera-id cam_bowls `
+  --segment 60 `
+  --duration 120 `
+  --register `
+  --api-base http://127.0.0.1:8001
+```
+
+- 录制结束（FFmpeg 退出）后脚本才将临时分段改名到 `storage/recordings/cam_bowls/<YYYY-MM-DD>/cam_bowls_<YYYYMMDD_HHMMSS>.mp4`，写入当天 `segments.csv`，并通过 `--register` 调 `POST /api/recordings`；录制进行中不是最终可登记状态，不提供自动重连/常驻守护。
+- 若使用非 PATH 中的录像 Python 解释器，请将命令中的 `python` 替换为 `install.ps1` 打印的完整路径（或改用 `-RecordingPython` 指定）。
+- Token 仅通过环境变量 `PURRWATCH_TOKEN` 传入，脚本不打印 Token；不要把真实 Token、密码、数据库或录像提交 Git。
+
+验收（只读）：
+
+```powershell
+$h = @{ Authorization = "Bearer $env:PURRWATCH_TOKEN" }
+$today = (Get-Date).ToString('yyyy-MM-dd')
+Invoke-RestMethod -Headers $h "http://127.0.0.1:8001/api/recordings?camera_id=cam_bowls&date=$today"
+# 期望分段 available=true、play_url=/api/recordings/{id}/file；再用浏览器/HTTP 验证文件为 video/mp4
+```
+
+- 前端回放当前按既有口径只展示昨天及更早的录像，当天分段可先用上述 API 验证；不要为此修改 Backend/Frontend 业务逻辑。
+
+### 13.4 真实摄像头录像测试结果记录（2026-12-29）
+
+- 用户实机反馈：Windows 初始缺少 FFmpeg 和 ffprobe；录像 Python 环境缺少 `httpx`。
+- 安装 FFmpeg 后，现有 `scripts/media_pipeline.py` 已成功录制真实摄像头 **120 秒**视频，生成 **2 个 MP4**；
+- 数据库自动登记因缺少 `httpx` 失败（`POST /api/recordings` 未完成）；本轮已补充 `install.ps1 -WithRecording` 将 `httpx` 安装到实际执行录像脚本的 Python 环境，并补充录像模式诊断/存储目录可写性检查；**登记成功结果需在 Windows 实机按 13.3 重新录制测试后确认，本文不虚构成功结果**。

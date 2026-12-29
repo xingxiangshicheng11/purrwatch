@@ -16,6 +16,7 @@ param(
     [string]$Config = '',
     [string]$LocalJson = '',
     [switch]$RequireAI,
+    [switch]$WithRecording,
     [string]$JsonPath = ''
 )
 . (Join-Path $PSScriptRoot '_common.ps1')
@@ -39,6 +40,7 @@ if ($ApiBase) { $diagArgs += @('--api-base', $ApiBase) }
 if ($Config) { $diagArgs += @('--config', $Config) }
 if ($LocalJson) { $diagArgs += @('--local-json', $LocalJson) }
 if ($RequireAI) { $diagArgs += '--require-ai' }
+if ($WithRecording) { $diagArgs += '--require-recording' }
 if ($JsonPath) { $diagArgs += @('--json', $JsonPath) }
 Invoke-PurrWatchCli -Root $root -Python $python -CliArgs $diagArgs
 exit $LASTEXITCODE

@@ -329,6 +329,123 @@ def test_diagnostics_summary_and_windows_only_reports_na_on_pi() -> None:
     assert diagnostics.check_systemd_service("x").status in {"pass", "warn", "fail", "na"}
 
 
+def test_recording_dependency_diagnostics_optional_and_required(tmp_path: Path) -> None:
+    base_tools = diagnostics.check_recording_tools(require_recording=False, which=lambda name: None, env={})
+    required_tools = diagnostics.check_recording_tools(require_recording=True, which=lambda name: None, env={})
+    assert base_tools.status == "warn" and required_tools.status == "fail"
+    assert base_tools.category == "recording"
+    assert "ffmpeg" in base_tools.detail and "ffprobe" in base_tools.detail
+    assert "install.ps1 -WithRecording" in base_tools.fix
+    assert "管理员" in base_tools.fix
+
+    present_tools = diagnostics.check_recording_tools(
+        require_recording=True, which=lambda name: f"C:/tools/{name}.exe", env={}
+    )
+    assert present_tools.status == "pass"
+    assert "ffmpeg" in present_tools.detail and "ffprobe" in present_tools.detail
+
+    # WinGet user-scope package fallback (mirrors media_pipeline.py) is recognized even before PATH refresh.
+    local_appdata = tmp_path / "localappdata"
+    pkg_bin = local_appdata / "Microsoft" / "WinGet" / "Packages" / "Gyan.FFmpeg_test" / "ffmpeg-1" / "bin"
+    pkg_bin.mkdir(parents=True)
+    for name in ("ffmpeg.exe", "ffprobe.exe"):
+        (pkg_bin / name).write_bytes(b"stub")
+    winget_tools = diagnostics.check_recording_tools(
+        require_recording=True, which=lambda name: None, env={"LOCALAPPDATA": str(local_appdata)}
+    )
+    assert winget_tools.status == "pass"
+    assert "PATH" in winget_tools.detail
+
+    httpx_missing = diagnostics.check_recording_httpx(
+        require_recording=False, module_present=lambda name: False, python_executable="C:/py/record.exe"
+    )
+    assert httpx_missing.status == "warn" and "C:/py/record.exe" in httpx_missing.detail
+    assert "install.ps1 -WithRecording" in httpx_missing.fix
+    httpx_required = diagnostics.check_recording_httpx(
+        require_recording=True, module_present=lambda name: False, python_executable="C:/py/record.exe"
+    )
+    assert httpx_required.status == "fail"
+    httpx_ok = diagnostics.check_recording_httpx(
+        require_recording=True, module_present=lambda name: name == "httpx", python_executable="C:/py/record.exe"
+    )
+    assert httpx_ok.status == "pass"
+
+    storage_ok = diagnostics.check_recording_storage(tmp_path, require_recording=True, env={})
+    assert storage_ok.status == "pass" and "recordings" in storage_ok.detail
+    assert (tmp_path / "storage" / "recordings").is_dir()
+    assert list((tmp_path / "storage" / "recordings").glob(".purrwatch_write_check_*")) == []
+    custom_storage = tmp_path / "custom_storage"
+    env_result = diagnostics.check_recording_storage(
+        tmp_path, require_recording=True, env={"PURRWATCH_STORAGE_DIR": "custom_storage"}
+    )
+    assert env_result.status == "pass" and str(custom_storage / "recordings") in env_result.detail
+    blocked_root = tmp_path / "blocked"
+    (blocked_root / "storage").mkdir(parents=True)
+    (blocked_root / "storage" / "recordings").write_bytes(b"not-a-dir")
+    blocked_base = diagnostics.check_recording_storage(blocked_root, require_recording=False)
+    blocked_required = diagnostics.check_recording_storage(blocked_root, require_recording=True)
+    assert blocked_base.status == "warn" and blocked_required.status == "fail"
+    assert "storage" in blocked_required.fix
+
+    all_results = diagnostics.check_recording_dependencies(
+        tmp_path,
+        require_recording=True,
+        env={},
+        which=lambda name: f"C:/tools/{name}.exe",
+        module_present=lambda name: True,
+    )
+    assert len(all_results) == 3
+    assert [item.category for item in all_results] == ["recording"] * 3
+    assert all(item.status == "pass" for item in all_results)
+    assert diagnostics.format_diagnostics_text(all_results)
+
+
+def test_windows_recording_dependency_scripts_are_opt_in() -> None:
+    import scripts.portable_cli as portable_cli
+
+    install = (ROOT / "deploy" / "portable" / "windows" / "install.ps1").read_text(encoding="utf-8-sig")
+    diagnose = (ROOT / "deploy" / "portable" / "windows" / "diagnose.ps1").read_text(encoding="utf-8-sig")
+    start = (ROOT / "deploy" / "portable" / "windows" / "start.ps1").read_text(encoding="utf-8-sig")
+    assert "[switch]$WithRecording" in install
+    assert "[switch]$WithRecording" in diagnose
+    assert "'--require-recording'" in diagnose
+    assert all(token in install for token in ("ffmpeg", "ffprobe", "httpx"))
+    assert "--scope user" in install and "--id Gyan.FFmpeg" in install
+    assert "IsInRole" in install and "管理员" in install
+    assert "PATH 刷新要求" in install and "重新打开" in install
+    assert "scripts\\media_pipeline.py" in install
+    assert "elseif (-not $WithRecording)" in install
+    assert "media_pipeline" not in start and "recording" not in start.lower()
+
+    args = SimpleNamespace(
+        root=str(ROOT),
+        platform="windows",
+        host="127.0.0.1",
+        mqtt_host="",
+        mqtt_port=1883,
+        backend_url="",
+        frontend_url="",
+        rtsp_host="",
+        rtsp_port=8554,
+        hls_url="",
+        backend_port=8001,
+        frontend_port=8080,
+        hls_port=8888,
+        api_base="",
+        camera_id="cam_bowls",
+        config=None,
+        local_json=None,
+        framebuffer="/dev/fb0",
+        service_name="purrwatch-portable.service",
+        timeout=3.0,
+        require_ai=False,
+        require_recording=True,
+    )
+    ctx = portable_cli._build_context(args)
+    assert ctx.require_recording is True
+    assert ctx.backend_port == 8001
+
+
 def test_compose_defaults_and_precedence_preserve_team_compose(tmp_path: Path) -> None:
     defaults = compose.resolve_compose_settings(cli={}, env={}, dotenv={}, root=ROOT)
     assert defaults.compose_env() == {

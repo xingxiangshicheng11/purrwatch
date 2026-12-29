@@ -59,6 +59,7 @@ def _build_context(args: argparse.Namespace) -> DiagnosticContext:
         service_name=args.service_name,
         timeout=args.timeout,
         require_ai=args.require_ai,
+        require_recording=args.require_recording,
     )
 
 
@@ -97,6 +98,13 @@ def main(argv: list[str] | None = None) -> int:
     p_diag.add_argument("--service-name", default="purrwatch-portable.service")
     p_diag.add_argument("--timeout", type=float, default=3.0)
     p_diag.add_argument("--require-ai", action="store_true")
+    p_diag.add_argument(
+        "--require-recording",
+        "--with-recording",
+        dest="require_recording",
+        action="store_true",
+        help="启用录像模式：FFmpeg/ffprobe/httpx 缺失或录像目录不可写时判定失败（默认仅警告）",
+    )
     p_diag.add_argument("--json", dest="json_path", default="")
 
     p_compose = sub.add_parser("compose", help="解析 Docker Compose 参数 / 端口检查")

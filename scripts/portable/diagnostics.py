@@ -73,6 +73,7 @@ class DiagnosticContext:
     service_name: str = "purrwatch-portable.service"
     timeout: float = 3.0
     require_ai: bool = False
+    require_recording: bool = False
 
     def resolved_platform(self) -> str:
         if self.platform in {"windows", "pi"}:
@@ -190,6 +191,176 @@ def _module_present(name: str) -> bool:
         return importlib.util.find_spec(name) is not None
     except (ImportError, ValueError):
         return False
+
+
+RECORDING_TOOLS = ("ffmpeg", "ffprobe")
+
+
+def find_ffmpeg_tool(
+    name: str,
+    *,
+    which: Callable[[str], str | None] = shutil.which,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """Locate ffmpeg/ffprobe: PATH first, then WinGet user-scope package dir.
+
+    The WinGet fallback mirrors scripts/media_pipeline.py so diagnostics match the
+    environment that actually runs the recording script after a user-scope install.
+    """
+    found = which(name)
+    if found:
+        return found
+    env_map = os.environ if env is None else env
+    local = str(env_map.get("LOCALAPPDATA") or "")
+    if local:
+        packages = Path(local) / "Microsoft" / "WinGet" / "Packages"
+        for candidate in sorted(packages.glob(f"Gyan.FFmpeg_*/ffmpeg-*/bin/{name}.exe")):
+            if candidate.exists():
+                return str(candidate)
+    return None
+
+
+def resolve_recording_storage_dir(root: Path, *, env: Mapping[str, str] | None = None) -> Path:
+    """Resolve the recordings directory using backend-compatible PURRWATCH_STORAGE_DIR."""
+    env_map = os.environ if env is None else env
+    raw = str(env_map.get("PURRWATCH_STORAGE_DIR") or "").strip()
+    storage = Path(root) / "storage"
+    if raw:
+        candidate = Path(raw).expanduser()
+        storage = candidate if candidate.is_absolute() else Path(root) / candidate
+    return storage / "recordings"
+
+
+def check_recording_tools(
+    *,
+    require_recording: bool = False,
+    which: Callable[[str], str | None] = shutil.which,
+    env: Mapping[str, str] | None = None,
+) -> CheckResult:
+    missing: list[str] = []
+    found: list[str] = []
+    not_on_path: list[str] = []
+    for name in RECORDING_TOOLS:
+        on_path = which(name)
+        path = on_path or find_ffmpeg_tool(name, which=lambda _n: None, env=env)
+        if path:
+            found.append(f"{name}={path}")
+            if not on_path:
+                not_on_path.append(name)
+        else:
+            missing.append(name)
+    if not missing:
+        detail = "已安装: " + ", ".join(found)
+        if not_on_path:
+            detail += (
+                f"（{', '.join(not_on_path)} 不在当前 PATH，media_pipeline 走 WinGet 目录兜底；建议重开终端刷新 PATH）"
+            )
+        return CheckResult("录像依赖 FFmpeg/ffprobe", "pass", detail, category="recording")
+    detail = f"缺少: {', '.join(missing)}" + (f"；已找到: {', '.join(found)}" if found else "")
+    fix = (
+        "在普通（非管理员）PowerShell 运行 deploy/portable/windows/install.ps1 -WithRecording，"
+        "安装后关闭并重开终端刷新 PATH；或手动安装 FFmpeg/ffprobe 并加入 PATH"
+    )
+    return CheckResult(
+        "录像依赖 FFmpeg/ffprobe",
+        "fail" if require_recording else "warn",
+        detail,
+        fix,
+        "recording",
+    )
+
+
+def check_recording_httpx(
+    *,
+    require_recording: bool = False,
+    module_present: Callable[[str], bool] | None = None,
+    python_executable: str | None = None,
+) -> CheckResult:
+    present_fn = module_present or _module_present
+    python_path = python_executable or sys.executable
+    try:
+        present = bool(present_fn("httpx"))
+    except Exception:  # noqa: BLE001
+        present = False
+    if present:
+        return CheckResult(
+            "录像登记依赖 httpx",
+            "pass",
+            f"已安装（实际执行录像脚本的 Python: {python_path}）",
+            category="recording",
+        )
+    fix = (
+        "运行 deploy/portable/windows/install.ps1 -WithRecording（将 httpx 安装到该 Python 环境），"
+        f'或执行 "{python_path}" -m pip install httpx'
+    )
+    return CheckResult(
+        "录像登记依赖 httpx",
+        "fail" if require_recording else "warn",
+        f"缺少 httpx（数据库 POST /api/recordings 登记需要；Python: {python_path}）",
+        fix,
+        "recording",
+    )
+
+
+def check_recording_storage(
+    root: Path,
+    *,
+    require_recording: bool = False,
+    env: Mapping[str, str] | None = None,
+    target_dir: str | Path | None = None,
+) -> CheckResult:
+    target = Path(target_dir) if target_dir is not None else resolve_recording_storage_dir(Path(root), env=env)
+    probe: Path | None = None
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        if not target.is_dir():
+            raise OSError("不是目录")
+        probe = target / f".purrwatch_write_check_{os.getpid()}_{time.time_ns()}.tmp"
+        probe.write_bytes(b"ok")
+        probe.unlink()
+        probe = None
+        return CheckResult("录像存储目录可写性", "pass", f"可写: {target}", category="recording")
+    except OSError as exc:
+        return CheckResult(
+            "录像存储目录可写性",
+            "fail" if require_recording else "warn",
+            f"不可写或无法创建: {target} ({exc})",
+            "检查 storage 挂载/目录权限，确保与 Backend 的 PURRWATCH_STORAGE_DIR 为同一本地 storage 目录",
+            "recording",
+        )
+    finally:
+        if probe is not None:
+            try:
+                probe.unlink()
+            except OSError:
+                pass
+
+
+def check_recording_dependencies(
+    root: Path,
+    *,
+    require_recording: bool = False,
+    env: Mapping[str, str] | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    module_present: Callable[[str], bool] | None = None,
+    python_executable: str | None = None,
+    storage_dir: str | Path | None = None,
+) -> list[CheckResult]:
+    """Optional recording dependency checks (warn by default, fail when recording is required)."""
+    return [
+        check_recording_tools(require_recording=require_recording, which=which, env=env),
+        check_recording_httpx(
+            require_recording=require_recording,
+            module_present=module_present,
+            python_executable=python_executable,
+        ),
+        check_recording_storage(
+            root,
+            require_recording=require_recording,
+            env=env,
+            target_dir=storage_dir,
+        ),
+    ]
 
 
 def check_python_environment(platform_name: str, *, require_ai: bool = False) -> list[CheckResult]:
@@ -917,6 +1088,17 @@ def run_platform_diagnostics(ctx: DiagnosticContext) -> list[CheckResult]:
     root = Path(ctx.root)
     results: list[CheckResult] = []
     results.extend(check_python_environment(platform_name, require_ai=ctx.require_ai))
+    if platform_name == "windows":
+        results.extend(check_recording_dependencies(root, require_recording=ctx.require_recording))
+    else:
+        results.append(
+            CheckResult(
+                "录像依赖检查",
+                "na",
+                "录像脚本在 Windows 侧运行；树莓派侧不检查 Windows 录像依赖",
+                category="recording",
+            )
+        )
     results.extend(
         check_models_diagnostics(
             root,
