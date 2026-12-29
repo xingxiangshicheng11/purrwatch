@@ -8,10 +8,10 @@
 |---|---|---|---|
 | Mosquitto | MQTT Broker，真实 BearPi 与后端/模拟器的消息通道 | 1883 | 必需 |
 | backend（FastAPI） | 认证、MQTT 消费、遥测入库、告警/规则、REST API | 8000 | 必需 |
-| frontend（Vite/Vue3） | Console 管理端：登录、三节点监测、实时/回放、事件告警、设备/设置等页面 | 5173（dev，可用 5174）/ 8080（Docker nginx） | 演示必需 |
+| frontend（Vite/Vue3） | Console 管理端：登录/注册、监控（今天/回放）、事件与告警（含阈值/ROI）、猫档案、环境与盆重、设备与授权 | 5173（dev，可用 5174）/ 8080（Docker nginx） | 演示必需 |
 | sensor_sim / virtual_devices / ai_event_sim | 无真实硬件/摄像头时的模拟数据源 | — | 可选 |
 | MediaMTX | RTSP/HLS 推流 | 8554 / 8888 | 可选（无摄像头可不起） |
-| ai-service | 图像推理骨架/demo | 内部调用 | 可选 |
+| ai-service | YOLO 检测/ByteTrack/ROI + 行为 A 规则（桌面 PyTorch / 树莓派 NCNN） | 内部调用 | 可选 |
 
 ## 1. 本机裸跑（推荐）
 
@@ -61,8 +61,9 @@ npm --prefix frontend run dev
 
 - 打开 <http://127.0.0.1:5173>；也可使用 5174：`npm --prefix frontend run dev -- --port 5174`，手机连接同一热点后访问 `http://<笔记本IP>:5174/login`。
 - 前端统一走同源相对地址 `/api`、`/ws`，由 Vite（生产由 Nginx）代理到 `http://127.0.0.1:8000`；页面操作说明见 [docs/frontend-guide.md](../docs/frontend-guide.md)。
-- 默认 `REAL` 真实数据模式：登录后左侧进入「三节点监测」可查看 `env-01`/`pir-01`/`smoke-01` 独立卡片、在线状态与按节点历史；首页每 5 秒 HTTP 轮询，真实 API 失败时显示错误/保留旧数据（STALE），不会静默回退 Mock。
-- 登录页的「离线演示模式（MOCK，只读）」仅在用户主动选择时显示内置样例（页面顶部标识 `MOCK`），写操作不可用，不冒充真实硬件数据。
+- 默认 `REAL` 真实数据模式：登录页支持「登录 / 注册」，注册后自动登录；新账号可添加 1 路摄像头与 `env-*` / `pir-*` / `smoke-*` 传感器节点。左侧页面为首页、监控（今天/回放）、事件与告警（阈值/ROI 在此页）、猫档案、环境与盆重、设备与授权；真实 API 失败时显示错误/保留旧数据（STALE），不会静默回退 Mock。
+- 新增摄像头仅为平台登记，不会自动启动流媒体/AI：需在 MediaMTX 配置对应路径、运行 `scripts/camera_heartbeat.py --camera-id <id>` 保持在线，并在 `ai-service/configs` 配置同 `camera_id` 的 YAML；初版没有单独的摄像头休眠开关（只有 `offline_threshold_s` 离线判定）。
+- 登录页的「离线演示模式（MOCK，只读）」仅在用户主动选择时显示内置样例，写操作不可用，不冒充真实硬件数据。
 - 需要生产构建可执行 `npm --prefix frontend run build`。
 
 **终端 4+：无硬件时的模拟数据（可选）**
@@ -99,9 +100,10 @@ npm --prefix frontend run dev
 |---|---|---|
 | 后端存活 | `Invoke-RestMethod http://127.0.0.1:8000/health` | HTTP 200 / `status=ok` |
 | MQTT 消费 | 真实 BearPi/模拟器发数后查询 `/api/telemetry/latest?node_id=...` | 有对应节点遥测记录 |
-| 三节点列表 | 登录后 `GET /api/sensor-nodes` | 返回当前用户节点、在线状态、最近上报 |
-| 三节点页面 | 浏览器打开前端并登录，进入「三节点监测」 | 三卡片、在线/离线/STALE、按节点历史曲线正常；顶部显示 `REAL` |
-| 离线演示 | 登录页主动进入离线演示 | 顶部显示 `MOCK`，只读，不伪装为真实数据 |
+| 传感器节点列表 | 登录后 `GET /api/sensor-nodes` | 返回当前用户节点、在线状态、最近上报 |
+| 环境与盆重页 | 浏览器打开前端并登录，进入「环境与盆重」 | 环境 KPI、按节点历史曲线、传感器管理入口正常；无数据时给出空态提示 |
+| 监控/回放页 | 登录后进入「监控」，切换今天/回放 | 有 HLS 时显示画面/检测框；回放可看今天及保留期内录像；无流/无文件显示占位 |
+| 离线演示 | 登录页主动进入离线演示 | 页面明确标识 `MOCK`，只读，不伪装为真实数据 |
 | 自动测试 | 见仓库根 `README.md` 的测试命令 | 后端 pytest、前端 test/lint/format/build 通过 |
 
 停止：各终端 `Ctrl+C`；停止 Docker 服务用 `docker compose -f deploy/docker-compose.yml down`（不要删除数据卷/本地 `data/`）。
@@ -217,7 +219,7 @@ docker compose down
 | 后端无法连接 MQTT | MQTT 未启动或地址/开关错误 | 启动 Mosquitto，确认 `PURRWATCH_MQTT_ENABLED=true`、Host/Port 正确 |
 | 真实节点无法连 Broker | 热点隔离、IP 变化、防火墙未放行 1883、Broker 仅监听回环 | 关闭客户端隔离、核对电脑热点 IP 与固件配置、运行 `scripts/net_check.py`、允许 TCP 1883 |
 | 前端 401/500/网络错误 | 未登录/Token 失效/后端不可用 | 重新登录或检查后端 `/health`；真实模式显示错误/旧数据 STALE，不会静默回退 Mock |
-| 前端三节点无数据 | 用户无节点权限/后端未返回节点/节点离线 | 登录 demo 账号检查 `/api/sensor-nodes` 与节点最后上报时间；离线保留旧数据并标记 STALE |
+| 环境页节点无数据 | 用户无节点权限/后端未返回节点/节点离线 | 检查 `/api/sensor-nodes` 与节点最后上报时间；新账号节点 ID 以 `env-`/`pir-`/`smoke-` 开头且未被占用；离线保留旧数据并标记 STALE |
 | 如何进入离线演示 | 后端未启动时用于查看界面样例 | 登录页点击「离线演示模式（MOCK，只读）」，顶部明确显示 MOCK；不要当作真实硬件数据 |
 | 前端历史无数据 | 所选时间范围无遥测 | 切换设备/时间范围或确认节点持续上报；空状态不会伪造数据 |
 | `docker compose` 报找不到配置 | 在仓库根执行且未带 `-f` | 使用 `-f deploy/docker-compose.yml` 或进入 `deploy/` |
@@ -228,7 +230,8 @@ docker compose down
 | 文档 | 内容 |
 |---|---|
 | `README.md` | 项目总览、三节点、快速启动、测试与限制 |
-| `docs/frontend-guide.md` | Console 管理端登录、页面/接口说明、自适应与边界 |
+| `docs/frontend-guide.md` | 当前 Console 管理端登录/注册、页面/接口说明、接入与边界 |
+| `docs/test_report_2026-12-29.md` | 当前 main 回归记录（PR #51/#52 合入后） |
 | `docs/contracts/mqtt_topics.md` | MQTT Topic、遥测字段与 N5/N6 三节点约定 |
 | `docs/contracts/api.md` | 认证、节点、遥测、告警、设备、ROI 等 REST/WebSocket 契约 |
 | `firmware/bearpi-hm-nano2/README.md` | 固件接线、构建、烧录、板级验证与蜂鸣器限制 |

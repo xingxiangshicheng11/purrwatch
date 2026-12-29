@@ -1,8 +1,8 @@
 # PurrWatch
 
-基于嵌入式 AI 的居家猫监测与远程管理系统。当前版本通过三块 BearPi-HM Nano 2 采集真实环境/活动/烟感数据，经 MQTT 进入 FastAPI 后端与 SQLite，前端使用 Vue 3 提供登录认证、三节点真实数据展示、历史曲线、事件告警与设备管理能力。
+基于嵌入式 AI 的居家猫监测与远程管理系统。当前版本通过三块 BearPi-HM Nano 2 采集真实环境/活动/烟感数据，经 MQTT 进入 FastAPI 后端与 SQLite；AI 服务提供 YOLO 猫检测、ByteTrack 跟踪与 ROI 区域事件，前端使用 Vue 3 提供登录/注册、单路摄像头与 ROI 配置、传感器节点管理、实时/回放、事件告警、猫档案与设备管理能力。
 
-> 当前阶段 AI 视觉主要检测并跟踪画面中的“猫”；是否支持多猫个体身份识别取决于 AI 视觉进度。后端提供 `PURRWATCH_AI_IDENTITY_MODE=auto|cat_only`（默认 `auto`）：AI 给出 `identity=confirmed` 且匹配当前用户猫档案时按猫归因，未提供/无法匹配/跨用户时回退未知猫；PIR 只表示人体/热源活动，不代表猫识别。真实称重尚未接入，软件模拟重量不作为真实数据展示。
+> 第一版只检测并跟踪“猫”，不做多猫个体身份识别；猫档案参考图仅用于展示与后续扩展，特征注册接口固定返回 `deferred`。行为 A 下，进食/饮水/水盆倾倒/禁区事件由后端“zone + 重量”融合生成，AI 仅上报 tracking/zone 与后端未覆盖的纯视觉异常；PIR 只表示人体/热源活动，不代表猫识别。真实称重尚未接入，软件模拟重量不作为真实数据展示。
 
 ## 系统架构
 
@@ -18,7 +18,7 @@ BearPi A/B/C（E53-IA1/IS1/SF1）
         ▼
  SQLite（data/purrwatch.db） + Vue 3 管理端（Vite/nginx）
 
-可选：摄像头/MediaMTX → AI 服务（当前为骨架/demo）→ pet/ai/<camera>/...
+可选：摄像头/MediaMTX → AI 服务（YOLO + ByteTrack + ROI，桌面 PyTorch / 树莓派 NCNN）→ pet/ai/<camera>/...
 ```
 
 ## 硬件组成与三节点
@@ -35,12 +35,13 @@ BearPi A/B/C（E53-IA1/IS1/SF1）
 
 ## 主要功能
 
-- 多用户注册/登录与数据隔离（Bearer Token）。
-- 三节点设备列表、在线/离线状态、最近上报时间、最新真实数据与历史曲线（按 `node_id` 独立查询）。
+- 多用户注册/登录与数据隔离（Bearer Token）；登录页支持登录/注册切换、演示账号（`demo / demo123456`）与只读离线 Mock。
+- 三节点设备列表、在线/离线状态、最近上报时间、最新真实数据与历史曲线（按 `node_id` 独立查询）；支持在页面添加/编辑 `env-* / pir-* / smoke-*` 前缀节点。
 - 前端登录页、认证守卫、401 失效处理；默认只展示真实 API 数据（`REAL`），禁止静默回退 Mock。
-- 首页 5 秒 HTTP 轮询刷新；失败保留最后有效数据并标注 `STALE`/非实时，支持自动重试；后端 WebSocket 也会推送 `telemetry` / `sensor_state`（前端仍可用轮询兜底）。
+- 首页与环境页支持实时刷新；后端 WebSocket 推送 `telemetry` / `sensor_state` / 跟踪/告警/设备状态，断线时自动回退轮询兜底；API 失败保留旧数据并标注 `STALE`。
 - 环境监测（温度/湿度/光照）、PIR 活动、SF1 原始 ADC mV 及未标定声明；模拟称重隐藏并标注 `SIMULATED`。
-- 摄像头/事件/告警/猫档案基础信息、设备授权与指令、自动规则、录像分段与事件片段、WebSocket 事件/告警/跟踪（部分页面/能力为骨架或受限，见“当前限制”）。
+- 初版每个账号只支持 1 路摄像头（后端 409 + 前端隐藏新增）；监控页支持摄像头管理、今日实时/回放与事件跳转；ROI 在「事件与告警」页配置并按摄像头隔离，保存后推送 `pet/ai/{camera}/config/roi`。
+- 猫档案支持参考图上传、缩略显示与删除（不做个体身份识别）；事件/告警/设备授权与指令、自动规则、录像分段与事件片段、WebSocket 实时提示。新增摄像头仅完成平台登记，仍需按部署说明配置 MediaMTX、心跳脚本与 AI YAML。
 - MQTT 遥测模拟器、虚拟设备、AI 事件模拟器和协议验证工具，支持无硬件开发演示。
 
 ## 技术栈
@@ -90,8 +91,8 @@ npm --prefix frontend run dev
 
 - 访问：<http://127.0.0.1:5173>（换端口可加 `-- --port 5174`；手机连同一热点后用 `http://<笔记本IP>:5174/login` 访问）。
 - 前端使用 `Console.vue` + `prototype/console.js` 管理端架构，统一通过同源相对地址 `/api`、`/ws` 由 Vite/Nginx 代理到后端；页面操作说明见 [docs/frontend-guide.md](docs/frontend-guide.md)。
-- 默认 `REAL` 真实数据模式：三节点监测页分别请求 `env-01`/`pir-01`/`smoke-01`，显示在线状态、最新数据与按节点历史曲线；真实 API 失败时显示错误/旧数据（STALE），不会静默回退 Mock。
-- 登录页提供用户主动选择的离线演示模式（`MOCK`，只读内置样例），页面顶部明确标识 `MOCK`，仅用于无后端演示，不冒充真实硬件数据。
+- 默认 `REAL` 真实数据模式：登录/注册后可配置自己的摄像头与传感器节点。当前左侧页面为首页、监控、事件与告警、猫档案、环境与盆重、设备与授权；监控页含“今天/回放”，阈值与 ROI 在「事件与告警」页；真实 API 失败时显示错误/旧数据（STALE），不会静默回退 Mock。
+- 登录页支持「登录/注册」切换：注册成功后自动登录；也可使用演示账号或用户主动选择的离线演示模式（`MOCK`，只读内置样例），仅用于无后端演示，不冒充真实硬件数据。
 - 生产静态构建可执行 `npm --prefix frontend run build`；Docker 部署使用 `frontend/Dockerfile` 与 `deploy/nginx/nginx.conf`。
 
 ### 4. 真实 BearPi 三节点联网
@@ -137,13 +138,13 @@ npm --prefix frontend run build
 
 ```text
 backend/      FastAPI 后端、MQTT 消费、SQLite 模型、规则/告警、测试
-frontend/     Vue3 管理端（Console/prototype 架构，含登录、三节点真实数据、历史、事件/设备/设置页面）
+frontend/     Vue3 管理端（Console/prototype 架构：登录/注册、监控、事件与告警（含阈值/ROI）、猫档案、环境与盆重、设备与授权）
 firmware/     bearpi-hm-nano2 当前实际固件（ESP32-S3 遗留骨架已移除）
 deploy/       Mosquitto/MediaMTX/Nginx/Compose 与演示脚本（使用说明见 deploy/README.md）
 docs/         contracts/（契约）、experiments/（N5/N6 报告与截图）、hardware/、datasets/、prototype/
 simulator/    MQTT 传感器/虚拟设备/AI 事件模拟器与测试
 scripts/      提交/PR/数据集检查、FFmpeg 录像与事件片段脚本
-ai-service/   AI 检测/区域工具与 demo（重型推理依赖未安装）
+ai-service/   AI 服务（YOLO 检测、ByteTrack 跟踪、ROI 同步、行为 A 事件规则、桌面/树莓派运行时与测试）
 storage/      运行时录像/片段/快照/参考图目录（已忽略）
 data/         运行时 SQLite 数据库目录（已忽略）
 ```
@@ -153,7 +154,9 @@ data/         运行时 SQLite 数据库目录（已忽略）
 - **实板语义**：PIR 不是猫识别/猫在场检测；SF1 仅为未标定的 MQ-2 原始 ADC mV，后端既有 1500 mV 阈值只是未标定启发式，不代表浓度/标定；禁止将普通 ADC 描述为准确烟雾浓度。
 - **称重**：`food_g`/`water_g` 对三块 BearPi 固定为 null；仅有软件模拟称重（`SIMULATED`），不作为真实重量、不触发真实低重量告警。
 - **蜂鸣器**：仅完成单次约 500ms 发声/自动关闭实板验证；PWM group 限制导致二次启动失败，重复触发与主动中途关闭未验证，不作为完整报警能力。
-- **前端**：Console 架构包含三节点监测页，支持 `ONLINE`/`OFFLINE`/`UNKNOWN`/`STALE`/`REAL`/`MOCK`/`SIMULATED` 区分；真实 API 失败不回退 Mock，离线演示需用户主动选择且只读；Token 存于浏览器 `pw_token`/`pw_user`/`pw_login`（兼容旧键迁移），存在 XSS 风险；生产需配置随机密钥；`frontend/src/mock/data.js` 仅用于明确标识的 `MOCK` 离线演示。
-- **实时性**：遥测通过 5 秒 HTTP 轮询刷新，WebSocket 不推送遥测/节点在线状态；历史仅支持 `hours=1..720`，无任意时间范围/分页。
-- **设备/分支状态**：固件构建依赖 BearPi SDK/VMware 环境；当前功能分支基于旧 `main`，合并前需在授权下同步最新 `origin/main` 并解决冲突；N6-E 最终审查详见 `docs/experiments/n6-e-final-delivery-report.md`。
-- **历史文档**：`docs/experiments/` 下 N5/N6 历史报告保留当时测试环境与数据口径；当前统一术语、集成结果与最终回归以本 README、`docs/contracts/` 和 N6-E/N6-G 报告为准。
+- **前端**：精简控制台页面为首页、监控（今天/回放）、事件与告警（告警列表 + 阈值/ROI）、猫档案、环境与盆重、设备与授权；支持 `ONLINE`/`OFFLINE`/`UNKNOWN`/`STALE`/`REAL`/`MOCK`/`SIMULATED` 区分；真实 API 失败不回退 Mock，离线演示需用户主动选择且只读；Token 存于浏览器 `pw_token`/`pw_user`/`pw_login`（兼容旧键迁移），存在 XSS 风险；生产需配置随机密钥；`frontend/src/mock/data.js` 仅用于明确标识的 `MOCK` 离线演示。
+- **摄像头/ROI**：初版每账号只允许 1 路摄像头（后端 409；demo 种子保留 2 路历史摄像头兼容旧回放/测试）；平台只登记配置，MediaMTX 流、心跳脚本与 AI YAML 需按部署说明单独配置；没有单独的“摄像头休眠时间”开关，仅有 `offline_threshold_s` 设备/摄像头心跳离线判定。
+- **传感器/称重**：传感器 `node_id` 全局唯一，新账号需使用未被占用的 `env-*` / `pir-*` / `smoke-*` 前缀 ID（如 `env-02`）；`bowls-01` 为系统预置的模拟称重节点，不作为真实硬件数据。
+- **实时性/历史**：WebSocket 推送遥测/节点状态/告警/跟踪，断线自动退回 HTTP 轮询；历史查询支持小时范围（前端 1/6/24/72 小时及环境 24h/7d/30d），不提供任意时间范围/分页。
+- **设备/分支状态**：固件构建依赖 BearPi SDK/VMware 环境；当前 `main` 已合入 PR #52（注册/单路摄像头/ROI/传感器接入闭环）与 PR #51（前端原型精简界面）；本轮回归见 `docs/test_report_2026-12-29.md`。
+- **历史文档**：`docs/experiments/` 下 N5/N6 历史报告保留当时测试环境与数据口径；`docs/test_report_2026-12-25.md` 为历史基线，最新回归与当前 UI 说明以 `docs/frontend-guide.md`、`docs/test_report_2026-12-29.md` 为准。
