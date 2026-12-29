@@ -2194,7 +2194,7 @@ renderers.alerts = () => {
     </section>
 
     <section style="margin-top:26px">
-      <div class="section-head"><div><h3>其它</h3><div class="sub">烟雾按 MQ-2 原始 ADC 电压判定，未标定、不代表烟雾浓度；≥ 此值生成严重告警</div></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
+      <div class="section-head"><div><h3>其它</h3></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
       ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
       ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
     </section>
@@ -3388,7 +3388,7 @@ const actions = {
 ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.length ? ' · 跟踪 ID ' + e.trackIds.join(' / ') : ''}</strong></div>` : ''}
         <div><span>事件片段</span><strong>${esc(e.clip || '无')}</strong></div>
       </div>
-      <p class="detail-desc">${esc(e.desc)}</p>
+      ${e.desc && e.type !== '异常' ? `<p class="detail-desc">${esc(e.desc)}</p>` : ''}
       <div class="modal-actions">
         <button class="btn btn-ghost" data-action="close-modal">关闭</button>
         ${e.clip && e.clipPath ? `<button class="btn btn-ghost" data-action="event-clip" data-id="${e.id}">播放事件片段</button>` : ''}
@@ -3812,7 +3812,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       ['pet_feeder', '智能出粮器', '🍚', '手动出粮 15 g'],
       ['water_fountain', '智能饮水机', '💧', '切换流动模式']
     ];
-    openModal(`<h3>添加设备</h3><p class="modal-sub">只登记设备与授权，不改变物理连接；同一类设备可以加多台。</p>
+    openModal(`<h3>添加设备</h3>
       <div class="field"><label>设备类型</label><select id="newDevType">${opts.map(o => `<option value="${o[0]}">${o[1]}</option>`).join('')}</select></div>
       <div class="field"><label>名称</label><input id="newDevName" placeholder="例如：卧室风扇" /></div>
       <div class="field"><label>位置</label><input id="newDevRoom" placeholder="例如：卧室" /></div>
