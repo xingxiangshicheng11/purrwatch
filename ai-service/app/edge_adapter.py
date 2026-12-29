@@ -61,8 +61,10 @@ def tracking_payload(camera_id, ts_ms, observations, width, height):
 class EdgeAdapter:
     """One instance per camera/session; MQTT callbacks never mutate rule state."""
 
-    def __init__(self, cfg: CameraConfig, publisher):
+    def __init__(self, cfg: CameraConfig, publisher, snapshot_writer=None):
         self.cfg, self.publisher = cfg, publisher
+        self.snapshot_writer = snapshot_writer
+        self._frame = None
         # Live mode waits for backend-owned ROI; offline tests may use local polygons.
         self.zones = dict(cfg.zones) if publisher.dry_run or not cfg.mqtt.enabled else {}
         self.tracker = self._tracker()
@@ -91,6 +93,9 @@ class EdgeAdapter:
         payload["cat_id"] = None
         payload["identity"] = "uncertain"
         payload["meta"]["source"] = "vision"
+        if self.snapshot_writer is not None and self._frame is not None:
+            if self.snapshot_writer(self._frame, payload["event_id"]):
+                payload["meta"]["snapshot"] = f"storage/snapshots/{self.cfg.camera_id}/{payload['event_id']}.jpg"
         self.publisher.publish_event(payload)
         kind = payload["event_type"]
         self.event_types[kind] = self.event_types.get(kind, 0) + 1
@@ -147,7 +152,8 @@ class EdgeAdapter:
                 event["meta"].pop("track_id", None)
             self._event(event)
 
-    def process(self, ts_ms, observations, width, height):
+    def process(self, ts_ms, observations, width, height, frame=None):
+        self._frame = frame
         ts_ms = int(ts_ms)
         if self.last_ts is not None and ts_ms < self.last_ts:
             raise ValueError("frame timestamp moved backwards")

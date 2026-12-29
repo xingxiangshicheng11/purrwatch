@@ -20,10 +20,6 @@ def clip_path_for_event(event_id: str) -> Path:
     return settings.storage_dir / "clips" / f"{event_id}.mp4"
 
 
-def snapshot_path_for_event(camera_id: str, event_id: str) -> Path:
-    return settings.storage_dir / "snapshots" / camera_id / f"{event_id}.jpg"
-
-
 def _is_within_root(path: Path, root: Path) -> bool:
     try:
         path.relative_to(root)

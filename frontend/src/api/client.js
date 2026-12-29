@@ -85,19 +85,14 @@ export const auth = {
     store.setItem(TOKEN_KEY, token)
     store.setItem(USER_KEY, JSON.stringify(user))
     store.setItem(LOGIN_AT_KEY, String(now))
-    store.setItem(LOGIN_KEY, JSON.stringify({ token, mode: token === 'mock-offline' ? 'mock' : 'api', at: now }))
+    store.setItem(LOGIN_KEY, JSON.stringify({ token, mode: 'api', at: now }))
     for (const key of [TOKEN_KEY, USER_KEY, LOGIN_AT_KEY, LOGIN_KEY]) other.removeItem(key)
     for (const key of [LEGACY_TOKEN_KEY, LEGACY_USER_KEY]) {
       localStorage.removeItem(key)
       sessionStorage.removeItem(key)
     }
-    if (token === 'mock-offline') {
-      localStorage.setItem('pw_mock', '1')
-      sessionStorage.removeItem('pw_mock')
-    } else {
-      localStorage.removeItem('pw_mock')
-      sessionStorage.removeItem('pw_mock')
-    }
+    localStorage.removeItem('pw_mock')
+    sessionStorage.removeItem('pw_mock')
   },
   get loginAt() {
     return Number(readStored(LOGIN_AT_KEY)) || 0

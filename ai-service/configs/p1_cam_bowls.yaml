@@ -116,5 +116,5 @@ mqtt:
 output:
   jsonl_path: null                # 非空时同时落盘 JSONL，如 "outputs/cam_bowls.jsonl"
   annotated_video: null           # 非空时输出标注视频，如 "outputs/cam_bowls_annotated.mp4"
-  snapshot_dir: null              # 非空时保存事件关键帧，如 "storage/snapshots/cam_bowls"
+  snapshot_dir: "../storage/snapshots/cam_bowls"  # 保存事件关键帧，供后台事件缩略图读取
   log_level: INFO

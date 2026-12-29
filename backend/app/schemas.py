@@ -140,13 +140,6 @@ class CatOut(ORMModel):
     created_ts_ms: int
 
 
-class CatRegisterOut(BaseModel):
-    cat_id: int
-    status: str
-    reference_image_count: int
-    message: str
-
-
 class EventOut(ORMModel):
     id: str
     camera_id: str
@@ -159,6 +152,8 @@ class EventOut(ORMModel):
     end_ts_ms: int
     weight_change_g: Optional[float] = None
     clip_path: Optional[str] = None
+    clip_available: bool = False
+    snapshot_available: bool = False
     meta: dict[str, Any] = Field(default_factory=dict)
     created_ts_ms: int
 

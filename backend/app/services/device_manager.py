@@ -238,4 +238,23 @@ def execute_command(
     db.add(record)
     db.commit()
     db.refresh(record)
+    manager.broadcast_sync(
+        {
+            "type": "device_state",
+            "data": {"device_id": device.id, "online": bool(device.online), "state": device.state},
+        },
+        owner_id,
+    )
+    manager.broadcast_sync(
+        {
+            "type": "device_ack",
+            "data": {
+                "command_id": record.command_id,
+                "device_id": device.id,
+                "status": record.status,
+                "message": record.message,
+            },
+        },
+        owner_id,
+    )
     return record, True, "ok"

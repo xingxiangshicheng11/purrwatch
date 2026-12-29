@@ -58,12 +58,11 @@ def test_cat_crud_reference_images_and_register(client):
     assert len(refs) == 2
     assert all(path.startswith(f"storage/reference_images/{cat_id}/") for path in refs)
 
-    registered = client.post(f"/api/cats/{cat_id}/register")
-    assert registered.status_code == 200
-    body = registered.json()
-    assert body["status"] == "deferred"
-    assert body["reference_image_count"] == 2
-    assert "not available in v1" in body["message"]
+    unsupported = client.post(
+        f"/api/cats/{cat_id}/reference-images",
+        files=[("files", ("bad.svg", b"<svg/>", "image/svg+xml"))],
+    )
+    assert unsupported.status_code == 422
 
     deleted = client.delete(f"/api/cats/{cat_id}")
     assert deleted.status_code == 204

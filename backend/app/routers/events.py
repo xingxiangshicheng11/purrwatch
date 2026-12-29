@@ -21,6 +21,21 @@ def _get_owned_event(db: Session, event_id: str, user_id: int) -> Event:
     return event
 
 
+def _snapshot_stored_path(event: Event) -> str:
+    return f"storage/snapshots/{event.camera_id}/{event.id}.jpg"
+
+
+def _to_event_out(event: Event) -> EventOut:
+    out = EventOut.model_validate(event)
+    out.clip_available = bool(event.clip_path) and (
+        resolve_storage_file(event.clip_path, allowed_subdirs=("clips",)) is not None
+    )
+    out.snapshot_available = (
+        resolve_storage_file(_snapshot_stored_path(event), allowed_subdirs=("snapshots",)) is not None
+    )
+    return out
+
+
 @router.get("", response_model=list[EventOut])
 def list_events(
     camera_id: Optional[str] = None,
@@ -49,7 +64,8 @@ def list_events(
         query = query.filter(Event.end_ts_ms >= from_ts_ms)
     if to_ts_ms is not None:
         query = query.filter(Event.start_ts_ms <= to_ts_ms)
-    return query.order_by(Event.start_ts_ms.desc(), Event.id.desc()).offset(offset).limit(limit).all()
+    rows = query.order_by(Event.start_ts_ms.desc(), Event.id.desc()).offset(offset).limit(limit).all()
+    return [_to_event_out(event) for event in rows]
 
 
 @router.get("/{event_id}", response_model=EventOut)
@@ -58,7 +74,7 @@ def get_event(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return _get_owned_event(db, event_id, current_user.id)
+    return _to_event_out(_get_owned_event(db, event_id, current_user.id))
 
 
 @router.get("/{event_id}/clip")
@@ -94,3 +110,16 @@ def get_event_clip_file(
     if clip_file is None:
         raise HTTPException(status_code=404, detail="clip file not found")
     return FileResponse(path=clip_file, media_type="video/mp4")
+
+
+@router.get("/{event_id}/snapshot")
+def get_event_snapshot(
+    event_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = _get_owned_event(db, event_id, current_user.id)
+    snapshot_file = resolve_storage_file(_snapshot_stored_path(event), allowed_subdirs=("snapshots",))
+    if snapshot_file is None:
+        raise HTTPException(status_code=404, detail="snapshot file not found")
+    return FileResponse(path=snapshot_file, media_type="image/jpeg")
