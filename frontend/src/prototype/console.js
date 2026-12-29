@@ -492,6 +492,9 @@ const ROI = {
   water: { x: 34, y: 64, w: 18, h: 24 },
   forbid: []
 };
+const normToPct = arr => (Array.isArray(arr) && arr.length === 4)
+  ? { x: +(arr[0] * 100).toFixed(2), y: +(arr[1] * 100).toFixed(2), w: +(arr[2] * 100).toFixed(2), h: +(arr[3] * 100).toFixed(2) }
+  : null;
 
 const API_BASE = '';
 const isMockMode = () => authToken() === 'mock-offline' || localStorage.getItem('pw_mock') === '1';
@@ -1045,7 +1048,7 @@ function catListHtml() {
   const list = Object.values(CATS).filter(c => !q || [c.name, c.breed, c.tag, c.code].some(v => String(v || '').includes(q)));
   return list.length ? list.map(c => {
     const col = c.refs >= 5 ? '#2AA37E' : c.refs >= 3 ? '#D89B32' : '#E06C7A';
-    const rel = c.refs >= 5 ? '识别稳定' : c.refs >= 3 ? '识别偏弱' : '不可识别';
+    const rel = c.refs >= 5 ? '档案完整' : c.refs >= 3 ? '参考图一般' : '参考图不足';
     return `<button class="cat-item ${state.selectedCat === c.id ? 'on' : ''}" data-action="select-cat" data-id="${c.id}">
       <span class="ci-avatar">${catAvatar(c.id)}</span>
       <span class="ci-body"><strong>${c.name}</strong><em>${c.refs} 张 · ${rel}</em></span>
@@ -1646,18 +1649,14 @@ renderers.live = () => {
   const tab = state.liveTab === 'replay' ? 'replay' : 'today';
   const tabs = `<button class="${tab === 'today' ? 'active' : ''}" data-action="live-tab" data-tab="today">今天</button><button class="${tab === 'replay' ? 'active' : ''}" data-action="live-tab" data-tab="replay">回放</button>`;
   if (tab === 'replay') {
-    /* 回放标签不提供今天：进来自动退到昨天 */
-    if (state.replayDate >= TODAY) {
-      state.replayDate = shiftDate(TODAY, -1);
-      state.replaySec = 12 * 3600;
-      state.selectedEvent = null;
-      state.replayShowAll = false;
-    }
     snapReplayToEvent();
     return `<div class="page">
       <div class="row-between wrap" style="margin-bottom:14px">
         <div class="tabs" id="liveCamTabs">${tabs}</div>
-        <span class="faint" style="font-size:12px">回放只看昨天及更早的录像，今天的画面在「今天」标签里</span>
+        <div class="row" style="gap:10px">
+          <span class="faint" style="font-size:12px">回放可查看今天及最近 ${state.retentionDays} 天录像</span>
+          <button class="btn btn-ghost btn-sm" data-action="manage-cameras">摄像头管理</button>
+        </div>
       </div>
       ${replayBody(true)}
     </div>`;
@@ -1675,6 +1674,7 @@ renderers.live = () => {
       <div class="row" style="gap:14px">
         <span class="chip ${online ? 'chip-sage' : 'chip-rose'}"><span class="dot" style="background:${online ? 'var(--sage)' : 'var(--rose)'}"></span> ${online ? '在线' : '离线'}</span>
         ${hls ? `<span class="faint" style="font-size:12px">HLS ${esc(hls)}</span>` : ''}
+        <button class="btn btn-ghost btn-sm" data-action="manage-cameras">摄像头管理</button>
       </div>
     </div>
     ${cams.length ? `<div class="tabs" id="liveCameraTabs" style="margin-bottom:14px">${cams.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}<i class="cam-tab-dot ${c.status === 'online' ? 'on' : ''}"></i></button>`).join('')}</div>` : ''}
@@ -1706,7 +1706,6 @@ renderers.live = () => {
         </div>
         <div class="cam-controls">
           <div class="cam-ctrl-group">
-            <button class="ctrl-btn" data-action="snapshot" title="抓一帧">${I.cam}</button>
             <button class="ctrl-btn" data-action="go-replay" title="回放">${I.replay}</button>
             <span class="faint" style="font-size:12px;margin-left:4px" id="aiStateHint">${placeholder ? '没有视频流时保留占位提示，不白屏' : 'hls.js 播放 MediaMTX 实时流，检测框跟随 /api/cameras/{id}/tracking'}</span>
           </div>
@@ -1768,12 +1767,12 @@ function setupLive() {
   }
 }
 
-/* 回放的日期上限：监控页里的「回放」标签不能看今天，只能看昨天及更早 */
+/* 回放日期上限：今天及最近保留天数内的录像都可查看 */
 function replayMaxDate() {
-  return state.page === 'live' && state.liveTab === 'replay' ? shiftDate(TODAY, -1) : TODAY;
+  return TODAY;
 }
 
-/* 回放内容主体：hideToday=true 时只提供昨天及更早（监控页的「回放」标签用） */
+/* 回放内容主体：hideToday=true 时隐藏额外的时间轴/统计区，仅保留播放器与分段（监控页回放标签使用） */
 const replayBody = (hideToday = false) => {
   const date = state.replayDate;
   const camFilter = state.replayCam === 'all' ? null : state.replayCam;
@@ -1804,13 +1803,13 @@ const replayBody = (hideToday = false) => {
     </div>`}
     <div class="day-bar">
       <div class="day-quick">
-        ${(hideToday ? [['昨天', shiftDate(TODAY, -1)], ['前天', shiftDate(TODAY, -2)]] : [['今天', TODAY], ['昨天', shiftDate(TODAY, -1)], ['前天', shiftDate(TODAY, -2)]]).map(([label, d]) =>
+        ${[['今天', TODAY], ['昨天', shiftDate(TODAY, -1)], ['前天', shiftDate(TODAY, -2)]].map(([label, d]) =>
           `<button class="day-chip ${date === d ? 'on' : ''}" data-action="day-set" data-date="${d}">${label}</button>`).join('')}
         <details class="day-more">
           <summary>近 30 天 ${I.chevD}</summary>
           <div class="day-menu">
-            ${Array.from({ length: hideToday ? 29 : 30 }, (_, idx) => {
-              const i = hideToday ? idx + 1 : idx;
+            ${Array.from({ length: 30 }, (_, idx) => {
+              const i = idx;
               const d = shiftDate(TODAY, -i);
               const ok = i <= state.retentionDays - 1;
               return `<button class="day-opt ${date === d ? 'on' : ''}" data-action="day-set" data-date="${d}">
@@ -1823,7 +1822,7 @@ const replayBody = (hideToday = false) => {
       <div class="day-picker">
         <button class="day-step" data-action="day-step" data-step="-1" aria-label="前一天">‹</button>
         <label class="day-field">
-          <input type="date" id="replayDate" value="${date}" min="${shiftDate(TODAY, -(state.retentionDays - 1))}" max="${hideToday ? shiftDate(TODAY, -1) : TODAY}" />
+          <input type="date" id="replayDate" value="${date}" min="${shiftDate(TODAY, -(state.retentionDays - 1))}" max="${TODAY}" />
         </label>
         <button class="day-step" data-action="day-step" data-step="1" aria-label="后一天">›</button>
         <span class="day-tag">${dayLabel(date)} · ${mdLabel(date)}</span>
@@ -1872,7 +1871,6 @@ const replayBody = (hideToday = false) => {
               ${state.speedMenu === 'replay' ? speedPop('replay', state.speedReplay) : ''}
             </div>
             <button class="btn btn-ghost btn-sm" data-action="fullscreen" data-target="replayStage">${I.expand}<span class="fs-label">全屏</span></button>
-            <button class="btn btn-ghost btn-sm" data-action="snapshot">抓一帧</button>
           </div>
         </section>
 
@@ -2083,9 +2081,9 @@ renderers.cats = () => {
       <div class="empty" style="padding:48px 0">还没有猫档案，点右上角添加一只猫</div></div>`;
   }
   const items = state.care[state.selectedCat] || [];
-  const rel = c.refs >= 5 ? ['识别可靠', 'chip-sage'] : c.refs >= 3 ? ['识别偏弱', 'chip-amber'] : ['无法个体识别', 'chip-rose'];
+  const rel = c.refs >= 5 ? ['档案完整', 'chip-sage'] : c.refs >= 3 ? ['参考图一般', 'chip-amber'] : ['参考图不足', 'chip-rose'];
   return `<div class="page">
-    <div class="section-head"><div><h2>猫档案</h2><div class="sub">${nameCount} 只 · 参考图张数决定个体识别是否可用</div></div><span class="chip chip-gray">猫多了用左边搜</span></div>
+    <div class="section-head"><div><h2>猫档案</h2><div class="sub">${nameCount} 只 · 参考图数量用于档案管理，第一版不做个体身份识别</div></div><span class="chip chip-gray">猫多了用左边搜</span></div>
     <div class="cats-layout">
       <aside class="cat-side">
         <div class="cat-search">
@@ -2099,17 +2097,17 @@ renderers.cats = () => {
       <section class="card card-focus">
         <div class="profile-hero">
           <span class="cat-avatar">${catAvatar(c.id)}</span>
-          <div><div class="row wrap" style="gap:8px"><h2>${c.name}</h2><span class="chip ${rel[1]}">${rel[0]}</span><button class="link-btn" data-action="edit-cat" data-id="${c.id}">编辑档案</button><button class="link-btn" data-action="upload-ref" data-id="${c.id}">上传参考图</button></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.weight == null ? '体重未记录' : c.weight + ' kg'} · ${c.gender}</p><p class="faint" style="margin:4px 0 0;font-size:12px">档案编号 ${c.code} · 对应 data/cat_gallery/${c.code}/</p></div>
+          <div><div class="row wrap" style="gap:8px"><h2>${c.name}</h2><span class="chip ${rel[1]}">${rel[0]}</span><button class="link-btn" data-action="edit-cat" data-id="${c.id}">编辑档案</button><button class="link-btn" data-action="upload-ref" data-id="${c.id}">上传参考图</button></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.weight == null ? '体重未记录' : c.weight + ' kg'} · ${c.gender}</p><p class="faint" style="margin:4px 0 0;font-size:12px">档案编号 ${c.code} · 参考图存储于后端 reference_images 目录</p></div>
         </div>
         <div class="fact-grid" style="grid-template-columns:repeat(auto-fit,minmax(96px,1fr))">
           <div class="fact"><span>参考图</span><strong class="num">${c.refs} 张</strong></div>
           <div class="fact"><span>体重</span><strong class="num">${c.weight == null ? '—' : c.weight + ' kg'}</strong></div>
           <div class="fact"><span>档案编号</span><strong class="num">${esc(c.code || '—')}</strong></div>
-          <div class="fact"><span>身份归因</span><strong>${c.refs >= 3 ? '可用' : '不可用'}</strong></div>
+          <div class="fact"><span>参考图状态</span><strong>${c.refs >= 5 ? '完整' : c.refs >= 3 ? '一般' : '偏少'}</strong></div>
         </div>
         <div style="margin-top:14px">
-          ${fold('refs-' + c.id, '参考图', `${c.refs} 张 · 不足 3 张不出个体结论`,
-            `<div class="row-between" style="margin-bottom:8px"><span class="faint" style="font-size:12px">参考图只用于个体识别；特征注册接口首版固定返回 deferred，上传后不会立刻参与识别</span><button class="link-btn" data-action="upload-ref" data-id="${c.id}">${I.plus} 上传参考图</button></div>
+          ${fold('refs-' + c.id, '参考图', `${c.refs} 张 · 仅用于档案展示与后续扩展`,
+            `<div class="row-between" style="margin-bottom:8px"><span class="faint" style="font-size:12px">参考图用于档案展示和后续扩展；第一版不做个体身份识别，上传后不参与当前识别链路</span><button class="link-btn" data-action="upload-ref" data-id="${c.id}">${I.plus} 上传参考图</button></div>
             ${c.refs === 0 ? '<div class="empty" style="padding:16px 0">还没有参考图，点右上角上传（支持多张图片）</div>'
               : (c.refPaths || []).map((path, i) => {
                   const url = state.refBlobs[path];
@@ -2210,7 +2208,7 @@ renderers.env = () => {
       </div>
       <div class="row" style="gap:10px">
         <span class="faint" id="envUpdatedAt" style="font-size:11.5px">${sensorUpdatedLabel()}</span>
-        ${mock ? '' : `<button class="btn btn-primary btn-sm" id="envRefreshBtn" data-action="sensor-refresh" ${state.sensorRefreshing ? 'disabled' : ''}>${state.sensorRefreshing ? '刷新中…' : '立即刷新'}</button>`}
+        ${mock ? '' : `<button class="btn btn-ghost btn-sm" data-action="manage-sensors">传感器管理</button><button class="btn btn-primary btn-sm" id="envRefreshBtn" data-action="sensor-refresh" ${state.sensorRefreshing ? 'disabled' : ''}>${state.sensorRefreshing ? '刷新中…' : '立即刷新'}</button>`}
       </div>
     </div>
     <div id="envSensorNotice">${envNoticeHtml()}</div>
@@ -2297,22 +2295,22 @@ renderers.settings = () => {
           ${roiBoxes.map(([k, label]) => `<div>
             <div class="faint" style="font-size:11px;margin-bottom:6px">${label}</div>
             <div class="th-inline" style="gap:6px">
-              <input class="num-input roi-input" data-box="${k}" data-pos="x" type="number" value="${state.roi[k].x}" min="0" max="100" /><span class="faint" style="font-size:11px">%x</span>
-              <input class="num-input roi-input" data-box="${k}" data-pos="y" type="number" value="${state.roi[k].y}" min="0" max="100" /><span class="faint" style="font-size:11px">%y</span>
+              <input class="num-input roi-input" data-box="${k}" data-pos="x" type="number" step="0.1" value="${state.roi[k].x}" min="0" max="100" /><span class="faint" style="font-size:11px">%x</span>
+              <input class="num-input roi-input" data-box="${k}" data-pos="y" type="number" step="0.1" value="${state.roi[k].y}" min="0" max="100" /><span class="faint" style="font-size:11px">%y</span>
             </div>
             <div class="th-inline" style="gap:6px;margin-top:6px">
-              <input class="num-input roi-input" data-box="${k}" data-pos="w" type="number" value="${state.roi[k].w}" min="4" max="100" /><span class="faint" style="font-size:11px">宽</span>
-              <input class="num-input roi-input" data-box="${k}" data-pos="h" type="number" value="${state.roi[k].h}" min="4" max="100" /><span class="faint" style="font-size:11px">高</span>
+              <input class="num-input roi-input" data-box="${k}" data-pos="w" type="number" step="0.1" value="${state.roi[k].w}" min="4" max="100" /><span class="faint" style="font-size:11px">宽</span>
+              <input class="num-input roi-input" data-box="${k}" data-pos="h" type="number" step="0.1" value="${state.roi[k].h}" min="4" max="100" /><span class="faint" style="font-size:11px">高</span>
             </div>
           </div>`).join('')}
         </div>
         <div class="section-head" style="margin-top:18px;margin-bottom:8px"><div><h3 style="font-size:14px">禁入区域</h3><div class="sub">猫进入这些区域会生成 zone_intrusion 事件与告警</div></div><button class="link-btn" data-action="add-forbid">${I.plus} 添加禁区</button></div>
         ${(state.roi.forbid || []).map((b, idx) => `<div class="row wrap" style="gap:6px;align-items:center;margin-bottom:6px">
           <span class="faint" style="font-size:11px;flex:0 0 42px">禁区 ${idx + 1}</span>
-          ${['x', 'y', 'w', 'h'].map(pos => `<input class="num-input roi-input" data-box="forbid" data-idx="${idx}" data-pos="${pos}" type="number" value="${b[pos]}" min="0" max="100" style="width:58px" title="${pos}" />`).join('')}
+          ${['x', 'y', 'w', 'h'].map(pos => `<input class="num-input roi-input" data-box="forbid" data-idx="${idx}" data-pos="${pos}" type="number" step="0.1" value="${b[pos]}" min="0" max="100" style="width:58px" title="${pos}" />`).join('')}
           <button class="link-btn" data-action="del-forbid" data-idx="${idx}" style="color:#C04C5D;margin-left:4px">删除</button>
         </div>`).join('') || '<div class="faint" style="font-size:11.5px">还没有禁区（可选）</div>'}
-        <p class="faint" style="font-size:11.5px;margin:14px 0 0">食盆区、水盆区用来判断「有没有猫在吃 / 在喝」；画面其余区域一并检测，用于识别猫的位置和活动。判定锚点取猫框底边中点（bottom_center），和 AI 的 zones 口径一致；摄像头固定在客厅一角，不做多机位切换。</p>
+        <p class="faint" style="font-size:11.5px;margin:14px 0 0">食盆区、水盆区用来判断「有没有猫在吃 / 在喝」；画面其余区域一并检测，用于识别猫的位置和活动。判定锚点取猫框底边中点（bottom_center），和 AI 的 zones 口径一致；可在监控页顶部切换已配置摄像头。</p>
       </section>
     </div>
   </div>`;
@@ -2579,9 +2577,9 @@ function buildCare(list) {
     const c = CATS[id];
     const items = [];
     if (!c.refs) {
-      items.push({ id: id + '-ref0', title: '还没有参考图', date: '0 张 · 个体识别不可用，事件只记整体重量', done: false });
+      items.push({ id: id + '-ref0', title: '还没有参考图', date: '0 张 · 仅用于档案展示，第一版不做个体身份识别', done: false });
     } else if (c.refs < 3) {
-      items.push({ id: id + '-ref', title: `参考图补到 3 张以上`, date: `当前 ${c.refs} 张 · 不足 3 张不出个体结论`, done: false });
+      items.push({ id: id + '-ref', title: '可补充参考图', date: `当前 ${c.refs} 张 · 仅用于档案展示与后续扩展`, done: false });
     }
     if (c.weight == null) {
       items.push({ id: id + '-w', title: '还没记录体重', date: '档案里 weight_kg 为空', done: false });
@@ -2931,13 +2929,10 @@ async function loadBackend() {
     try {
       const roi = await apiGet('/api/settings/roi?camera_id=' + encodeURIComponent(CAM.id));
       const z = (roi && roi.zones) || {};
-      const toPct = (arr, fallback) => (Array.isArray(arr) && arr.length === 4)
-        ? { x: Math.round(arr[0] * 100), y: Math.round(arr[1] * 100), w: Math.round(arr[2] * 100), h: Math.round(arr[3] * 100) }
-        : fallback;
-      state.roi.feeder = toPct(z.food, state.roi.feeder);
-      state.roi.water = toPct(z.water, state.roi.water);
+      state.roi.feeder = normToPct(z.food) || state.roi.feeder;
+      state.roi.water = normToPct(z.water) || state.roi.water;
       state.roi.forbid = Array.isArray(z.forbidden)
-        ? z.forbidden.map(arr => toPct(arr, null)).filter(Boolean)
+        ? z.forbidden.map(normToPct).filter(Boolean)
         : [];
     } catch (e) { /* 没存过 ROI 就沿用默认比例，只是预览框 */ }
 
@@ -3081,6 +3076,32 @@ function findEvent(id) {
   }
   return null;
 }
+
+/* ---------- 摄像头 / 传感器节点配置 ---------- */
+function cameraFormModal(cam) {
+  const editing = !!cam;
+  const v = cam || {};
+  openModal(`<h3>${editing ? '编辑摄像头' : '添加摄像头'}</h3><p class="modal-sub">摄像头配置会保存到当前用户账号；ID 留空时由后端自动生成，名称必填。</p>
+    <div class="field"><label>摄像头 ID（字母/数字/下划线/横线）</label><input id="camId" value="${esc(v.id || '')}" ${editing ? 'disabled' : ''} placeholder="例如：cam_bowls，留空自动生成" /></div>
+    <div class="field"><label>名称（必填）</label><input id="camName" value="${esc(v.name || '')}" placeholder="例如：宿舍摄像头" /></div>
+    <div class="field"><label>位置</label><input id="camLocation" value="${esc(v.location || '')}" placeholder="例如：宿舍" /></div>
+    <div class="field"><label>RTSP 地址（可选）</label><input id="camRtsp" value="${esc(v.rtsp_url || '')}" placeholder="rtsp://..." /></div>
+    <div class="field"><label>HLS 地址（可选）</label><input id="camHls" value="${esc(v.hls_url || '')}" placeholder="http://127.0.0.1:8888/cam_bowls/index.m3u8" /></div>
+    <p class="field-hint">首版只验收 1 路摄像头；修改后刷新监控页生效，摄像头需要独立心跳保持在线。</p>
+    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-camera" data-edit="${editing ? '1' : '0'}" data-id="${esc(v.id || '')}">保存</button></div>`);
+}
+
+function sensorFormModal(node) {
+  const editing = !!node;
+  const v = node || {};
+  openModal(`<h3>${editing ? '编辑传感器节点' : '添加传感器节点'}</h3><p class="modal-sub">node_id 要与固件配置一致（例如 env-01 / pir-01 / smoke-01 / bowls-01）；创建后不可修改 node_id。</p>
+    <div class="field"><label>节点 ID（字母/数字/下划线/横线）</label><input id="sensorNodeId" value="${esc(v.node_id || '')}" ${editing ? 'disabled' : ''} placeholder="例如：env-01" /></div>
+    <div class="field"><label>名称</label><input id="sensorName" value="${esc(v.name || '')}" placeholder="例如：环境监测节点" /></div>
+    <div class="field"><label>位置</label><input id="sensorLocation" value="${esc(v.location || '')}" placeholder="例如：客厅" /></div>
+    <p class="field-hint">节点创建后初始为离线，收到第一条 MQTT 遥测后自动上线；遥测字段需符合当前节点类型契约。</p>
+    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-sensor" data-edit="${editing ? '1' : '0'}" data-id="${esc(v.node_id || '')}">保存</button></div>`);
+}
+
 const actions = {
   nav: el => {
     state.page = el.dataset.page;
@@ -3098,12 +3119,6 @@ const actions = {
   },
   'live-tab': el => {
     state.liveTab = el.dataset.tab === 'replay' ? 'replay' : 'today';
-    if (state.liveTab === 'replay' && state.replayDate >= TODAY) {
-      state.replayDate = shiftDate(TODAY, -1);
-      state.replaySec = 12 * 3600;
-      state.selectedEvent = null;
-      state.replayShowAll = false;
-    }
     if (state.liveTab === 'replay') snapReplayToEvent();
     renderPage();
   },
@@ -3128,6 +3143,94 @@ const actions = {
     applyCamera(cam);
     state.liveError = '';
     renderPage();
+  },
+  'manage-cameras': () => {
+    if (isMockMode()) { toast('离线演示模式只读，不能管理摄像头', '📷'); return; }
+    const cams = state.cameras || [];
+    openModal(`<h3>摄像头管理</h3><p class="modal-sub">当前账号已配置 ${cams.length} 路摄像头；首版只验收 1 路，添加后可立即在监控页切换。</p>
+      <div class="device-list">${cams.length ? cams.map(c => `<div class="device-row">
+        <span class="device-ico">📷</span>
+        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(c.name)}</strong><span class="chip ${c.status === 'online' ? 'chip-sage' : 'chip-rose'}">${c.status === 'online' ? '在线' : '离线'}</span></div><span>${esc(c.id)}${c.location ? ' · ' + esc(c.location) : ''}</span></div>
+        <button class="link-btn" data-action="camera-form" data-id="${esc(c.id)}">编辑</button>
+      </div>`).join('') : '<div class="empty" style="padding:20px 0">还没有摄像头，点下方添加</div>'}</div>
+      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button><button class="btn btn-primary" data-action="camera-form">＋ 添加摄像头</button></div>`);
+  },
+  'camera-form': el => {
+    if (isMockMode()) { toast('离线演示模式只读，不能修改摄像头', '📷'); return; }
+    const id = el.dataset.id || '';
+    const cam = id ? (state.cameras || []).find(c => c.id === id) : null;
+    if (id && !cam) { toast('摄像头已不存在，请刷新后重试', '📷'); return; }
+    cameraFormModal(cam);
+  },
+  'save-camera': async el => {
+    const editing = el.dataset.edit === '1';
+    const name = ($('#camName')?.value || '').trim();
+    const id = editing ? (el.dataset.id || '') : ($('#camId')?.value || '').trim();
+    if (!name) { toast('请填写摄像头名称', '📷'); return; }
+    const payload = {
+      name,
+      location: ($('#camLocation')?.value || '').trim() || null,
+      rtsp_url: ($('#camRtsp')?.value || '').trim() || null,
+      hls_url: ($('#camHls')?.value || '').trim() || null
+    };
+    try {
+      let saved;
+      if (editing) {
+        saved = await apiSend('PATCH', '/api/cameras/' + encodeURIComponent(id), payload);
+      } else {
+        if (id) payload.id = id;
+        saved = await apiSend('POST', '/api/cameras', payload);
+      }
+      if (saved && saved.id) state.camId = saved.id;
+      await loadBackend();
+      closeModal();
+      renderPage();
+      toast(editing ? `摄像头「${name}」已更新` : `摄像头「${name}」已添加`, '📷');
+    } catch (e) { apiErr(e); }
+  },
+  'manage-sensors': () => {
+    if (isMockMode()) { toast('离线演示模式只读，不能管理传感器节点', '📡'); return; }
+    const nodes = state.sensors || [];
+    openModal(`<h3>传感器节点管理</h3><p class="modal-sub">当前账号已登记 ${nodes.length} 个节点；node_id 必须与固件配置一致，收到遥测后自动上线。</p>
+      <div class="device-list">${nodes.length ? nodes.map(n => `<div class="device-row">
+        <span class="device-ico">📡</span>
+        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(n.name || n.node_id)}</strong><span class="chip ${n.online ? 'chip-sage' : 'chip-gray'}">${n.online ? '在线' : '离线'}</span></div><span>${esc(n.node_id)}${n.location ? ' · ' + esc(n.location) : ''}</span></div>
+        <button class="link-btn" data-action="sensor-form" data-id="${esc(n.node_id)}">编辑</button>
+      </div>`).join('') : '<div class="empty" style="padding:20px 0">还没有传感器节点，点下方添加</div>'}</div>
+      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button><button class="btn btn-primary" data-action="sensor-form">＋ 添加节点</button></div>`);
+  },
+  'sensor-form': el => {
+    if (isMockMode()) { toast('离线演示模式只读，不能修改传感器节点', '📡'); return; }
+    const id = el.dataset.id || '';
+    const node = id ? (state.sensors || []).find(n => n.node_id === id) : null;
+    if (id && !node) { toast('传感器节点已不存在，请刷新后重试', '📡'); return; }
+    sensorFormModal(node);
+  },
+  'save-sensor': async el => {
+    const editing = el.dataset.edit === '1';
+    const nodeId = editing ? (el.dataset.id || '') : ($('#sensorNodeId')?.value || '').trim();
+    if (!/^[A-Za-z0-9_-]+$/.test(nodeId)) { toast('节点 ID 只能包含字母、数字、下划线、横线', '📡'); return; }
+    const payload = {
+      name: ($('#sensorName')?.value || '').trim() || null,
+      location: ($('#sensorLocation')?.value || '').trim() || null
+    };
+    try {
+      let saved;
+      if (editing) {
+        saved = await apiSend('PATCH', '/api/sensor-nodes/' + encodeURIComponent(nodeId), payload);
+      } else {
+        saved = await apiSend('POST', '/api/sensor-nodes', { node_id: nodeId, ...payload });
+      }
+      if (!editing && saved && saved.node_id) state.sensorSelected = saved.node_id;
+      await loadBackend();
+      if (state.page === 'env' && !isMockMode()) {
+        ensureEnvData();
+        loadSensorSeries();
+      }
+      closeModal();
+      renderPage();
+      toast(editing ? `节点「${nodeId}」已更新` : `节点「${nodeId}」已添加，等待遥测上线`, '📡');
+    } catch (e) { apiErr(e); }
   },
   'replay-cam': el => {
     state.replayCam = el.dataset.id;
@@ -3186,12 +3289,19 @@ const actions = {
       setTimeout(() => actions.logout(), 700);
     } catch (e) { apiErr(e); }
   },
-  snapshot: () => toast('已抓一帧，保存到 storage/snapshots/（演示）', '📸'),
-  /* 所有“看回放”入口统一落到 监控 → 回放 标签（回放只能看昨天及更早） */
-  'go-replay': () => {
+  /* 所有“看回放”入口统一落到 监控 → 回放 标签（含今天） */
+  'go-replay': el => {
     state.page = 'live';
     state.liveTab = 'replay';
-    if (state.replayDate >= TODAY) state.replayDate = shiftDate(TODAY, -1);
+    const ev = el && el.dataset && el.dataset.id ? findEvent(el.dataset.id) : null;
+    if (ev) {
+      state.replayDate = ev.date || TODAY;
+      state.selectedEvent = ev.id;
+      state.replaySec = ev.sec;
+      state.replayAutoPlay = true;
+      state.replayPlaying = true;
+      state.replayType = '全部';
+    }
     snapReplayToEvent();
     location.hash = 'live';
     renderPage();
@@ -3206,14 +3316,9 @@ const actions = {
     state.replayAutoPlay = true;
     state.replayPlaying = true;
     state.replayType = '全部';
-    const d = e.date || TODAY;
     state.page = 'live';
-    if (d >= TODAY) {
-      state.liveTab = 'today';
-    } else {
-      state.liveTab = 'replay';
-      state.replayDate = d;
-    }
+    state.liveTab = 'replay';
+    state.replayDate = e.date || TODAY;
     location.hash = 'live';
     renderPage();
   },
@@ -3302,14 +3407,12 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     renderPage();
   },
   'day-today': () => {
-    if (replayMaxDate() < TODAY) { toast('这里只能看昨天及更早的录像', '📅'); return; }
     state.replayDate = TODAY; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; renderPage();
   },
   'day-set': el => {
     const d = el.dataset.date;
     const min = shiftDate(TODAY, -(state.retentionDays - 1));
     if (d > TODAY) { toast('今天之后还没有录像', '📅'); return; }
-    if (d > replayMaxDate()) { toast('这里只能看昨天及更早的录像', '📅'); return; }
     if (d < min) { toast(`这天已超出保留范围（当前保留 ${state.retentionDays} 天），可在「阈值与 ROI」调大`, '📅'); return; }
     state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false;
     snapReplayToEvent();
@@ -3390,7 +3493,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
   'care-toggle': el => { for (const list of Object.values(state.care)) { const it = list.find(x => x.id === el.dataset.id); if (it) { it.done = !it.done; toast(it.done ? '已打勾记下 ✓' : '已取消勾选', '📋'); break; } } renderPage(); },
   'upload-ref': el => {
     const c = CATS[el.dataset.id];
-    openModal(`<h3>上传「${c.name}」的参考图</h3><p class="modal-sub">上传到后端 storage/reference_images/${c.rawId || c.code}/，可一次选多张；建议正面、侧脸、俯视各一张，总数 ≥5 张识别才稳（第一版特征注册固定返回 deferred，参考图暂不参与识别）。</p>
+    openModal(`<h3>上传「${c.name}」的参考图</h3><p class="modal-sub">上传到后端 storage/reference_images/${c.rawId || c.code}/，可一次选多张；参考图仅用于档案展示与后续扩展，第一版不做个体身份识别，上传后不参与当前识别链路。</p>
       <div class="field"><label>选择图片（可多选 JPG/PNG）</label><input id="refFiles" type="file" accept="image/*" multiple /></div>
       <div class="field"><label>拍摄说明（仅备注，不写入后端）</label><input id="refNote" placeholder="例如：正面 · 自然光 · 手机拍摄" /></div>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-ref" data-id="${c.id}">上传</button></div>`);
@@ -3419,7 +3522,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       apiErr(err);
     }
   },
-  'add-cat': () => openModal(`<h3>添加一只猫</h3><p class="modal-sub">先记名字和参考图目录，识别能力随参考图增加</p>
+  'add-cat': () => openModal(`<h3>添加一只猫</h3><p class="modal-sub">先记录名字和基础档案，参考图仅用于档案展示与后续扩展</p>
     <div class="field"><label>名字</label><input id="newCatName" placeholder="例如：汤圆" /></div>
     <div class="field"><label>品种</label><input id="newCatBreed" placeholder="例如：银渐层" /></div>
     <div class="field"><label>一句话</label><input id="newCatTag" placeholder="例如：慢热 · 爱蹭腿" /></div>
@@ -3714,7 +3817,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
   },
   'save-roi': async () => {
     if (!state.cameras.length) { toast('还没有配置摄像头，ROI 需要先有摄像头（可在后台 API 新增摄像头）', '🎯'); return; }
-    const conv = b => [b.x, b.y, b.w, b.h].map(v => +(Number(v) / 100).toFixed(3));
+    const conv = b => [b.x, b.y, b.w, b.h].map(v => +(Number(v) / 100).toFixed(4));
     const zones = {
       food: conv(state.roi.feeder),
       water: conv(state.roi.water),
@@ -3722,9 +3825,12 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     };
     try {
       const out = await apiSend('PUT', '/api/settings/roi', { camera_id: CAM.id, zones });
-      state.roi.forbid = ((out && out.zones && out.zones.forbidden) || []).map(arr => ({
-        x: Math.round(arr[0] * 100), y: Math.round(arr[1] * 100), w: Math.round(arr[2] * 100), h: Math.round(arr[3] * 100)
-      }));
+      const z = (out && out.zones) || {};
+      if (normToPct(z.food)) state.roi.feeder = normToPct(z.food);
+      if (normToPct(z.water)) state.roi.water = normToPct(z.water);
+      state.roi.forbid = Array.isArray(z.forbidden)
+        ? z.forbidden.map(normToPct).filter(Boolean)
+        : [];
       const y = window.scrollY;
       renderPage();
       window.scrollTo(0, y);
@@ -4253,7 +4359,6 @@ document.addEventListener('change', e => {
     const d = e.target.value;
     if (!d) return;
     if (d > TODAY) { toast('今天之后还没有录像', '📅'); e.target.value = TODAY; return; }
-    if (d > replayMaxDate()) { toast('这里只能看昨天及更早的录像', '📅'); e.target.value = state.replayDate; return; }
     state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; snapReplayToEvent(); renderPage(); return;
   }
   if (e.target.id === 'alertDate') { state.alertDate = e.target.value || TODAY; renderPage(); return; }
