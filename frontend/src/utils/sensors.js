@@ -22,15 +22,37 @@ export const SENSOR_NODE_DEFS = {
 
 const PREFERRED_ORDER = ['env-01', 'pir-01', 'smoke-01']
 
+const SENSOR_KIND_BY_PREFIX = {
+  env: { board: 'E53-IA1', kind: 'env', description: '温度、湿度、光照' },
+  pir: { board: 'E53-IS1', kind: 'pir', description: 'PIR 人体/热源活动检测' },
+  smoke: { board: 'E53-SF1', kind: 'smoke', description: 'MQ-2 原始 ADC 电压读数' }
+}
+
+export function inferSensorKind(nodeId) {
+  const id = String(nodeId || '')
+  const prefix = id.split('-')[0]
+  return SENSOR_KIND_BY_PREFIX[prefix] ? prefix : ''
+}
+
+export function isSupportedSensorNodeId(nodeId) {
+  return Boolean(inferSensorKind(nodeId))
+}
+
 export function getNodeDef(nodeId) {
-  return (
-    SENSOR_NODE_DEFS[nodeId] || {
+  if (SENSOR_NODE_DEFS[nodeId]) return SENSOR_NODE_DEFS[nodeId]
+  const kind = inferSensorKind(nodeId)
+  if (kind) {
+    return {
       name: nodeId || '未知节点',
-      board: '未知板型',
-      kind: 'unknown',
-      description: '未识别设备'
+      ...SENSOR_KIND_BY_PREFIX[kind]
     }
-  )
+  }
+  return {
+    name: nodeId || '未知节点',
+    board: '未知板型',
+    kind: 'unknown',
+    description: '未识别设备'
+  }
 }
 
 export function sortSensorNodes(nodes = []) {
@@ -43,7 +65,7 @@ export function sortSensorNodes(nodes = []) {
 }
 
 export function filterSensorNodes(nodes = []) {
-  return nodes.filter((node) => Boolean(SENSOR_NODE_DEFS[node.node_id]))
+  return nodes.filter((node) => Boolean(SENSOR_NODE_DEFS[node.node_id] || inferSensorKind(node.node_id)))
 }
 
 export function nodeStatusCode(online) {

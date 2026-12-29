@@ -5,17 +5,26 @@ import { useRouter } from 'vue-router'
 import { api, auth } from '../api/client'
 
 const router = useRouter()
+const mode = ref('login')
 const account = ref('')
 const password = ref('')
+const confirmPassword = ref('')
 const remember = ref(true)
 const loading = ref(false)
 const error = ref('')
 
-function doLogin(username, pwd) {
+function switchMode(next) {
+  mode.value = next === 'register' ? 'register' : 'login'
+  error.value = ''
+  password.value = ''
+  confirmPassword.value = ''
+}
+
+function doAuth(kind, username, pwd) {
   error.value = ''
   loading.value = true
-  return api
-    .login(username, pwd)
+  const run = kind === 'register' ? api.register(username, pwd) : api.login(username, pwd)
+  return run
     .then((payload) => {
       auth.save(payload, remember.value)
       router.replace({ name: 'console' })
@@ -23,10 +32,12 @@ function doLogin(username, pwd) {
     .catch((err) => {
       if (err.name === 'NetworkError') {
         error.value = '连不上后台服务，确认后端已启动（默认 8000 端口）且页面是通过 Vite/Nginx 代理访问'
-      } else if (err.name === 'AuthError') {
+      } else if (kind === 'login' && err.name === 'AuthError') {
         error.value = '用户名或密码不正确'
+      } else if (err.status === 409 || /exists/i.test(err.message || '')) {
+        error.value = '账号已存在，请直接登录或换一个账号'
       } else {
-        error.value = err.message || '登录失败，请稍后重试'
+        error.value = err.message || (kind === 'register' ? '注册失败，请稍后重试' : '登录失败，请稍后重试')
       }
     })
     .finally(() => {
@@ -40,18 +51,40 @@ function submit() {
     error.value = '请输入账号'
     return
   }
+  if (mode.value === 'register') {
+    if (u.length < 2 || u.length > 32) {
+      error.value = '账号长度需为 2–32 位'
+      return
+    }
+    if (!/^[A-Za-z0-9_.\-\u4e00-\u9fff]+$/.test(u)) {
+      error.value = '账号仅支持字母、数字、下划线、横线、点和中文'
+      return
+    }
+    if (!password.value || password.value.length < 6) {
+      error.value = '密码至少 6 位'
+      return
+    }
+    if (password.value !== confirmPassword.value) {
+      error.value = '两次输入的密码不一致'
+      return
+    }
+    doAuth('register', u, password.value)
+    return
+  }
   if (!password.value) {
     error.value = '请输入密码'
     return
   }
-  doLogin(u, password.value)
+  doAuth('login', u, password.value)
 }
 
 function loginDemo() {
+  mode.value = 'login'
+  confirmPassword.value = ''
   account.value = 'demo'
   password.value = 'demo123456'
   remember.value = true
-  doLogin('demo', 'demo123456')
+  doAuth('login', 'demo', 'demo123456')
 }
 
 function enterOfflineDemo() {
@@ -142,16 +175,31 @@ function enterOfflineDemo() {
 
       <div class="login-panel">
         <div class="login-card">
-          <h2>登录</h2>
-          <p class="login-sub">登录后进入居家监测管理端</p>
+          <h2>{{ mode === 'register' ? '注册新账号' : '登录' }}</h2>
+          <p class="login-sub">
+            {{ mode === 'register' ? '注册后自动登录，可配置自己的摄像头与传感器节点' : '登录后进入居家监测管理端' }}
+          </p>
+          <div class="login-mode-tabs" role="tablist" aria-label="登录或注册">
+            <button type="button" class="login-mode-tab" :class="{ on: mode === 'login' }" @click="switchMode('login')">
+              登录
+            </button>
+            <button
+              type="button"
+              class="login-mode-tab"
+              :class="{ on: mode === 'register' }"
+              @click="switchMode('register')"
+            >
+              注册
+            </button>
+          </div>
           <form novalidate @submit.prevent="submit">
             <div class="login-field">
-              <label for="loginAccount">手机号 / 邮箱</label>
+              <label for="loginAccount">{{ mode === 'register' ? '账号' : '手机号 / 邮箱 / 账号' }}</label>
               <input
                 id="loginAccount"
                 v-model="account"
                 type="text"
-                placeholder="138 0000 0000"
+                :placeholder="mode === 'register' ? '2–32 位，字母/数字/中文' : 'demo 或你的账号'"
                 autocomplete="username"
                 spellcheck="false"
               />
@@ -162,14 +210,26 @@ function enterOfflineDemo() {
                 id="loginPassword"
                 v-model="password"
                 type="password"
-                placeholder="至少 6 位"
-                autocomplete="current-password"
+                :placeholder="mode === 'register' ? '至少 6 位' : '至少 6 位'"
+                :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
+              />
+            </div>
+            <div v-if="mode === 'register'" class="login-field">
+              <label for="loginConfirm">确认密码</label>
+              <input
+                id="loginConfirm"
+                v-model="confirmPassword"
+                type="password"
+                placeholder="再输入一次密码"
+                autocomplete="new-password"
               />
             </div>
             <label class="login-remember"><input v-model="remember" type="checkbox" /> 记住我</label>
             <p v-if="error" class="login-error">{{ error }}</p>
             <button class="login-submit" type="submit" :disabled="loading">
-              {{ loading ? '登录中…' : '登录' }}
+              {{
+                loading ? (mode === 'register' ? '注册中…' : '登录中…') : mode === 'register' ? '注册并登录' : '登录'
+              }}
             </button>
           </form>
           <button class="login-demo" type="button" @click="loginDemo">用演示账号直接进入 →</button>
@@ -378,9 +438,35 @@ function enterOfflineDemo() {
 }
 
 .login-sub {
-  margin: 0 0 26px;
+  margin: 0 0 18px;
   font-size: 12px;
   color: var(--ink-3);
+}
+
+.login-mode-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 18px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+
+.login-mode-tab {
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  transition: 0.16s;
+}
+
+.login-mode-tab.on {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(27, 43, 61, 0.08);
 }
 
 .login-field {
