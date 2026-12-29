@@ -53,12 +53,15 @@ BearPi A/B/C（E53-IA1/IS1/SF1）
 
 ## 本地部署
 
+> 跨设备便携部署（Windows 一键脚本、模型 SHA256 校验、树莓派便携 launcher、统一诊断与回滚）见 [docs/P1_1_PORTABLE_DEPLOYMENT.md](docs/P1_1_PORTABLE_DEPLOYMENT.md)。
+
 ### 1. 环境
 
 - Python 3.13（仓库当前使用 `.venv/`）
 - Node.js 24 与 npm（其他满足 Vite 6 的 Node 版本亦可）
 - Docker Desktop（运行 Mosquitto/MediaMTX/可选服务）或本机 Mosquitto 2.x
-- 可选：FFmpeg、真实 BearPi 三节点与摄像头
+- 可选：FFmpeg（需同时提供 `ffmpeg.exe` 与 `ffprobe.exe`，Windows 可 `winget install --id Gyan.FFmpeg -e`；也可用 `FFMPEG_EXE`/`FFPROBE_EXE` 或脚本参数指定）、真实 BearPi 三节点与摄像头
+- 录像脚本依赖 Python `httpx`（`backend/requirements.txt` 已包含；若用系统 Python 直接运行 `scripts\media_pipeline.py`，先执行 `python -m pip install -r scripts\requirements.txt`）
 
 安装后端和前端依赖（仓库根目录）：
 
@@ -115,8 +118,8 @@ npm --prefix frontend run dev
 
 ```powershell
 # 后端全量测试（使用隔离测试库，不污染 demo 数据；示例路径）
-$env:PURRWATCH_DB_PATH = "C:\Temp\purrwatch-test.db"
-$env:PURRWATCH_STORAGE_DIR = "C:\Temp\purrwatch-storage"
+$env:PURRWATCH_DB_PATH = "$env:TEMP\purrwatch-test.db"
+$env:PURRWATCH_STORAGE_DIR = "$env:TEMP\purrwatch-storage"
 $env:PURRWATCH_MQTT_ENABLED = "false"
 .\.venv\Scripts\python.exe -m pytest -q backend\tests
 

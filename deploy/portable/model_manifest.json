@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "notes": "SHA256 由真实模型文件计算，不包含模型权重本身；权重文件不入库。",
+  "models": {
+    "desktop_yolo26n_cat_pt": {
+      "kind": "file",
+      "description": "桌面 PyTorch YOLO26n 单类猫检测权重（P1 桌面验证使用）",
+      "env": ["PURRWATCH_DESKTOP_WEIGHTS", "PURRWATCH_AI_WEIGHTS"],
+      "candidates": [
+        "ai-service/weights/yolo26n_cat.pt",
+        "ai-service/weights/best.pt",
+        "weights/yolo26n_cat.pt",
+        "runs/cat_detection/yolo26n_coco/weights/best.pt"
+      ],
+      "ancestor_candidates": [
+        "runs/cat_detection/yolo26n_coco/weights/best.pt",
+        "weights/yolo26n_cat.pt",
+        "weights/yolo26n.pt"
+      ],
+      "size": 5451909,
+      "sha256": "86c02f106be86ed2eb5f153d257c0efa214fbe3935eda1af655da6b6e34bdf56",
+      "files": {
+        "best.pt": {
+          "size": 5451909,
+          "sha256": "86c02f106be86ed2eb5f153d257c0efa214fbe3935eda1af655da6b6e34bdf56"
+        },
+        "yolo26n_cat.pt": {
+          "size": 5451909,
+          "sha256": "86c02f106be86ed2eb5f153d257c0efa214fbe3935eda1af655da6b6e34bdf56"
+        },
+        "yolo26n.pt": {
+          "size": 5451909,
+          "sha256": "86c02f106be86ed2eb5f153d257c0efa214fbe3935eda1af655da6b6e34bdf56"
+        }
+      }
+    },
+    "pi_yolo26n_cat_ncnn_fp16_640": {
+      "kind": "directory",
+      "description": "树莓派 YOLO26n NCNN FP16 640 单类猫检测模型目录（复用已验证 NCNN 运行时）",
+      "env": ["PURRWATCH_PI_MODEL_DIR", "PURRWATCH_NCNN_MODEL_DIR"],
+      "expected_imgsz": [640, 640],
+      "candidates": [
+        "ai-service/models/yolo26n_cat_ncnn_fp16_640",
+        "~/purrwatch_pi_runtime/models/yolo26n_cat_ncnn_fp16_640",
+        "~/purrwatch_pi_lightweight_pipeline_eval/models/yolo26n_cat_ncnn_fp16_640",
+        "deployment/raspberry_pi_runtime/models/yolo26n_cat_ncnn_fp16_640",
+        "deployment/raspberry_pi_lightweight_pipeline/models/yolo26n_cat_ncnn_fp16_640"
+      ],
+      "ancestor_candidates": [
+        "deployment/raspberry_pi_runtime/models/yolo26n_cat_ncnn_fp16_640",
+        "deployment/raspberry_pi_lightweight_pipeline/models/yolo26n_cat_ncnn_fp16_640",
+        "deployment/raspberry_pi_lightweight_pipeline/deployment_package_b1_16_2c_6_1/models/yolo26n_cat_ncnn_fp16_640"
+      ],
+      "search_dir_name": "yolo26n_cat_ncnn_fp16_640",
+      "search_dirs": [
+        "~/purrwatch_pi_runtime",
+        "~/purrwatch_pi_lightweight_pipeline_eval",
+        "~/purrwatch_p1_scope_edge"
+      ],
+      "files": {
+        "metadata.yaml": {
+          "size": 448,
+          "sha256": "26479c15874ff872b652c86a0f89892ebe4359f09e8bcc9dda84085af9d08621"
+        },
+        "model.ncnn.param": {
+          "size": 26392,
+          "sha256": "a95fa2e5a90332645b2dcb1a7fa1b2782fe890b73a761e5cbff59e5f9ce5b3ff"
+        },
+        "model.ncnn.bin": {
+          "size": 4897748,
+          "sha256": "eefa86fa54a1fd2a2b2d55983d0d0893e0729521eebd564ed1677d1a67da9f4c"
+        }
+      }
+    }
+  }
+}

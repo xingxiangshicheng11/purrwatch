@@ -2,6 +2,8 @@
 
 本说明覆盖两种运行方式：**本机裸跑（推荐用于开发/答辩演示）** 与 **Docker Compose**。命令均在仓库根目录（当前检出目录）执行；请勿使用个人机器硬编码路径。
 
+> P1.1 跨设备便携部署（Windows 一键安装/启停/诊断、模型 SHA256 清单、树莓派便携 launcher/Heartbeat/LCD 可选/用户级 systemd）见 [docs/P1_1_PORTABLE_DEPLOYMENT.md](../docs/P1_1_PORTABLE_DEPLOYMENT.md)，脚本位于 `deploy/portable/`。`deploy/docker-compose.yml` 保持原有默认值，仅新增可选环境变量覆盖端口/容器名前缀/HLS 基址。
+
 ## 0. 组件与端口
 
 | 组件 | 作用 | 端口 | 必需性 |
@@ -20,10 +22,12 @@
 - Python 3.13（仓库通常使用 `.venv/`）
 - Node.js 24 + npm（其他满足 Vite 6 的 Node 版本亦可）
 - Docker Desktop（用于 Mosquitto/MediaMTX）或本机 Mosquitto 2.x
-- 可选：FFmpeg（录像/事件片段脚本）、MediaMTX
+- 可选：FFmpeg / FFprobe（录像、分段、事件片段脚本；Windows 装 `winget install --id Gyan.FFmpeg -e` 会同时提供 `ffmpeg.exe` 与 `ffprobe.exe`，需在 PATH 或通过 `-FfmpegExe` / `-FfprobeExe` / `FFMPEG_EXE` / `FFPROBE_EXE` 指定）、MediaMTX
+- 录像脚本依赖 Python `httpx`（查询/注册 `/api/recordings`、读取设置）；`backend/requirements.txt` 已包含，若用系统 `python` 跑 `scripts\media_pipeline.py` 而未用 `.venv`，请单独安装：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+python -m pip install -r scripts\requirements.txt   # 仅用系统 python 跑录像脚本时需要（httpx>=0.27）
 npm --prefix frontend install
 ```
 
@@ -113,10 +117,13 @@ npm --prefix frontend run dev
 媒体链路的四条命令，按顺序跑一遍就能出验收证据（token 用 `/api/auth/login` 拿）：
 
 ```powershell
-# 1) 从实时流分段录像并直接入库（--source 也可以给本地文件，文件源加 --realtime 才与墙钟对齐）
-python scripts\media_pipeline.py record --source rtsp://127.0.0.1:8554/cam_bowls --camera-id cam_bowls --segment 60 --duration 180 --register --token <token>
+# 1) 从实时流分段录像并增量入库（每段完成即登记，运行中前端刷新录像即可看到）
+python scripts\media_pipeline.py record --source rtsp://127.0.0.1:8554/cam_bowls --camera-id cam_bowls --segment 60 --duration 180 --register --register-interval 2 --token <token>
 
-# 2) 按事件时间截片段（跨段自动拼接，落 storage/clips/{event_id}.mp4）
+# 1b) 持续录像：不设总时长，断流/退出后自动重启（Ctrl+C 优雅停止，已分段增量登记）
+python scripts\media_pipeline.py record --source rtsp://127.0.0.1:8554/cam_bowls --camera-id cam_bowls --segment 60 --duration 0 --auto-restart --restart-delay 3 --register --register-interval 2 --token <token>
+
+# 2) 按事件时间截片段（跨段自动拼接，落 storage/clips/{event_id}.mp4；需要 ffprobe）
 python scripts\media_pipeline.py clip --camera-id cam_bowls --event-id <event_id> --start-ts-ms <事件start_ts_ms> --duration 60
 
 # 3) 码率 / 连续性 / 占用检查
@@ -194,7 +201,7 @@ pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -SkipMedia
 pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -SkipRecord   # 只推流/演示，不自动录像
 ```
 
-常用参数：`-DemoSeconds`（默认 30）、`-RecordSegment`（默认 20 秒）、`-SkipRecord`、`-KeepBackend`、`-SkipChecks`、`-BackendPort`（默认 8000）、`-SkipLogin`、`-Username`/`-Password`、`-SkipMedia`、`-MediaMtxExe`、`-FfmpegExe`、`-MediaSource`。MediaMTX/FFmpeg 自动查找路径，找不到只告警不中断演示；可用环境变量 `MEDIAMTX_EXE`/`FFMPEG_EXE` 指定。默认 `storage/test/pattern.mp4` 不存在时会自动调用 `media_pipeline.py testvideo` 生成 120 秒测试源；录制完成后会自动注册，前端进入回放或点「刷新录像」即可播放。
+常用参数：`-DemoSeconds`（默认 30）、`-RecordSegment`（默认 20 秒）、`-SkipRecord`、`-KeepBackend`、`-SkipChecks`、`-BackendPort`（默认 8000）、`-SkipLogin`、`-Username`/`-Password`、`-SkipMedia`、`-MediaMtxExe`、`-FfmpegExe`、`-FfprobeExe`、`-MediaSource`。MediaMTX/FFmpeg/FFprobe 自动查找路径，找不到会提示；可用环境变量 `MEDIAMTX_EXE`/`FFMPEG_EXE`/`FFPROBE_EXE` 指定。预检会检查 Python `httpx`（缺失时提示 `python -m pip install -r scripts\requirements.txt`）、`ffmpeg.exe` 与 `ffprobe.exe`（缺失时提示安装 Gyan.FFmpeg）。默认 `storage/test/pattern.mp4` 不存在时会自动调用 `media_pipeline.py testvideo` 生成 120 秒测试源；录制作业分段增量注册到 `/api/recordings`，前端监控页点「看今天回放」或在「回放」标签选「今天/昨天」并点「刷新录像」即可播放。
 
 ## 5. Docker Compose
 

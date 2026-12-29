@@ -759,8 +759,8 @@ function daySegments(date, camId) {
     const clipStart = Math.max(startMs, dayStartMs);
     const clipEnd = Math.min(endMs, dayEndMs);
     if (clipEnd <= clipStart) return;
-    const from = Math.max(0, Math.round((clipStart - dayStartMs) / 1000));
-    const to = Math.min(86400, Math.round((clipEnd - dayStartMs) / 1000));
+    const from = Math.max(0, Math.floor((clipStart - dayStartMs) / 1000));
+    const to = Math.min(86400, Math.ceil((clipEnd - dayStartMs) / 1000));
     if (to <= from) return;
     if (list.some(x => x.id === r.id || (x.cam === r.camera_id && x.startMs === startMs && x.endMs === endMs))) return;
     list.push({
@@ -823,11 +823,12 @@ function segmentAt(date, sec, camId) {
   if (!segs.length) segs = all.filter(s => sec >= s.from && sec <= s.to);
   if (!segs.length) return null;
   const wanted = camId && camId !== 'all' ? camId : CAM.id;
-  /* 边界上可能同时命中两段：优先真的有录像文件的那段 */
-  return segs.find(s => s.cam === wanted && s.url)
-    || segs.find(s => s.url)
-    || segs.find(s => s.cam === wanted)
-    || segs[0];
+  /* 边界上可能同时命中两段：优先真正的文件，并优先起始更晚（后一段）的分段 */
+  const ordered = segs.slice().sort((a, b) => b.from - a.from);
+  return ordered.find(s => s.cam === wanted && s.url)
+    || ordered.find(s => s.url)
+    || ordered.find(s => s.cam === wanted)
+    || ordered[0];
 }
 
 /* HLS 地址：后端默认写 127.0.0.1:8888，手机通过热点打开页面时换成本机局域网地址 */
@@ -1750,10 +1751,10 @@ renderers.live = () => {
         </div>
         <div class="cam-controls">
           <div class="cam-ctrl-group">
-            <button class="ctrl-btn" data-action="go-replay" title="回放">${I.replay}</button>
+            <button class="ctrl-btn" data-action="go-replay" data-today="1" title="回放今天">${I.replay}</button>
             <span class="faint" style="font-size:12px;margin-left:4px" id="aiStateHint">${placeholder ? '' : '直播画面与实时检测框'}</span>
           </div>
-          <button class="link-btn" data-action="go-replay">回放看细节 ${I.arrow}</button>
+          <button class="link-btn" data-action="go-replay" data-today="1">看今天回放 ${I.arrow}</button>
         </div>
       </section>
 
@@ -2029,10 +2030,11 @@ const replayBody = (hideToday = false) => {
    点任意位置跳转，滚轮以光标为锚缩放刻度，按住拖拽平移视图。 */
 const TL_DAY = 86400;
 const TL_CATS = {
+  recorded: { label: '已录像（无 AI 事件）', swatch: 'cat-recorded' },
   none: { label: '没有猫', swatch: 'cat-none' },
-  present: { label: '只是有猫', swatch: 'cat-present' },
-  drink: { label: '猫在喝水', swatch: 'cat-drink' },
-  eat: { label: '猫在进食', swatch: 'cat-eat' },
+  present: { label: '有猫/其他事件', swatch: 'cat-present' },
+  drink: { label: '疑似饮水', swatch: 'cat-drink' },
+  eat: { label: '疑似进食', swatch: 'cat-eat' },
   missing: { label: '录像缺失', swatch: 'cat-missing' }
 };
 const TL_ZOOMS = [
@@ -2064,13 +2066,18 @@ const replayTimeline = () => `<div class="tl-panel" id="tlPanel">
       <div class="tl-legend">${Object.keys(TL_CATS).map(k => `<span class="tl-lg"><i class="tl-sw ${TL_CATS[k].swatch}"></i>${TL_CATS[k].label}</span>`).join('')}</div>
     </div>`;
 
-const tlCatOf = seg => {
+const tlCatOf = (seg, evs = []) => {
   if (!seg.url) return 'missing';
+  const segEvs = (evs || []).filter(e => e.sec >= seg.from && e.sec < seg.to);
+  if (segEvs.some(e => e.type === '进食')) return 'eat';
+  if (segEvs.some(e => e.type === '饮水')) return 'drink';
+  if (segEvs.some(e => e.type === '异常')) return 'present';
   const ai = seg.ai || '';
   if (ai.includes('没有猫')) return 'none';
   if (ai.includes('食盆')) return 'eat';
   if (ai.includes('水盆')) return 'drink';
-  return 'present';
+  if (ai) return 'present';
+  return 'recorded';
 };
 
 function tlView() {
@@ -2192,7 +2199,17 @@ function bindReplayTimeline() {
   const panel = document.getElementById('tlPanel');
   const track = document.getElementById('tlTrack');
   if (!panel || !track) return;
-  tlSegs = daySegments(state.replayDate, state.replayCam).map(s => ({ ...s, cat: tlCatOf(s) }));
+  const replayEvs = dayEvents(state.replayDate, state.replayCam);
+  tlSegs = daySegments(state.replayDate, state.replayCam).map(s => {
+    const segEvs = replayEvs.filter(e => e.sec >= s.from && e.sec < s.to);
+    const labels = [...new Set(segEvs.map(e => e.type === '进食' ? '疑似进食' : e.type === '饮水' ? '疑似饮水' : '异常事件'))];
+    const eventNote = labels.join(' / ');
+    return {
+      ...s,
+      cat: tlCatOf(s, replayEvs),
+      note: s.note ? (eventNote ? `${eventNote} · ${s.note}` : s.note) : eventNote
+    };
+  });
   tlDrag = null;
   /* 换了日期就把视图重新以播放位置为中心、1 小时刻度；同一天内保留用户缩放过的时间窗 */
   if (state.tlDate !== state.replayDate) {
@@ -3506,6 +3523,10 @@ const actions = {
         }
       }
     } else {
+      state.replayDate = TODAY;
+      state.replaySec = 12 * 3600;
+      state.selectedEvent = null;
+      state.replayShowAll = false;
       state.replaySkipSnap = false;
       snapReplayToEvent();
     }

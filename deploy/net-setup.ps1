@@ -1,7 +1,7 @@
-# 局域网接入与校时一键配置（分工 4.5-3 / 4.5-5）
+﻿# 局域网接入与校时一键配置（分工 4.5-3 / 4.5-5）
 #
 # 做的事（都要管理员权限）：
-#   1. 把 D:\Mosquitto\mosquitto.conf 备份一份，补上 `listener 1883 0.0.0.0`（没有才补，不重写别人的配置）
+#   1. 自动定位 mosquitto.conf（或 -MosquittoConf 指定），备份后补上 `listener 1883 0.0.0.0`（没有才补，不重写别人的配置）
 #   2. 重启 mosquitto 服务让 listener 生效
 #   3. 加 Windows 防火墙入站规则，放通 TCP 1883（板子从 WiFi 连进来要过这一关）
 #   4. 顺手 w32tm /resync /force 校时（时间偏差会让回放时间轴错位）
@@ -12,7 +12,7 @@
 #   pwsh -ExecutionPolicy Bypass -File deploy\net-setup.ps1 -SkipFirewall -SkipTimeSync
 
 param(
-    [string]$MosquittoConf = 'D:\Mosquitto\mosquitto.conf',
+    [string]$MosquittoConf = '',
     [int]$Port = 1883,
     [switch]$SkipFirewall,
     [switch]$SkipTimeSync,
@@ -41,6 +41,20 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 Write-Ok "管理员：$($identity.Name)"
 
 # ---------------------------------------------------------------- listener
+if (-not $MosquittoConf) {
+    if ($env:PURRWATCH_MOSQUITTO_CONF) {
+        $MosquittoConf = $env:PURRWATCH_MOSQUITTO_CONF
+    } else {
+        $candidates = @()
+        $mosqCmd = Get-Command 'mosquitto.exe' -ErrorAction SilentlyContinue
+        if ($mosqCmd) { $candidates += (Join-Path (Split-Path -Parent $mosqCmd.Source) 'mosquitto.conf') }
+        $candidates += (Join-Path $env:ProgramFiles 'mosquitto\mosquitto.conf')
+        $candidates += (Join-Path $env:ProgramData 'mosquitto\mosquitto.conf')
+        foreach ($item in $candidates) {
+            if ($item -and (Test-Path -LiteralPath $item)) { $MosquittoConf = $item; break }
+        }
+    }
+}
 Write-Step "Mosquitto listener（$MosquittoConf）"
 if (-not (Test-Path -LiteralPath $MosquittoConf)) {
     Write-Warn2 "找不到 $MosquittoConf，用 -MosquittoConf 指定实际路径"

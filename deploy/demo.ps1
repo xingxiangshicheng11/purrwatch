@@ -1,4 +1,4 @@
-# PurrWatch 演示脚本：一条命令拉起后台 + 三类模拟数据 + 摄像头 HLS 画面
+﻿# PurrWatch 演示脚本：一条命令拉起后台 + 三类模拟数据 + 摄像头 HLS 画面
 # 用法：
 #   pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1
 #   pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 60 -KeepBackend
@@ -18,7 +18,8 @@ param(
     [switch]$SkipRecord,
     [string]$MediaSource = '',
     [string]$MediaMtxExe = '',
-    [string]$FfmpegExe = ''
+    [string]$FfmpegExe = '',
+    [string]$FfprobeExe = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,12 +48,11 @@ function Test-Port([int]$Port) {
 }
 
 function Find-MediaMtx {
-    # 找 mediamtx.exe：命令行 > 环境变量 > 仓库 tools/ > 本机 D:\cat\tools\ > PATH
+    # 找 mediamtx.exe：命令行 > 环境变量 > 仓库 tools/ > PATH
     $candidates = @()
     if ($MediaMtxExe) { $candidates += $MediaMtxExe }
     if ($env:MEDIAMTX_EXE) { $candidates += $env:MEDIAMTX_EXE }
     $candidates += (Join-Path $RepoRoot 'tools\mediamtx\mediamtx.exe')
-    $candidates += 'D:\cat\tools\mediamtx\mediamtx.exe'
     foreach ($path in $candidates) {
         if ($path -and (Test-Path -LiteralPath $path)) { return (Resolve-Path -LiteralPath $path).Path }
     }
@@ -76,7 +76,30 @@ function Find-Ffmpeg {
             ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory -Filter 'ffmpeg-*' -ErrorAction SilentlyContinue } |
             ForEach-Object { Join-Path $_.FullName 'bin\ffmpeg.exe' })
     }
-    $candidates += 'C:\ffmpeg\bin\ffmpeg.exe'
+    foreach ($path in $candidates) {
+        if ($path -and (Test-Path -LiteralPath $path)) { return (Resolve-Path -LiteralPath $path).Path }
+    }
+    return $null
+}
+
+function Find-Ffprobe {
+    # 找 ffprobe.exe：命令行 > 环境变量 > ffmpeg 同目录 > PATH > winget 安装目录
+    $candidates = @()
+    if ($FfprobeExe) { $candidates += $FfprobeExe }
+    if ($env:FFPROBE_EXE) { $candidates += $env:FFPROBE_EXE }
+    $ffmpegFound = Find-Ffmpeg
+    if ($ffmpegFound) { $candidates += (Join-Path (Split-Path -Parent $ffmpegFound) 'ffprobe.exe') }
+    foreach ($name in @('ffprobe.exe', 'ffprobe')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd) { $candidates += $cmd.Source }
+    }
+    $winget = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+    if (Test-Path -LiteralPath $winget) {
+        $candidates += @(Get-ChildItem -LiteralPath $winget -Directory -Filter 'Gyan.FFmpeg*' -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory -Filter 'ffmpeg-*' -ErrorAction SilentlyContinue } |
+            ForEach-Object { Join-Path $_.FullName 'bin\ffprobe.exe' })
+    }
+    $candidates += 'C:\ffmpeg\bin\ffprobe.exe'
     foreach ($path in $candidates) {
         if ($path -and (Test-Path -LiteralPath $path)) { return (Resolve-Path -LiteralPath $path).Path }
     }
@@ -108,6 +131,30 @@ if (-not $SkipChecks) {
 
     if (Test-Port 1883) { Write-Ok 'MQTT 1883 可连接' } else { Write-Warn2 '1883 连不上，模拟器会报错'; exit 1 }
     Write-Ok "Python $(python -V 2>&1)"
+
+    & python -c 'import httpx' 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Ok 'Python httpx 可导入（media_pipeline 增量登记/cleanup 依赖）'
+    } else {
+        Write-Warn2 '缺少 Python httpx：请运行 python -m pip install -r scripts\requirements.txt（或 backend\requirements.txt）'
+        exit 1
+    }
+
+    if (-not $SkipMedia -or -not $SkipRecord) {
+        $ffmpegChecked = Find-Ffmpeg
+        $ffprobeChecked = Find-Ffprobe
+        if ($ffmpegChecked) { Write-Ok "ffmpeg：$ffmpegChecked" }
+        else {
+            Write-Warn2 '未找到 ffmpeg.exe：请安装 Gyan.FFmpeg（winget install --id Gyan.FFmpeg -e）或用 -FfmpegExe 指定'
+            exit 1
+        }
+        if ($ffprobeChecked) { Write-Ok "ffprobe：$ffprobeChecked" }
+        else {
+            Write-Warn2 '未找到 ffprobe.exe：请安装 Gyan.FFmpeg（通常与 ffmpeg 同目录）或用 -FfprobeExe 指定'
+            exit 1
+        }
+        $env:FFPROBE_EXE = $ffprobeChecked
+    }
 }
 
 # ---------------------------------------------------------------- 后台
@@ -235,15 +282,23 @@ if ($MtxUp -and -not $SkipRecord) {
         New-Item -ItemType Directory -Path $RecordDir -Force | Out-Null
         $RecordOutLog = Join-Path $RecordDir 'record.out.log'
         $RecordErrLog = Join-Path $RecordDir 'record.err.log'
+        $recordFfmpeg = Find-Ffmpeg
+        $recordFfprobe = Find-Ffprobe
+        $recordArgs = @(
+            'scripts\media_pipeline.py', 'record',
+            '--source', 'rtsp://127.0.0.1:8554/cam_bowls', '--camera-id', 'cam_bowls',
+            '--segment', "$RecordSegment", '--duration', "$DemoSeconds",
+            '--register-interval', '2',
+            '--register', '--token', $RecordToken, '--api-base', "http://127.0.0.1:$BackendPort"
+        )
+        if ($recordFfmpeg) { $recordArgs += @('--ffmpeg', $recordFfmpeg) }
+        if ($recordFfprobe) { $recordArgs += @('--ffprobe', $recordFfprobe) }
         $RecordProcess = Start-Process -FilePath 'python' `
-            -ArgumentList 'scripts\media_pipeline.py', 'record', `
-                '--source', 'rtsp://127.0.0.1:8554/cam_bowls', '--camera-id', 'cam_bowls', `
-                '--segment', "$RecordSegment", '--duration', "$DemoSeconds", `
-                '--register', '--token', $RecordToken, '--api-base', "http://127.0.0.1:$BackendPort" `
+            -ArgumentList $recordArgs `
             -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden `
             -RedirectStandardOutput $RecordOutLog -RedirectStandardError $RecordErrLog
         $Started += $RecordProcess
-        Write-Ok "自动录像已启动（cam_bowls，每段约 ${RecordSegment}s，运行 $DemoSeconds 秒后注册到 /api/recordings）"
+        Write-Ok "自动录像已启动（cam_bowls，每段约 ${RecordSegment}s，分段增量登记到 /api/recordings；总时长 $DemoSeconds 秒）"
     }
 }
 

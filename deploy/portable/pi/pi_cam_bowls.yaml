@@ -1,0 +1,118 @@
+# ============================================================
+# PurrWatch 树莓派便携部署 AI 配置模板（P1.1）
+# 复用团队已有 YAML 字段与行为 A/身份默认关闭契约；不提交本地配置。
+# 运行参数（MQTT/RTSP/API/摄像头）可由 local.json/环境变量覆盖，见 docs/P1_1_PORTABLE_DEPLOYMENT.md。
+# 默认 event_profile=behavior_a：feeding=false、zone_intrusion=false、identity=false，
+# 保留正式配置中的 prolonged_stay/cat_conflict/abnormal_activity 纯视觉异常；
+# legacy_test（全部 AI anomalies 关闭）仅作为显式调试模式通过 --event-profile legacy_test 选择。
+# ============================================================
+version: 1
+
+camera_id: cam_bowls
+camera_name: "食盆/水盆区"
+source: "rtsp://127.0.0.1:8554/cam_bowls"
+source_type: rtsp
+realtime: true
+rtsp_transport: tcp
+
+model:
+  weights: "weights/yolo26n_cat.pt"   # 树莓派使用 NCNN model-dir（--model-dir / 模型清单），此字段仅占位
+  device: cpu
+  imgsz: 640
+  conf: 0.35
+  iou: 0.70
+  max_det: 20
+  classes: [0]
+  min_box_px: 24
+
+inference:
+  infer_fps: 3
+  tracker: "bytetrack.yaml"
+
+zones:
+  food:
+    - [0.10, 0.55]
+    - [0.40, 0.55]
+    - [0.42, 0.95]
+    - [0.08, 0.95]
+  water:
+    - [0.55, 0.55]
+    - [0.85, 0.55]
+    - [0.88, 0.95]
+    - [0.52, 0.95]
+  forbidden:
+    - [0.70, 0.05]
+    - [0.98, 0.05]
+    - [0.98, 0.40]
+    - [0.70, 0.40]
+
+zone_rules:
+  anchor: bottom_center
+  enter_confirm_s: 0.6
+  leave_grace_s: 1.2
+  track_lost_s: 3.0
+  emit_leave_on_lost: true
+
+# 行为 A：进食/饮水/水盆倾倒/禁区事件由后台“区域+重量融合”唯一生成，AI 只发 zone/tracking
+feeding:
+  enabled: false
+  zones:
+    food: suspected_eating
+    water: suspected_drinking
+  min_dwell_s: 5
+  confidence_weight: 0.5
+
+# P1 默认关闭个体身份识别，所有业务消息 cat_id=null、identity=uncertain
+identity:
+  enabled: false
+  gallery_dir: "assets/refs"
+  model: "resnet50"
+  embedding_dim: 2048
+  top1_threshold: 0.75
+  margin: 0.08
+  min_frames: 5
+  ema_alpha: 0.3
+  min_box_px: 48
+  blur_laplacian_min: 40.0
+  shared_zone_policy: uncertain
+
+anomalies:
+  cooldown_s: 60
+  zone_intrusion:
+    enabled: false
+    zones: [forbidden]
+    min_dwell_s: 1.0
+  prolonged_stay:
+    enabled: true
+    radius_norm: 0.05
+    duration_s: 600
+  cat_conflict:
+    enabled: true
+    min_cats: 2
+    max_centroid_dist_norm: 0.18
+    min_speed_norm: 0.15
+    duration_s: 2.0
+  abnormal_activity:
+    enabled: true
+    speed_norm: 0.35
+    duration_s: 1.5
+
+mqtt:
+  enabled: true
+  host: "127.0.0.1"              # 实际值可由 local.json / PURRWATCH_MQTT_HOST 覆盖
+  port: 1883
+  username: null
+  password: null
+  client_id: "purrwatch-ai-cam_bowls-portable"  # 独立便携服务 client_id，避免与原版冲突
+  qos: 1
+  keepalive: 30
+  retain: false
+  topics:
+    zone: "pet/ai/{camera_id}/zone"
+    event: "pet/ai/{camera_id}/event"
+
+output:
+  jsonl_path: null
+  annotated_video: null
+  snapshot_dir: null
+  log_level: INFO

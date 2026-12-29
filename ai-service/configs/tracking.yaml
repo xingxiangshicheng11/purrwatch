@@ -5,7 +5,7 @@
 # ============================================================
 
 # 当前 COCO 训练得到的 YOLO26n 猫检测权重（不要复制权重）
-model_path: "E:/English file/pet visual model/runs/cat_detection/yolo26n_coco/weights/best.pt"
+model_path: "weights/yolo26n_cat.pt"
 
 # GPU: 0 / cuda / cuda:N；CPU: cpu
 device: 0
@@ -18,7 +18,7 @@ iou: 0.7
 imgsz: 640
 
 # 先使用现有单猫测试视频（位于备份素材目录，未移动原文件）
-source_video: "E:/English file/pet visual model/_ai_work_backup/ai-service/assets/videos/Black and white cat.mp4"
+source_video: "assets/videos/Black and white cat.mp4"
 output_video: "outputs/tracking/black_and_white_cat_tracked.mp4"
 
 # 必须显式指定 ByteTrack；Ultralytics 8.4 默认 tracker 不是 ByteTrack

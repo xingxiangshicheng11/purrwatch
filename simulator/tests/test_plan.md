@@ -10,7 +10,7 @@
 | Broker | Mosquitto，默认 `127.0.0.1:1883`，允许匿名；服务状态 Running |
 | 后台 | `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`，启动前设 `PURRWATCH_MQTT_ENABLED=true` |
 | 依赖 | `python -m pip install -r backend/requirements.txt`（含 fastapi / httpx / paho-mqtt / pytest） |
-| 重连用例 | 需要 `D:\Mosquitto\mosquitto.exe`，用例会自起一个独立实例占 18841 端口，不碰系统服务 |
+| 重连用例 | 需要 `mosquitto.exe`（通过 PATH 或 PURRWATCH_MOSQUITTO_EXE 指定），用例会自起一个独立实例占 18841 端口，不碰系统服务 |
 
 后台启动时自动建表 + 写种子数据，库文件 `data/purrwatch.db` 属可丢弃的测试库。
 

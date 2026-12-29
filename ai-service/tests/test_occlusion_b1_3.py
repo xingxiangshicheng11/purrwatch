@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -99,10 +100,29 @@ def test_load_selected_frames_metadata_and_hash(tmp_path: Path) -> None:
         pre.load_selected_frames([("demo_cats", 1)], study_root=study_root)
 
 
+def _locate_official_weight() -> Path | None:
+    candidates: list[Path] = []
+    env_weight = os.environ.get("PURRWATCH_DESKTOP_WEIGHTS")
+    if env_weight:
+        candidates.append(Path(env_weight))
+    candidates.append(AI_SERVICE_ROOT / "weights" / "yolo26n_cat.pt")
+    candidates.append(AI_SERVICE_ROOT / "weights" / "best.pt")
+    for ancestor in AI_SERVICE_ROOT.parents[:4]:
+        candidates.append(ancestor / "runs" / "cat_detection" / "yolo26n_coco" / "weights" / "best.pt")
+        candidates.append(ancestor / "weights" / "yolo26n_cat.pt")
+    for candidate in candidates:
+        if candidate.is_file() and pre._sha256_file(candidate) == pre.OFFICIAL_WEIGHT_SHA256:
+            return candidate
+    return None
+
+
 def test_verify_official_model_guards_conf_config_and_weight(tmp_path: Path) -> None:
     config = load_tracking_config(DEFAULT_CONFIG_PATH)
+    official_weight = _locate_official_weight()
+    if official_weight is None:
+        pytest.skip("正式模型权重不在本机/未设置 PURRWATCH_DESKTOP_WEIGHTS（模型不入库）")
     # 正式配置 + 正式权重应通过（只读哈希检查，不加载模型）
-    pre.verify_official_model(config, DEFAULT_CONFIG_PATH)
+    pre.verify_official_model(dataclasses.replace(config, model_path=official_weight), DEFAULT_CONFIG_PATH)
 
     with pytest.raises(pre.PreannotationError, match="conf=0.35"):
         pre.verify_official_model(dataclasses.replace(config, conf=0.5), DEFAULT_CONFIG_PATH)

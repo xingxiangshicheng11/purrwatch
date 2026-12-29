@@ -3,7 +3,7 @@
 本文件只解决一件事：**在 Windows 上不装 Docker、用本机 Mosquitto 把模拟器跑起来并验证收发**。
 协议细节、参数字典、LWT 说明见同目录 `README.md`（以那份为准）。
 
-本文档命令和输出均为 2026-12-24 在本机实测，环境：Windows + Python 3.13.16 + paho-mqtt 2.2.0 + Mosquitto 2.1.x（安装路径 `D:\Mosquitto`，服务名 `mosquitto`）。
+本文档命令和输出均为 2026-12-24 在本机实测，环境：Windows + Python 3.13.16 + paho-mqtt 2.2.0 + Mosquitto 2.1.x（安装路径 `<Mosquitto安装目录>`，服务名 `mosquitto`）。
 
 ## 1. 先说清楚：该跑哪个脚本
 
@@ -33,7 +33,7 @@ python -m pip install "paho-mqtt>=2.1"
 python -c "import paho.mqtt; print(paho.mqtt.__version__)"
 ```
 
-3. Mosquitto 服务在跑（`D:\Mosquitto`，服务名 `mosquitto`）：
+3. Mosquitto 服务在跑（`<Mosquitto安装目录>`，服务名 `mosquitto`）：
 
 ```powershell
 Get-Service mosquitto
@@ -45,16 +45,16 @@ Get-Service mosquitto
 net start mosquitto
 ```
 
-4. Broker 允许匿名连接（本机已验证可用）。若连不上，在 `D:\Mosquitto\mosquitto.conf` 末尾加一行 `allow_anonymous true`，再 `Restart-Service mosquitto`。
+4. Broker 允许匿名连接（本机已验证可用）。若连不上，在 `<Mosquitto安装目录>\mosquitto.conf` 末尾加一行 `allow_anonymous true`，再 `Restart-Service mosquitto`。
 
-> 注意：`mosquitto_sub.exe` / `mosquitto_pub.exe` 没有加入 PATH，本文一律用完整路径 `D:\Mosquitto\mosquitto_sub.exe`，不要直接敲 `mosquitto_sub`。
+> 注意：`mosquitto_sub.exe` / `mosquitto_pub.exe` 没有加入 PATH，本文一律用完整路径 `mosquitto_sub`（PATH），不要直接敲 `mosquitto_sub`。
 
 ## 3. 启动模拟器
 
-终端 1（目录必须在仓库根 `D:\cat\purrwatch`）：
+终端 1（目录必须在仓库根 `<仓库根目录>`）：
 
 ```powershell
-cd D:\cat\purrwatch
+cd <仓库根目录>
 python simulator\sensor_sim.py --node-id bowls-01 --count 0
 ```
 
@@ -71,13 +71,13 @@ python simulator\sensor_sim.py --node-id bowls-01 --count 0
 终端 2（订阅所有设备主题）：
 
 ```powershell
-D:\Mosquitto\mosquitto_sub.exe -h 127.0.0.1 -t "pet/#" -v
+mosquitto_sub -h 127.0.0.1 -t "pet/#" -v
 ```
 
 终端 3（发 3 条就退出，方便测试）：
 
 ```powershell
-cd D:\cat\purrwatch
+cd <仓库根目录>
 python simulator\sensor_sim.py --node-id local-test --count 3 --interval 0.3
 ```
 
@@ -123,7 +123,7 @@ python simulator\sensor_sim.py --node-id smoke-01 --smoke-alarm --smoke-only --c
 终端 4，手动发一条 `focus` 指令（让节点 5 秒内提高上报频率）：
 
 ```powershell
-D:\Mosquitto\mosquitto_pub.exe -h 127.0.0.1 -t "pet/sensor/bowls-01/cmd/sampling" -m '{"ts_ms":1797840000000,"mode":"focus","duration_s":5}'
+mosquitto_pub -h 127.0.0.1 -t "pet/sensor/bowls-01/cmd/sampling" -m '{"ts_ms":1797840000000,"mode":"focus","duration_s":5}'
 ```
 
 实测结果（`--node-id focus-test`，5 秒 `focus`）：指令发出后下一条遥测 `sampling_mode` 立刻变 `focus`，报文间隔从约 1016ms 缩短到约 207ms，持续 5 秒后自动回到 `normal`，间隔恢复约 1000ms。说明下发指令和自动超时两条路径都正常。
@@ -153,7 +153,7 @@ D:\Mosquitto\mosquitto_pub.exe -h 127.0.0.1 -t "pet/sensor/bowls-01/cmd/sampling
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | `ModuleNotFoundError: No module named 'paho'` | 当前 Python 没装 paho-mqtt | `python -m pip install "paho-mqtt>=2.1"` |
-| `mosquitto_sub` 提示命令不存在 | 安装目录没进 PATH | 用完整路径 `D:\Mosquitto\mosquitto_sub.exe` |
+| `mosquitto_sub` 提示命令不存在 | 安装目录没进 PATH | 用完整路径 `mosquitto_sub`（PATH） |
 | `ConnectionRefusedError` | Mosquitto 服务没跑 | `Get-Service mosquitto` → `net start mosquitto` |
 | 连上但订阅端没消息 | 主题写错 / 订阅了别的主题 | 订阅用 `pet/#`；确认 `--node-id` 一致 |
 | `Get-Service` 报错（在 CMD 里敲） | `Get-Service` 是 PowerShell 命令 | 换 PowerShell 窗口，或用 `sc query mosquitto` |
@@ -170,7 +170,7 @@ D:\Mosquitto\mosquitto_pub.exe -h 127.0.0.1 -t "pet/sensor/bowls-01/cmd/sampling
 启动：
 
 ```powershell
-cd D:\cat\purrwatch
+cd <仓库根目录>
 python simulator\virtual_devices.py
 ```
 
@@ -251,7 +251,7 @@ pet/device/ac_living/state {"device_id": "ac_living", "ts_ms": 1798081778680, "o
 | `anomaly` | 直接发异常事件（默认 `anomaly_cat_conflict`） | 入库 + “疑似猫冲突”告警 |
 
 ```powershell
-cd D:\cat\purrwatch
+cd <仓库根目录>
 python simulator\ai_event_sim.py --scenario feed --camera-id cam_bowls
 python simulator\ai_event_sim.py --scenario multi-cat --step-delay 0.4
 python simulator\ai_event_sim.py --scenario anomaly --event-type anomaly_cat_conflict
@@ -287,7 +287,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ### 跑用例（终端 2）
 
 ```powershell
-cd D:\cat\purrwatch
+cd <仓库根目录>
 python -m pytest simulator\tests\test_e2e_mqtt.py -q
 ```
 
