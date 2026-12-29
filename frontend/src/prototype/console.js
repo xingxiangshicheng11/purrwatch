@@ -305,10 +305,10 @@ const ENV_METRICS = {
     good: '阈值 18–30 °C', data: [] },
   humi: { name: '客厅湿度', unit: '%', color: '#4E86C4', band: [30, 70], min: 20, max: 85,
     good: '阈值 30–70 %', data: [] },
-  food: { name: '食盆重量（模拟）', unit: 'g', color: '#2AA37E', band: [80, 260], min: 0, max: 260,
-    good: '模拟称重 · 低粮阈值 80 g', data: [] },
-  water:{ name: '水盆重量（模拟）', unit: 'g', color: '#D89B32', band: [150, 1400], min: 1000, max: 1400,
-    good: '模拟称重 · 低水阈值 150 g', data: [] },
+  food: { name: '食盆重量', unit: 'g', color: '#2AA37E', band: [80, 260], min: 0, max: 260,
+    good: '低粮阈值 80 g', data: [] },
+  water:{ name: '水盆重量', unit: 'g', color: '#D89B32', band: [150, 1400], min: 1000, max: 1400,
+    good: '低水阈值 150 g', data: [] },
   light: { name: '客厅光照', unit: 'lux', color: '#E0A526', band: [100, 1000], min: 0, max: 2000,
     good: '参考区间 100–1000 lux', data: [] }
 };
@@ -914,7 +914,6 @@ function envWeightLatest() {
   return isMockMode() ? state.latest || null : state.envWeightLatest || null;
 }
 function envGoodText(key) {
-  if (!isMockMode() && (key === 'food' || key === 'water')) return `模拟称重（SIMULATED）· ${goodText(key)}`;
   return goodText(key);
 }
 function metricLabels(range) {
@@ -1224,7 +1223,7 @@ function handleWsSensorState(data) {
 
 function sensorErrorBannerHtml() {
   if (!state.sensorError) return '';
-  return `<div class="sensor-error-banner"><strong>REAL 数据加载失败</strong><span>${esc(state.sensorError)}</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
+  return `<div class="sensor-error-banner"><strong>数据加载失败</strong><span>${esc(state.sensorError)}</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
 }
 
 function sensorSeriesReady() {
@@ -1534,8 +1533,8 @@ renderers.home = () => {
     <section class="hero">
       <div class="hero-copy">
         <div class="hero-stats">
-          <div class="hero-stat"><strong class="num">${foodNow === null ? '—' : foodNow}<small style="font-size:12px"> g</small></strong><span>食盆（模拟）</span></div>
-          <div class="hero-stat"><strong class="num">${waterNow === null ? '—' : waterNow}<small style="font-size:12px"> g</small></strong><span>水盆（模拟）</span></div>
+          <div class="hero-stat"><strong class="num">${foodNow === null ? '—' : foodNow}<small style="font-size:12px"> g</small></strong><span>食盆</span></div>
+          <div class="hero-stat"><strong class="num">${waterNow === null ? '—' : waterNow}<small style="font-size:12px"> g</small></strong><span>水盆</span></div>
         </div>
         <div class="hero-devices">
           ${['camera', 'sensor', 'device'].map(k => {
@@ -1550,7 +1549,7 @@ renderers.home = () => {
       </div>
       <div class="hero-art" id="homeCam">
         ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
-        <div class="hero-live"><i style="${CAM.online ? 'background:var(--ink-3)' : 'background:var(--rose)'}"></i> ${CAM.online ? `示意画面 · ${esc(CAM.name)}` : `离线 · ${esc(CAM.name)}`}</div>
+        <div class="hero-live"><i style="${CAM.online ? 'background:var(--ink-3)' : 'background:var(--rose)'}"></i> ${CAM.online ? '示意画面' : '离线'}</div>
         <div class="vp-tools">
           <button class="vp-tool" data-action="fullscreen" data-target="homeCam">${I.expand}<span class="fs-label">全屏</span></button>
         </div>
@@ -2262,7 +2261,7 @@ function envNoticeHtml() {
   if (state.sensorErrors['smoke-01']) errs.push(`smoke-01：${state.sensorErrors['smoke-01']}`);
   if (state.envWeightError) errs.push(`bowls-01（模拟称重）：${state.envWeightError}`);
   if (!errs.length) return '';
-  return `<div class="sensor-error-banner"><strong>REAL 数据加载失败</strong><span>${esc(errs.join('；'))}（保留上次有效数据，不是实时数据）</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
+  return `<div class="sensor-error-banner"><strong>数据加载失败</strong><span>${esc(errs.join('；'))}（保留上次有效数据，不是实时数据）</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
 }
 
 function envKpisHtml() {
@@ -2327,7 +2326,7 @@ renderers.env = () => {
   return `<div class="page">
     <div class="section-head">
       <div>
-        <h2>环境与盆重 <span class="chip ${mock ? 'chip-amber' : 'chip-blue'}">${mock ? 'MOCK' : 'REAL'}</span></h2>
+        <h2>环境与盆重</h2>
         ${mock ? '<div class="sub">离线演示模式，显示内置样例数据。</div>' : ''}
       </div>
       <div class="row" style="gap:10px">
@@ -2987,7 +2986,7 @@ async function loadBackend() {
     state.cameras = [];
     Object.keys(CATS).forEach(k => delete CATS[k]);
     Object.keys(SYSTEM).forEach(k => { SYSTEM[k].ok = null; SYSTEM[k].detail = '后端不可用'; });
-    markDataState('REAL 数据加载失败：' + (err.message || '后端数据加载失败'));
+    markDataState('数据加载失败：' + (err.message || '后端数据加载失败'));
     renderPage();
   }
 }
@@ -3027,12 +3026,6 @@ function paintUserChrome() {
 
 function renderNav() {
   const pending = unreadCount();
-  const modeBadge = $('#pwModeBadge');
-  if (modeBadge) {
-    const mock = isMockMode();
-    modeBadge.textContent = mock ? 'MOCK · 离线演示' : 'REAL · 真实数据';
-    modeBadge.className = 'chip ' + (mock ? 'chip-amber' : 'chip-sage');
-  }
   $('#navList').innerHTML = NAV.map(n => `<button class="nav-item ${state.page === n.id ? 'active' : ''}" data-action="nav" data-page="${n.id}" title="${n.label}">
     ${I[n.icon] || I.gear}
     <span>${n.label}</span>

@@ -244,7 +244,7 @@ svg { display: block; }
 .hero-stat span { font-size: 11px; color: var(--ink-3); }
 /* 首页 hero：横向三列设备状态（摄像头 / 传感器节点 / 智能设备） */
 .hero { align-items: stretch; }
-.hero-copy { justify-content: space-between; gap: 18px; }
+.hero-copy { justify-content: center; gap: 26px; }
 .hero-devices { display: grid; grid-template-columns: repeat(3, 1fr); padding-top: 20px; border-top: 1px solid var(--line); }
 .hero-dev { padding: 2px 18px; border-left: 1px solid var(--line); }
 .hero-dev:first-child { padding-left: 0; border-left: 0; }
