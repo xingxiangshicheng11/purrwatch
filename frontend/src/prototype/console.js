@@ -456,7 +456,7 @@ function ruleModal(rule) {
   const devOpts = state.devices.length
     ? state.devices.map(d => `<option value="${esc(d.id)}" ${devDefault === d.id ? 'selected' : ''}>${esc(d.name)}（${esc(d.kind)}）${d.online ? '' : ' · 离线'}${d.authorized ? ' · 已授权' : ' · 未授权'}</option>`).join('')
     : '<option value="">还没有设备，请先添加设备</option>';
-  openModal(`<h3>${rule ? '编辑自动规则' : '新增自动规则'}</h3><p class="modal-sub">规则只在对应设备已授权时执行；食盆/水盆不足只会提示，不会自动补粮补水。</p>
+  openModal(`<h3>${rule ? '编辑自动规则' : '新增自动规则'}</h3>
     <div class="field"><label>执行设备</label><select id="ruleDevice">${devOpts}</select></div>
     <div class="row" style="gap:10px;align-items:flex-start">
       <div class="field" style="flex:1;min-width:0"><label>监测条件</label><select id="ruleKind">${kindOpts}</select></div>
@@ -1046,11 +1046,14 @@ function catListHtml() {
   const list = Object.values(CATS).filter(c => !q || [c.name, c.breed, c.tag, c.code].some(v => String(v || '').includes(q)));
   return list.length ? list.map(c => {
     const col = c.refs >= 5 ? '#2AA37E' : c.refs >= 3 ? '#D89B32' : '#E06C7A';
-    return `<button class="cat-item ${state.selectedCat === c.id ? 'on' : ''}" data-action="select-cat" data-id="${c.id}">
-      <span class="ci-avatar">${catAvatar(c.id)}</span>
-      <span class="ci-body"><strong>${c.name}</strong></span>
-      <i class="ci-dot" style="background:${col}"></i>
-    </button>`;
+    return `<div class="cat-item ${state.selectedCat === c.id ? 'on' : ''}">
+      <button class="ci-main" data-action="select-cat" data-id="${c.id}">
+        <span class="ci-avatar">${catAvatar(c.id)}</span>
+        <span class="ci-body"><strong>${c.name}</strong></span>
+        <i class="ci-dot" style="background:${col}"></i>
+      </button>
+      <button class="ci-del" data-action="del-cat" data-id="${c.id}" title="删除「${esc(c.name)}」">删除</button>
+    </div>`;
   }).join('') : '<div class="empty" style="padding:16px 0;font-size:12px">没有匹配的猫</div>';
 }
 
@@ -2365,7 +2368,7 @@ renderers.devices = () => `<div class="page">
         <div class="row" style="gap:10px;flex:0 0 auto"><button class="link-btn" data-action="edit-rule" data-id="${r.id}">编辑</button>
         <button class="switch ${r.on ? 'on' : ''}" data-action="rule-toggle" data-id="${r.id}" aria-label="${ruleCond(r)}"></button></div>
       </div>`;
-    }).join('') : '<div class="empty" style="padding:12px 0">还没有自动规则</div>') + '<p class="fold-foot">规则只在设备已授权时执行；食盆/水盆不足只会提示，不会自动补粮补水。</p>')}
+    }).join('') : '<div class="empty" style="padding:12px 0">还没有自动规则</div>'))}
     ${fold('cmds', '指令记录', `${state.commands.length} 条 · 三态`, `${state.commands.length ? state.commands.map(c => `<div class="cmd-row">
         <span class="cmd-t num">${c.time}</span>
         <span class="cmd-say">${esc(c.say)}</span>

@@ -878,7 +878,10 @@ svg { display: block; }
 .cat-search { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
 .cat-search input { flex: 1 1 auto; min-width: 0; border: 0; outline: none; font: inherit; font-size: 12.5px; background: none; }
 .cat-list { display: flex; flex-direction: column; gap: 4px; max-height: 460px; overflow-y: auto; }
-.cat-item { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; border: 1px solid transparent; background: none; text-align: left; }
+.cat-item { display: flex; align-items: center; gap: 4px; padding: 8px; border-radius: 10px; border: 1px solid transparent; background: none; text-align: left; }
+.ci-main { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; background: none; text-align: left; padding: 0; }
+.ci-del { flex: 0 0 auto; font-size: 11px; color: var(--ink-3); padding: 2px 7px; border-radius: 6px; }
+.ci-del:hover { background: #FDECEE; color: #C04C5D; }
 .cat-item:hover { background: var(--surface-soft); }
 .cat-item.on { background: #fff; border-color: var(--line); box-shadow: 0 2px 8px rgba(16,36,58,.06); }
 .ci-avatar { width: 32px; height: 32px; border-radius: 50%; overflow: hidden; flex: 0 0 32px; background: #EEF4FB; }
