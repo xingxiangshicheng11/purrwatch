@@ -1593,7 +1593,6 @@ renderers.live = () => {
       <div class="row-between wrap" style="margin-bottom:14px">
         <div class="tabs" id="liveCamTabs">${tabs}</div>
         <div class="row" style="gap:10px">
-          <span class="faint" style="font-size:12px">回放可查看今天及最近 ${state.retentionDays} 天录像</span>
           <button class="btn btn-ghost btn-sm" data-action="manage-cameras">摄像头管理</button>
         </div>
       </div>
@@ -3184,10 +3183,30 @@ const actions = {
     openModal(`<h3>摄像头管理</h3>
       <div class="device-list">${cams.length ? cams.map(c => `<div class="device-row">
         <span class="device-ico">📷</span>
-        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(c.name)}</strong><span class="chip ${c.status === 'online' ? 'chip-sage' : 'chip-rose'}">${c.status === 'online' ? '在线' : '离线'}</span></div><span>${c.location ? esc(c.location) : ''}</span></div>
-        <button class="link-btn" data-action="camera-form" data-id="${esc(c.id)}">编辑</button>
+        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(c.name)}</strong><span class="chip ${c.status === 'online' ? 'chip-sage' : 'chip-rose'}">${c.status === 'online' ? '在线' : '离线'}</span></div></div>
+        <div class="row" style="gap:16px">
+          <button class="link-btn" data-action="camera-form" data-id="${esc(c.id)}">编辑</button>
+          <button class="link-btn" data-action="del-camera" data-id="${esc(c.id)}">删除</button>
+        </div>
       </div>`).join('') : '<div class="empty" style="padding:20px 0">还没有摄像头，点下方添加</div>'}</div>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button><button class="btn btn-primary" data-action="camera-form">＋ 添加摄像头</button></div>`);
+  },
+  'del-camera': el => {
+    const cam = (state.cameras || []).find(c => c.id === el.dataset.id);
+    if (!cam) return;
+    openModal(`<h3>删除摄像头「${esc(cam.name)}」</h3><p class="modal-sub">这条摄像头配置会从当前账号移除，监控页不再显示它。</p>
+      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">先留着</button><button class="btn btn-primary" data-action="confirm-del-camera" data-id="${esc(cam.id)}" style="background:#C04C5D">确认删除</button></div>`);
+  },
+  'confirm-del-camera': async el => {
+    const id = el.dataset.id;
+    const cam = (state.cameras || []).find(c => c.id === id);
+    try {
+      await apiSend('DELETE', '/api/cameras/' + encodeURIComponent(id));
+      await loadBackend();
+      closeModal();
+      renderPage();
+      toast(`已删除摄像头「${cam ? cam.name : id}」`, '🗑️');
+    } catch (e) { apiErr(e); }
   },
   'camera-form': el => {
     if (isMockMode()) { toast('离线演示模式只读，不能修改摄像头', '📷'); return; }

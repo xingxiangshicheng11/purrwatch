@@ -106,6 +106,18 @@ def update_camera(
     return camera
 
 
+@router.delete("/{camera_id}", status_code=204)
+def delete_camera(
+    camera_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    camera = _get_owned_camera(db, camera_id, current_user.id)
+    db.delete(camera)
+    db.commit()
+    return None
+
+
 @router.post("/{camera_id}/heartbeat", response_model=CameraOut)
 def camera_heartbeat(
     camera_id: str,
