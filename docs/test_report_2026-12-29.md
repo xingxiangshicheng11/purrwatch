@@ -76,6 +76,7 @@
 | 持续录像/增量登记 | 用真实 5s 关键帧测试视频运行 `media_pipeline.py record --realtime --segment 2 --duration 7 --register --register-interval 0.5`：进程仍在运行时已观测到新分段注册（1 段），结束后共 3 段全部 `available=true`/有 `play_url`，`segments.csv` 含 `#run` 与 3 行时间戳；`--duration 0 --auto-restart --restart-delay 0.5` 运行 8s 后进程仍存活、日志出现自动重启并新增 4 段注册。证据：`test-results/2026-12-29-incremental-record/incremental_record_results.json` |
 | 时间轴状态 | 用今日 eating/drinking seed 事件 + `视频/` 两段真实 mp4 注册到对应时间后，回放时间轴 cell class 为 `tl-cell cat-drink` 与 `tl-cell cat-eat`，图例含「疑似饮水/疑似进食」；无 AI 事件的真实录像显示 `cat-recorded`「已录像（无 AI 事件）」；时间段计算使用 `floor/ceil` 避免毫秒取整导致起始事件漏匹配 |
 | 发现猫的框与提醒 | 向实时页 `detLayer` 注入真实 tracking 载荷（`__pwDetProbe`）：生成 1 个 `.det-box`，标签 `猫 #7`，状态条显示「识别中 · 检测到 1 只猫」；告警页显示 critical seed 告警并可打开详情/查看回放（进食/饮水等 info 事件不作为 critical 告警，展示在事件流/回放时间轴；critical/warning 告警来自禁区、倾倒、烟感、离线、异常事件等） |
+| ROI 拖拽/拉伸 | Playwright 实测：ROI 卡片无 `.roi-input` 数字输入；食盆框可拖动、水盆框可拖右下角手柄拉伸、拖出边界会被限制在 0–100%；添加禁区后可拖动/左上角拉伸；保存后后端 zones 与 DOM 百分比一致（0–1 归一化）；刷新后框位置正确恢复、删除禁区正常；无 page/console error。证据：`test-results/2026-12-29-roi-drag/roi_drag_results.json` |
 | 页面异常 | 上述 UI 冒烟无 page error/console error；仅切换视频源产生媒体请求 `ERR_ABORTED`（浏览器正常中断旧 media 请求，不是接口失败） |
 
 ## 7. 本轮未覆盖 / 后续建议

@@ -494,6 +494,8 @@ const ROI = {
 const normToPct = arr => (Array.isArray(arr) && arr.length === 4)
   ? { x: +(arr[0] * 100).toFixed(2), y: +(arr[1] * 100).toFixed(2), w: +(arr[2] * 100).toFixed(2), h: +(arr[3] * 100).toFixed(2) }
   : null;
+const ROI_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+const roiHandlesHtml = () => ROI_HANDLES.map(h => `<i class="roi-handle roi-handle-${h}" data-handle="${h}"></i>`).join('');
 let roiSeq = 0;
 function resetRoi() {
   state.roi = JSON.parse(JSON.stringify(ROI));
@@ -612,6 +614,99 @@ function fold(id, title, hint, inner, extra = '') {
 function bindFolds() {
   document.querySelectorAll('#pageArea details[data-fold]').forEach(d => {
     d.addEventListener('toggle', () => { state.folds[d.dataset.fold] = d.open; });
+  });
+}
+
+/* ROI 预览：直接拖动框体移动，拖拽 8 个手柄缩放；坐标仍以百分比写回 state.roi */
+function bindRoiDrag() {
+  const preview = document.getElementById('roiPreview');
+  if (!preview || preview.__roiDragBound) return;
+  preview.__roiDragBound = true;
+  const readout = document.getElementById('roiReadout');
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const round2 = v => Math.round(v * 100) / 100;
+  const MIN_SIZE = 2;
+  const boxInfo = key => {
+    if (key === 'feeder') return { box: state.roi.feeder, label: '食盆区域' };
+    if (key === 'water') return { box: state.roi.water, label: '水盆区域' };
+    const m = /^forbid-(\d+)$/.exec(key || '');
+    if (!m) return null;
+    const b = (state.roi.forbid || [])[Number(m[1])];
+    return b ? { box: b, label: `禁区 ${Number(m[1]) + 1}` } : null;
+  };
+  const showReadout = (label, b) => {
+    if (!readout) return;
+    readout.textContent = `${label}：x ${b.x.toFixed(1)}% · y ${b.y.toFixed(1)}% · 宽 ${b.w.toFixed(1)}% · 高 ${b.h.toFixed(1)}%`;
+  };
+  const paintBox = (el, b) => {
+    el.style.left = `${b.x}%`;
+    el.style.top = `${b.y}%`;
+    el.style.width = `${b.w}%`;
+    el.style.height = `${b.h}%`;
+  };
+  preview.addEventListener('pointerdown', e => {
+    const boxEl = e.target.closest('.roi-box');
+    if (!boxEl || !preview.contains(boxEl)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const info = boxInfo(boxEl.dataset.roi);
+    if (!info) return;
+    const handle = e.target.closest('.roi-handle')?.dataset.handle || '';
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = preview.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startBox = { ...info.box };
+    preview.querySelectorAll('.roi-box.active').forEach(el => el.classList.remove('active'));
+    boxEl.classList.add('active');
+    showReadout(info.label, info.box);
+    try { preview.setPointerCapture(pointerId); } catch (err) { /* 忽略 */ }
+    const onMove = ev => {
+      if (ev.pointerId !== pointerId) return;
+      const dx = (ev.clientX - startX) / rect.width * 100;
+      const dy = (ev.clientY - startY) / rect.height * 100;
+      let x = startBox.x, y = startBox.y, w = startBox.w, h = startBox.h;
+      if (!handle) {
+        x = clamp(startBox.x + dx, 0, 100 - startBox.w);
+        y = clamp(startBox.y + dy, 0, 100 - startBox.h);
+      } else {
+        if (handle.includes('e')) w = clamp(startBox.w + dx, MIN_SIZE, 100 - startBox.x);
+        if (handle.includes('s')) h = clamp(startBox.h + dy, MIN_SIZE, 100 - startBox.y);
+        if (handle.includes('w')) {
+          const right = startBox.x + startBox.w;
+          const nextX = clamp(startBox.x + dx, 0, right - MIN_SIZE);
+          x = nextX;
+          w = right - nextX;
+        }
+        if (handle.includes('n')) {
+          const bottom = startBox.y + startBox.h;
+          const nextY = clamp(startBox.y + dy, 0, bottom - MIN_SIZE);
+          y = nextY;
+          h = bottom - nextY;
+        }
+      }
+      info.box.x = round2(clamp(x, 0, 100));
+      info.box.y = round2(clamp(y, 0, 100));
+      info.box.w = round2(clamp(w, MIN_SIZE, 100 - info.box.x));
+      info.box.h = round2(clamp(h, MIN_SIZE, 100 - info.box.y));
+      paintBox(boxEl, info.box);
+      showReadout(info.label, info.box);
+      ev.preventDefault();
+    };
+    const onUp = ev => {
+      if (ev.pointerId !== pointerId) return;
+      try { preview.releasePointerCapture(pointerId); } catch (err) { /* 忽略 */ }
+      preview.removeEventListener('pointermove', onMove);
+      preview.removeEventListener('pointerup', onUp);
+      preview.removeEventListener('pointercancel', onUp);
+      boxEl.classList.remove('active');
+      showReadout(info.label, info.box);
+    };
+    preview.addEventListener('pointermove', onMove);
+    preview.addEventListener('pointerup', onUp);
+    preview.addEventListener('pointercancel', onUp);
   });
 }
 
@@ -2344,6 +2439,25 @@ renderers.alerts = () => {
       ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
       ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
     </section>
+
+    <section class="card card-focus" style="margin-top:26px">
+      <div class="section-head" style="margin-bottom:14px"><div><h3>ROI 配置</h3><div class="sub">当前摄像头：${esc(CAM.name || CAM.id || '未配置')} · 预览按摄像头原图 640×480（4:3）铺满；0–1 归一化坐标与 AI 同一口径，保存后 PUT /api/settings/roi 并推给 pet/ai/{camera}/config/roi</div></div><button class="btn btn-ghost btn-sm" data-action="save-roi">${I.check} 保存 ROI</button></div>
+      ${(state.cameras || []).length > 1 ? `<div class="tabs" style="margin-bottom:12px">${state.cameras.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
+      <div class="roi-preview" id="roiPreview">
+        ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
+        ${[['feeder', '食盆区域'], ['water', '水盆区域']].map(([k, label]) => `<div class="roi-box" data-roi="${k}" style="left:${state.roi[k].x}%;top:${state.roi[k].y}%;width:${state.roi[k].w}%;height:${state.roi[k].h}%"><span class="roi-label">${label}</span>${roiHandlesHtml()}</div>`).join('')}
+        ${(state.roi.forbid || []).map((b, idx) => `<div class="roi-box forbid" data-roi="forbid-${idx}" style="left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%"><span class="roi-label">禁区 ${idx + 1}</span>${roiHandlesHtml()}</div>`).join('')}
+      </div>
+      <div class="roi-readout" id="roiReadout">拖动框体移动，拖拽 8 个手柄缩放；完成点击「保存 ROI」写入后端</div>
+      <div class="section-head" style="margin-top:18px;margin-bottom:8px"><div><h3 style="font-size:14px">禁入区域</h3><div class="sub">猫进入这些区域会生成 zone_intrusion 事件与告警</div></div><button class="link-btn" data-action="add-forbid">${I.plus} 添加禁区</button></div>
+      ${(state.roi.forbid || []).map((b, idx) => `<div class="roi-forbid-row">
+        <i class="roi-dot forbid"></i>
+        <span>禁区 ${idx + 1}</span>
+        <span class="faint" style="font-size:11.5px;margin-left:auto">在预览图上拖动/拉伸</span>
+        <button class="link-btn" data-action="del-forbid" data-idx="${idx}" style="color:#C04C5D">删除</button>
+      </div>`).join('') || '<div class="faint" style="font-size:11.5px">还没有禁区（可选）</div>'}
+      <p class="faint" style="font-size:11.5px;margin:14px 0 0">食盆区、水盆区用来判断「有没有猫在吃 / 在喝」；画面其余区域一并检测，用于识别猫的位置和活动。判定锚点取猫框底边中点（bottom_center），和 AI 的 zones 口径一致；可在监控页顶部切换已配置摄像头。</p>
+    </section>
   </div>`;
 };
 
@@ -3198,6 +3312,7 @@ function renderPage() {
   }
   renderNav();
   bindChartHover();
+  bindRoiDrag();
   bindFolds();
   if (state.page === 'env') renderEnvChart();
   else if (envChart) {
