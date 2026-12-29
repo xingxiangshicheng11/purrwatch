@@ -2191,14 +2191,12 @@ renderers.alerts = () => {
       ${thRow('humi_max', '湿度上限', '', '%', 50, 95)}
       ${thRow('food_low', '食盆低粮阈值', '', 'g', 0, 300)}
       ${thRow('water_low', '水盆低水阈值', '', 'g', 0, 500)}
-      <div class="section-head" style="margin-top:24px"><h3>录像与离线</h3></div>
-      ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
-      ${thRow('retention', '录像保留', '', '天', 1, 365)}
     </section>
 
     <section style="margin-top:26px">
-      <div class="section-head"><div><h3>烟雾阈值</h3><div class="sub">MQ-2 原始 ADC 电压，未标定、不代表烟雾浓度；≥ 此值生成 critical 告警并标 anomaly_smoke</div></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
-      ${thRow('smoke', '烟雾报警阈值（MQ-2）', '普通室内读数约 58–76 mV，阈值定得过高会长期不触发', 'mV', 200, 5000, 50)}
+      <div class="section-head"><div><h3>其它</h3><div class="sub">烟雾按 MQ-2 原始 ADC 电压判定，未标定、不代表烟雾浓度；≥ 此值生成严重告警</div></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
+      ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
+      ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
     </section>
   </div>`;
 };
