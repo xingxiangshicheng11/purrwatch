@@ -130,7 +130,7 @@
 | GET | `/api/events/{event_id}/clip` | 事件片段信息，返回 `available` 与可播放地址 `clip_url`；没有 `clip_path` 返回 404 |
 | GET | `/api/events/{event_id}/clip/file` | 获取事件片段 MP4 文件；片段不存在或路径非法返回 404 |
 | GET | `/api/events/{event_id}/snapshot` | 获取事件抓拍 JPG 文件（`storage/snapshots/{camera_id}/{event_id}.jpg`）；AI 管线在事件产生时保存，文件不存在返回 404 |
-| GET | `/api/alerts` | 告警列表 |
+| GET | `/api/alerts` | 告警列表，支持可选 `date=YYYY-MM-DD` 按北京时间当天筛选 `created_ts_ms`；不传返回全部，非法日期返回 422 |
 | POST | `/api/alerts/{alert_id}/read` | 标记告警已读 |
 
 事件响应字段：`id`、`camera_id`、`event_type`、`category`、`cat_id`、`identity`、`confidence`、`start_ts_ms`、`end_ts_ms`、`weight_change_g`、`clip_path`、`clip_available`、`snapshot_available`、`meta`。`clip_available` 表示片段文件已实际生成，`snapshot_available` 表示抓拍文件已存在；前端据此决定是否展示播放片段与真实缩略图。
@@ -235,7 +235,7 @@
 | DELETE | `/api/devices/{device_id}` | 删除设备，并级联删除其授权、操作限制、自动规则和指令记录 |
 | PATCH | `/api/devices/{device_id}/authorization` | 设置自动控制授权，body: `{"authorized": true}` |
 | POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；MQTT 启用时发布控制指令并先返回 `pending`，收到回执后更新为 `success`/`failed`；MQTT 未启用时保持演示模式立即成功（仅更新本地状态，未真实下发设备） |
-| GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录、执行回执与失败信息 |
+| GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录、执行回执与失败信息；支持可选 `date=YYYY-MM-DD` 按北京时间当天筛选 `issued_ts_ms`，`limit` 默认 50、范围 1～500 |
 | GET | `/api/devices/{device_id}/limits` | 查询设备操作限制及今日已执行次数 `used_today`（按北京时间当天统计 `pending` 和 `success` 指令） |
 | PATCH | `/api/devices/{device_id}/limits` | 设置现有智能宠物设备操作限制，body 示例：`{"daily_operation_limit": 5, "single_feed_limit": 1}`；返回包含 `used_today`；超限指令拒绝并返回失败原因。`pet_feeder` 的 `single_feed_limit` 单位为份（1 份 = 15 g，前端按克展示并换算），`water_fountain` 单位为 mL |
 | GET | `/api/auto-rules` | 自动控制规则列表 |

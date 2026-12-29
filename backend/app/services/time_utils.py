@@ -13,6 +13,12 @@ def beijing_day_bounds_ms(now_ms: int) -> tuple[int, int]:
     return int(start.timestamp() * 1000), int((start + timedelta(days=1)).timestamp() * 1000)
 
 
+def beijing_date_bounds_ms(value: str) -> tuple[int, int]:
+    day = datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=BEIJING_TZ)
+    start = int(day.timestamp() * 1000)
+    return start, start + 24 * 3600 * 1000
+
+
 def _parse_hhmm(value: str) -> int | None:
     try:
         hour_text, minute_text = value.strip().split(":", 1)
