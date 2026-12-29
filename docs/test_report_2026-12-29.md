@@ -50,10 +50,23 @@
 - 猫参考图缩略图支持删除确认（调用 `DELETE /api/cats/{id}/reference-images/{filename}`）。
 - 前端原型精简界面（PR #51）：6 个主导航、告警已读/未读交互、精简猫卡片；阈值与 ROI 合并到「事件与告警」页。
 - 摄像头休眠：当前版本没有单独休眠开关，仅 `offline_threshold_s`（设备/摄像头 MQTT 心跳离线判定）。
+- 回放逻辑修复：`daySegments` 按自然日区间重叠裁剪（支持跨午夜分段）；进入回放/切换日期/刷新时重拉 `/api/recordings`；事件时刻无录像时自动跳到最近可用分段并提示；无录像时给出录制与刷新引导；`deploy/demo.ps1` 默认自动推流录像并注册；页面跨零点自动同步日期。
 
-## 5. 本轮未覆盖 / 后续建议
+## 5. 回放专项验证（真实 mp4）
 
-- 未在本轮重新录制真实 MediaMTX/FFmpeg 录像并回放今日真实 mp4；媒体链路历史证据见 `docs/test_report_2026-12-25.md` 与 `test-results/2026-12-28-video/`。
+使用临时 DB/storage + 本地后端/前端 + FFmpeg 生成的真实 20 秒 mp4，通过 `POST /api/recordings` 注册后 Playwright 验证：
+
+| 场景 | 结果 |
+|---|---|
+| 初始无录像 | 显示「当天还没有可用录像文件」与「刷新录像」按钮，无 `video` 元素 |
+| 页面不刷新注册今日录像 → 点击刷新录像 | 出现 `<video id="replayVideo">`，`readyState=4`、`duration=20`、播放后 `currentTime` 前进、无错误 |
+| 跨午夜分段（昨天 23:59:50–今天 00:00:10） | 选择昨天后出现可用分段并可加载视频 |
+| 点击今日 seed 事件（事件时刻不在录像内） | 自动跳最近可用分段并显示提示，视频可加载 |
+| 页面异常 | 无 page error、无失败请求、无控制台错误 |
+
+## 6. 本轮未覆盖 / 后续建议
+
+- 未在真实 MediaMTX + `deploy/demo.ps1` 全流程下重跑自动录像（脚本已更新并通过 UTF-8 PowerShell 语法解析；回放播放使用真实 mp4 + 后端录制注册接口验证）；媒体链路历史证据见 `docs/test_report_2026-12-25.md` 与 `test-results/2026-12-28-video/`。
 - 未在本轮用真实 MQTT Broker 对新账号自定义 `env-*` 节点灌遥测并观察 WS/KPI 曲线；后端遥测/隔离用例已通过，前端动态下拉选中已验证，建议答辩前补一次实机/模拟器端到端。
 - 未在本轮重跑 AI 测试集与树莓派实机流；AI 相关变更未在本轮修改，历史验证见 `docs/P1_DESKTOP_VALIDATION_2026-12-27.md` 等。
 - `docs/screenshots/` 仍是旧版多页面布局截图，待最终 UI 冻结后补拍。
