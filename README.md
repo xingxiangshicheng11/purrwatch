@@ -58,7 +58,8 @@ BearPi A/B/C（E53-IA1/IS1/SF1）
 - Python 3.13（仓库当前使用 `.venv/`）
 - Node.js 24 与 npm（其他满足 Vite 6 的 Node 版本亦可）
 - Docker Desktop（运行 Mosquitto/MediaMTX/可选服务）或本机 Mosquitto 2.x
-- 可选：FFmpeg、真实 BearPi 三节点与摄像头
+- 可选：FFmpeg（需同时提供 `ffmpeg.exe` 与 `ffprobe.exe`，Windows 可 `winget install --id Gyan.FFmpeg -e`；也可用 `FFMPEG_EXE`/`FFPROBE_EXE` 或脚本参数指定）、真实 BearPi 三节点与摄像头
+- 录像脚本依赖 Python `httpx`（`backend/requirements.txt` 已包含；若用系统 Python 直接运行 `scripts\media_pipeline.py`，先执行 `python -m pip install -r scripts\requirements.txt`）
 
 安装后端和前端依赖（仓库根目录）：
 

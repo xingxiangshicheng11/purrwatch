@@ -27,8 +27,8 @@
 注意（如实说明）：
 
 1. ``-c copy`` 按关键帧切，片段的起点可能比请求时间稍早（通常 < 2 秒），这是为了避免重编码掉画质；
-2. 本脚本只负责**文件**，不写 ``recordings`` 表；入库应由录制服务或后台负责，见文末"缺口"。
-3. ffmpeg 找不到时脚本会去 winget 安装目录兜底查找，也可以用 ``--ffmpeg`` 显式指定。
+2. ``record`` 只负责写文件；加 ``--register``（需 ``--token``）时按 ``--register-interval`` 把已完成分段增量 ``POST /api/recordings`` 登记；不加则仅落盘，由录制服务/后台登记。
+3. ffmpeg/ffprobe 找不到时脚本会去 winget 安装目录兜底查找，也可以用 ``--ffmpeg`` / ``--ffprobe`` 显式指定（Windows 可设 ``FFPROBE_EXE``）；``--register``/``cleanup`` 需要 Python ``httpx``。
 """
 
 import argparse
@@ -77,9 +77,16 @@ def _tool_override(args: argparse.Namespace) -> str | None:
     return getattr(args, "ffmpeg", None)
 
 
+def _ffprobe_override(args: argparse.Namespace) -> str | None:
+    return getattr(args, "ffprobe", None) or os.environ.get("FFPROBE_EXE")
+
+
 def _ffprobe_for(ffmpeg_path: str, override: str | None) -> str:
     if override:
-        return str(Path(override).with_name("ffprobe.exe"))
+        path = Path(override)
+        if not path.exists():
+            raise SystemExit(f"指定的 ffprobe 不存在：{override}")
+        return str(path)
     sibling = Path(ffmpeg_path).with_name("ffprobe.exe")
     return str(sibling) if sibling.exists() else find_tool("ffprobe")
 
@@ -309,7 +316,7 @@ def cmd_testvideo(args: argparse.Namespace) -> int:
             str(out),
         ],
     )
-    ffprobe = _ffprobe_for(ffmpeg, _tool_override(args))
+    ffprobe = _ffprobe_for(ffmpeg, _ffprobe_override(args))
     print(f"[ok] 测试视频：{out}  时长 {probe_duration_s(ffprobe, out)}s")
     return 0
 
@@ -324,7 +331,13 @@ def register_segments(rows: list[dict], camera_id: str, api_base: str, token: st
         print("[!] 没有 token（--token 或环境变量 PURRWATCH_TOKEN），跳过入库；录像文件已在盘上")
         return 0
 
-    import httpx
+    try:
+        import httpx
+    except ImportError:
+        print(
+            "[!] 缺少 Python 依赖 httpx：请运行 python -m pip install -r scripts/requirements.txt（或 backend/requirements.txt）"
+        )
+        return 0
 
     url = f"{api_base.rstrip('/')}/api/recordings"
     headers = {"Authorization": f"Bearer {token}"}
@@ -351,117 +364,219 @@ def register_segments(rows: list[dict], camera_id: str, api_base: str, token: st
     return registered
 
 
-def cmd_record(args: argparse.Namespace) -> int:
-    """分段录制。
+def _move_recorded_segment(
+    storage: Path,
+    camera_id: str,
+    base_ms: int,
+    segment_seconds: int,
+    row: dict,
+    run_dir: Path,
+    sidecar_seen: set[Path],
+) -> dict | None:
+    """把一个已完成分段改名落到按起始日期分目录，并追加 segments.csv。"""
+    source = run_dir / row["name"]
+    if not source.exists():
+        return None
+    start_ms = base_ms + int(round(float(row["start_s"]) * 1000))
+    end_ms = base_ms + int(round(float(row["end_s"]) * 1000))
+    if end_ms <= start_ms:
+        return None
+    duration_s = round((end_ms - start_ms) / 1000, 2)
+    target_dir = day_dir(storage, camera_id, start_ms)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / segment_name(camera_id, datetime.fromtimestamp(start_ms / 1000))
+    if target.exists():
+        target = target.with_name(f"{target.stem}_{start_ms % 1000:03d}.mp4")
+    suffix = 1
+    while target.exists():
+        target = target.with_name(f"{target.stem}_{start_ms % 1000:03d}_{suffix}.mp4")
+        suffix += 1
+    try:
+        source.rename(target)
+    except OSError:
+        return None
+    # ffmpeg 在 -t 到点时偶尔会多吐一个 0.1 秒的空壳尾段，这类片段不算录像、也不入库
+    if duration_s < 1.0:
+        target.unlink(missing_ok=True)
+        print(f"[i] 丢弃过短尾段 {duration_s}s（{target.name}），不计入录像索引")
+        return None
+    with (target_dir / "segments.csv").open("a", encoding="utf-8") as handle:
+        if target_dir not in sidecar_seen:
+            handle.write(f"#run,{base_ms},{segment_seconds}\n")
+            sidecar_seen.add(target_dir)
+        handle.write(f"{target.name},{start_ms},{end_ms}\n")
+    return {
+        "file_path": f"storage/recordings/{camera_id}/{target_dir.name}/{target.name}",
+        "start_ts_ms": start_ms,
+        "end_ts_ms": end_ms,
+        "duration_s": duration_s,
+        "size_mb": round(target.stat().st_size / 1024 / 1024, 2),
+    }
 
-    实现说明（踩过的坑，别改回去）：
-    本机 ffmpeg 9.1（Gyan build）里 ``-strftime 1`` 和 ``-segment_time`` 一起用会只吐一个 0.08 秒的
-    空壳文件（实测复现三次）。所以改成：先用 ``.tmp_seg_%03d.mp4`` 顺序命名录制，同时让 ffmpeg
-    写 ``-segment_list csv`` 拿到每段的真实起止秒数，录完再按
-    ``{camera_id}_{YYYYMMDD_HHMMSS}.mp4`` 改名，并把起止时间落到当天的 ``segments.csv``，
-    后续截片段直接用它换算绝对时间，不靠猜 mtime。
+
+def cmd_record(args: argparse.Namespace) -> int:
+    """分段录制（支持持续录制与分段增量登记）。
+
+    - ffmpeg 用 ``.tmp_seg_<base_ms>_%03d.mp4`` 录制并实时写 ``-segment_list csv``；
+    - 运行期间按 ``--register-interval`` 轮询 segment_list，每完成一段就改名到对应自然日目录、
+      追加 segments.csv，并立即 ``POST /api/recordings`` 登记，不再等到录制进程退出才入库；
+    - 跨午夜分段按每段 start_ms 归属日期目录；
+    - ``--duration 0`` 配合 ``--auto-restart`` 可在 RTSP 断流/源退出后自动重启，形成持续录像。
     """
     ffmpeg = find_tool("ffmpeg", _tool_override(args))
     storage = Path(args.storage)
     camera_id = args.camera_id
+    interval = max(0.2, float(getattr(args, "register_interval", 2.0)))
+    auto_restart = bool(getattr(args, "auto_restart", False))
+    restart_delay = max(0.5, float(getattr(args, "restart_delay", 3.0)))
+    token = args.token or os.environ.get("PURRWATCH_TOKEN", "")
+    do_register = bool(args.register and token)
+    if args.register and not token:
+        print("[!] 未提供 --token / PURRWATCH_TOKEN：录像仍会落盘，但不会调用 /api/recordings 注册")
+    exit_code = 0
 
-    base_epoch = time.time()
-    today = day_dir(storage, camera_id, int(base_epoch * 1000))
-    today.mkdir(parents=True, exist_ok=True)
-    list_csv = today / f".segment_list_{int(base_epoch)}.csv"
-    pattern = str(today / ".tmp_seg_%03d.mp4")
+    while True:
+        base_epoch = time.time()
+        base_ms = int(base_epoch * 1000)
+        run_dir = day_dir(storage, camera_id, base_ms)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        list_csv = run_dir / f".segment_list_{base_ms}.csv"
+        pattern = str(run_dir / f".tmp_seg_{base_ms}_%03d.mp4")
+        err_log = run_dir / f".ffmpeg_{base_ms}.log"
+        ff_args = [
+            "-i",
+            args.source,
+            "-c",
+            "copy",
+            "-f",
+            "segment",
+            "-segment_format",
+            "mp4",
+            "-segment_time",
+            str(args.segment),
+            "-reset_timestamps",
+            "1",
+            "-segment_list",
+            str(list_csv),
+            "-segment_list_type",
+            "csv",
+            pattern,
+        ]
+        if args.realtime:
+            # 文件源当摄像头用时按实时速度读，墙钟时间才和录像时间对得上
+            ff_args = ["-re", *ff_args]
+        if args.duration > 0:
+            ff_args = ["-t", str(args.duration), *ff_args]
+        command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *ff_args]
+        print(" ".join(command), flush=True)
 
-    ff_args = [
-        "-i",
-        args.source,
-        "-c",
-        "copy",
-        "-f",
-        "segment",
-        "-segment_format",
-        "mp4",
-        "-segment_time",
-        str(args.segment),
-        "-reset_timestamps",
-        "1",
-        "-segment_list",
-        str(list_csv),
-        "-segment_list_type",
-        "csv",
-        pattern,
-    ]
-    if args.realtime:
-        # 文件源想装成"实时摄像头"时加 -re：按帧率节奏读，墙钟时间和录像时间才对得上
-        ff_args = ["-re", *ff_args]
-    if args.duration > 0:
-        ff_args = ["-t", str(args.duration), *ff_args]
-    interrupted = False
-    try:
-        run_ffmpeg(ffmpeg, ff_args)
-    except SystemExit as exc:
-        if not list_csv.exists():
-            raise
-        interrupted = True
-        print(f"[!] ffmpeg 中途退出，已保留已录内容：{exc}")
+        processed: set[str] = set()
+        done: list[dict] = []
+        sidecar_seen: set[Path] = set()
+        user_interrupted = False
+        interrupted = False
+        stderr_text = ""
 
-    rows = read_segment_list(list_csv)
-    if not rows:
-        raise SystemExit("没录出任何分段，检查 --source 是否可读")
+        def drain(final: bool = False) -> None:
+            if not list_csv.exists():
+                return
+            for row in read_segment_list(list_csv):
+                if row["name"] in processed:
+                    continue
+                source = run_dir / row["name"]
+                if not source.exists():
+                    continue
+                processed.add(row["name"])
+                out = _move_recorded_segment(storage, camera_id, base_ms, args.segment, row, run_dir, sidecar_seen)
+                if not out:
+                    continue
+                done.append(out)
+                print(json.dumps(out, ensure_ascii=False), flush=True)
+                if do_register:
+                    register_segments([out], camera_id, args.api_base, token)
 
-    base_ms = int(base_epoch * 1000)
-    done: list[dict] = []
-    sidecar_lines: list[str] = []
-    for row in rows:
-        source = today / row["name"]
-        if not source.exists():
-            continue
-        start_ms = base_ms + int(row["start_s"] * 1000)
-        end_ms = base_ms + int(row["end_s"] * 1000)
-        target = today / segment_name(camera_id, datetime.fromtimestamp(start_ms / 1000))
-        if target.exists():
-            target = target.with_name(f"{target.stem}_{start_ms % 1000:03d}.mp4")
-        source.rename(target)
-        done.append(
-            {
-                "file_path": f"storage/recordings/{camera_id}/{today.name}/{target.name}",
-                "start_ts_ms": start_ms,
-                "end_ts_ms": end_ms,
-                "duration_s": round((end_ms - start_ms) / 1000, 2),
-                "size_mb": round(target.stat().st_size / 1024 / 1024, 2),
-            }
+        try:
+            err_file = open(err_log, "w", encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise SystemExit(f"无法写入 ffmpeg 日志 {err_log}：{exc}") from exc
+        try:
+            proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=err_file)
+        except OSError as exc:
+            err_file.close()
+            err_log.unlink(missing_ok=True)
+            raise SystemExit(f"启动 ffmpeg 失败：{exc}") from exc
+
+        last_poll = 0.0
+        try:
+            while True:
+                if proc.poll() is not None:
+                    break
+                now = time.time()
+                if now - last_poll >= interval:
+                    drain(final=False)
+                    last_poll = now
+                time.sleep(0.2)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        except KeyboardInterrupt:
+            user_interrupted = True
+            interrupted = True
+            print("\n[!] 收到中断，正在停止 ffmpeg 并登记已完成的片段...")
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        finally:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            try:
+                err_file.close()
+            except Exception:
+                pass
+            drain(final=True)
+            try:
+                stderr_text = err_log.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                stderr_text = ""
+            list_csv.unlink(missing_ok=True)
+            for leftover in run_dir.glob(f".tmp_seg_{base_ms}_*.mp4"):
+                leftover.unlink(missing_ok=True)
+            err_log.unlink(missing_ok=True)
+
+        if proc.returncode not in (0, None) and not user_interrupted:
+            interrupted = True
+            if not done:
+                raise SystemExit(f"ffmpeg 失败（{proc.returncode}）：\n{stderr_text.strip()[:800]}")
+            print(f"[!] ffmpeg 中途退出（{proc.returncode}），已保留已录内容：{stderr_text.strip()[:300]}")
+        print(
+            f"[ok] 本次录制 {len(done)} 段（目标每段 {args.segment}s；增量登记 {len(done) if do_register else 0} 段）",
+            flush=True,
         )
-
-    list_csv.unlink(missing_ok=True)
-    for leftover in today.glob(".tmp_seg_*.mp4"):
-        leftover.unlink(missing_ok=True)
-
-    # ffmpeg 在 -t 到点时偶尔会多吐一个 0.1 秒的空壳尾段，这类片段不算录像、也不入库
-    tail = [row for row in done if row["duration_s"] < 1.0]
-    if tail:
-        for row in tail:
-            print(f"[i] 丢弃尾段 {row['duration_s']}s（{row['file_path']}），不计入录像索引")
-            (storage / row["file_path"]).unlink(missing_ok=True)
-        done = [row for row in done if row["duration_s"] >= 1.0]
-
-    sidecar_lines = [f"{Path(row['file_path']).name},{row['start_ts_ms']},{row['end_ts_ms']}" for row in done]
-    if sidecar_lines:
-        with (today / "segments.csv").open("a", encoding="utf-8") as handle:
-            handle.write(f"#run,{base_ms},{args.segment}\n")
-            handle.write("\n".join(sidecar_lines) + "\n")
-
-    print(f"[ok] 本次录制 {len(done)} 段（目标每段 {args.segment}s）：")
-    for row in done:
-        print(json.dumps(row, ensure_ascii=False))
-    print("\nfile_path 是相对 storage 的路径，可直接作为 recordings 表的一行；")
-    print("起止时间同时写入当天的 segments.csv，clip 子命令靠它按事件时间截片段。")
-    if args.register:
-        register_segments(done, camera_id, args.api_base, args.token)
-    return 1 if interrupted else 0
+        if interrupted:
+            exit_code = 1
+        if auto_restart and args.duration <= 0 and not user_interrupted:
+            print(f"[i] {restart_delay:.1f}s 后自动重新开始录制...", flush=True)
+            time.sleep(restart_delay)
+            continue
+        return exit_code
 
 
 def cmd_clip(args: argparse.Namespace) -> int:
     ffmpeg = find_tool("ffmpeg", _tool_override(args))
-    ffprobe = _ffprobe_for(ffmpeg, _tool_override(args))
+    ffprobe = _ffprobe_for(ffmpeg, _ffprobe_override(args))
     storage = Path(args.storage)
 
     segments = collect_segments(storage, args.camera_id)
@@ -585,7 +700,13 @@ def resolve_retention_days(args: argparse.Namespace) -> tuple[int, str]:
     if not token:
         return DEFAULT_RETENTION_DAYS, "兜底（没给 --days 也没 token）"
 
-    import httpx
+    try:
+        import httpx
+    except ImportError:
+        print(
+            "[!] 缺少 Python 依赖 httpx：使用后台保留天数需要先运行 python -m pip install -r scripts/requirements.txt"
+        )
+        return DEFAULT_RETENTION_DAYS, "默认"
 
     url = f"{args.api_base.rstrip('/')}/api/settings"
     try:
@@ -716,7 +837,7 @@ def storage_usage(storage: Path) -> dict:
 def cmd_check(args: argparse.Namespace) -> int:
     """检查录像质量：码率上限、占用空间、同一次录制内是否断流。"""
     ffmpeg = find_tool("ffmpeg", _tool_override(args))
-    ffprobe = _ffprobe_for(ffmpeg, _tool_override(args))
+    ffprobe = _ffprobe_for(ffmpeg, _ffprobe_override(args))
     storage = Path(args.storage)
     segments = collect_segments(storage, args.camera_id)
     if not segments:
@@ -796,7 +917,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 def cmd_list(args: argparse.Namespace) -> int:
     storage = Path(args.storage)
     try:
-        ffprobe = _ffprobe_for(find_tool("ffmpeg", _tool_override(args)), _tool_override(args))
+        ffprobe = _ffprobe_for(find_tool("ffmpeg", _tool_override(args)), _ffprobe_override(args))
     except SystemExit:
         ffprobe = ""
         print("[i] 没找到 ffprobe，时长列显示为 ?")
@@ -821,6 +942,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="PurrWatch 录像/片段脚本（FFmpeg）")
     parser.add_argument("--storage", default=str(DEFAULT_STORAGE), help="storage 根目录，默认仓库下 storage/")
     parser.add_argument("--ffmpeg", default=None, help="ffmpeg.exe 完整路径（默认自动查找）")
+    parser.add_argument(
+        "--ffprobe",
+        default=os.environ.get("FFPROBE_EXE"),
+        help="ffprobe.exe 完整路径（默认与 ffmpeg 同目录/PATH/winget 自动查找，或环境变量 FFPROBE_EXE）",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_test = sub.add_parser("testvideo", help="生成测试视频")
@@ -845,6 +971,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_record.add_argument("--token", default=os.environ.get("PURRWATCH_TOKEN", ""), help="后台 Bearer token")
     p_record.add_argument("--api-base", default=DEFAULT_API_BASE, help="后台地址，默认 http://127.0.0.1:8000")
+    p_record.add_argument(
+        "--register-interval",
+        type=float,
+        default=2.0,
+        help="轮询 segment_list 并增量登记新分段的间隔秒数，默认 2.0（运行中即可在回放刷新看到）",
+    )
+    p_record.add_argument(
+        "--auto-restart",
+        action="store_true",
+        help="持续录制（--duration 0）时 ffmpeg 退出/断流后自动重启，默认关闭",
+    )
+    p_record.add_argument("--restart-delay", type=float, default=3.0, help="自动重启前等待秒数，默认 3.0")
     p_record.set_defaults(func=cmd_record)
 
     p_clip = sub.add_parser("clip", help="按事件时间截取片段")

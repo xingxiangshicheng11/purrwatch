@@ -66,7 +66,19 @@
 
 补充：用仓库 `视频/` 目录 3 个真实视频实测（`2db02b7639ab1c43c6ee7d075e888abf.mp4` 20.92s 作为今日第 1 段、`7b04c47fc62641d00ee431ad0ffb424a.mp4` 14.87s 作为今日第 2 段、`b1d1fc5d94793d49a90e3e6c2f4de5e8.mp4` 9.87s 作为昨日 23:59:55 跨午夜段）：三段 `available=true`，页面不刷新刷新录像后均可起播，`readyState=4`、时长分别约 20.92/14.87/9.87s、`currentTime` 前进；跨午夜段在今日被裁剪为 `00:00–00:00:05` 一段、昨日为 `23:59–24:00` 一段；相邻分段边界点击修复为归属下一段（`segmentAt` 使用 `[from,to)`），无 page error/失败请求/控制台错误。证据：`test-results/2026-12-29-video-replay/video_replay_results.json`。
 
-## 6. 本轮未覆盖 / 后续建议
+## 6. 依赖、环境检查与当天回放/持续录像补测
+
+| 项目 | 结果 |
+|---|---|
+| `httpx` 依赖 | 新增 `scripts/requirements.txt`（`httpx>=0.27`）；`deploy/demo.ps1` 预检 `python -c "import httpx"`，缺失时给出安装命令；`media_pipeline.py` 缺失 `httpx` 时不再抛异常而是明确提示；README/deploy/frontend-guide 已补充 |
+| Windows FFmpeg/FFprobe | `deploy/demo.ps1` 预检同时检查 `ffmpeg.exe` 与 `ffprobe.exe`（支持 `-FfmpegExe`/`-FfprobeExe` 与 `FFMPEG_EXE`/`FFPROBE_EXE`）；`media_pipeline.py` 新增 `--ffprobe` 并支持 `FFPROBE_EXE`；文档补充 `winget install --id Gyan.FFmpeg -e` |
+| 查看当天录像 | 监控页今天标签新增「看今天回放」入口（2 个 `data-today=1` 按钮）；Playwright 点击后回放标签激活、日期为今天、`#replayVideo` 加载成功（实测 `readyState=4`、时长 14.869s）。证据：`test-results/2026-12-29-ai-status/today_entry_result.json` |
+| 持续录像/增量登记 | 用真实 5s 关键帧测试视频运行 `media_pipeline.py record --realtime --segment 2 --duration 7 --register --register-interval 0.5`：进程仍在运行时已观测到新分段注册（1 段），结束后共 3 段全部 `available=true`/有 `play_url`，`segments.csv` 含 `#run` 与 3 行时间戳；`--duration 0 --auto-restart --restart-delay 0.5` 运行 8s 后进程仍存活、日志出现自动重启并新增 4 段注册。证据：`test-results/2026-12-29-incremental-record/incremental_record_results.json` |
+| 时间轴状态 | 用今日 eating/drinking seed 事件 + `视频/` 两段真实 mp4 注册到对应时间后，回放时间轴 cell class 为 `tl-cell cat-drink` 与 `tl-cell cat-eat`，图例含「疑似饮水/疑似进食」；无 AI 事件的真实录像显示 `cat-recorded`「已录像（无 AI 事件）」；时间段计算使用 `floor/ceil` 避免毫秒取整导致起始事件漏匹配 |
+| 发现猫的框与提醒 | 向实时页 `detLayer` 注入真实 tracking 载荷（`__pwDetProbe`）：生成 1 个 `.det-box`，标签 `猫 #7`，状态条显示「识别中 · 检测到 1 只猫」；告警页显示 critical seed 告警并可打开详情/查看回放（进食/饮水等 info 事件不作为 critical 告警，展示在事件流/回放时间轴；critical/warning 告警来自禁区、倾倒、烟感、离线、异常事件等） |
+| 页面异常 | 上述 UI 冒烟无 page error/console error；仅切换视频源产生媒体请求 `ERR_ABORTED`（浏览器正常中断旧 media 请求，不是接口失败） |
+
+## 7. 本轮未覆盖 / 后续建议
 
 - 未在真实 MediaMTX + `deploy/demo.ps1` 全流程下重跑自动录像（脚本已更新并通过 UTF-8 PowerShell 语法解析；回放播放使用真实 mp4 + 后端录制注册接口验证）；媒体链路历史证据见 `docs/test_report_2026-12-25.md` 与 `test-results/2026-12-28-video/`。
 - 未在本轮用真实 MQTT Broker 对新账号自定义 `env-*` 节点灌遥测并观察 WS/KPI 曲线；后端遥测/隔离用例已通过，前端动态下拉选中已验证，建议答辩前补一次实机/模拟器端到端。

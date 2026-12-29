@@ -1748,6 +1748,9 @@ svg { display: block; }
   bottom: 0;
   min-width: 2px;
 }
+.tl-cell.cat-recorded {
+  background: #b9c7d8;
+}
 .tl-cell.cat-none {
   background: #e3ebf4;
 }
@@ -1841,6 +1844,10 @@ svg { display: block; }
   border: 1px solid rgba(27, 43, 61, 0.08);
   flex: 0 0 auto;
 }
+.tl-sw.cat-recorded {
+  background: #b9c7d8;
+  border-color: #a9bbce;
+}
 .tl-sw.cat-none {
   background: #e3ebf4;
   border-color: #cbd7e4;
@@ -1885,6 +1892,9 @@ svg { display: block; }
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-2);
+}
+.tl-hover.cat-recorded .tl-hover-top b {
+  color: #47627d;
 }
 .tl-hover.cat-none .tl-hover-top b {
   color: #55677c;
