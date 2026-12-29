@@ -581,9 +581,9 @@ const state = {
 };
 
 /* 默认折叠区：只留一行标题与摘要 */
-function fold(id, title, hint, inner) {
+function fold(id, title, hint, inner, extra = '') {
   return `<details class="fold" data-fold="${id}" ${state.folds[id] ? 'open' : ''}>
-    <summary><span class="fold-title">${title}</span><span class="fold-hint">${hint}</span><span class="fold-chev">›</span></summary>
+    <summary><span class="fold-title">${title}</span><span class="fold-hint">${hint}</span>${extra ? `<span class="fold-extra">${extra}</span>` : ''}<span class="fold-chev">›</span></summary>
     <div class="fold-body">${inner}</div>
   </details>`;
 }
@@ -2376,14 +2376,14 @@ renderers.devices = () => `<div class="page">
   </div>
 
   <div style="margin-top:26px">
-    ${fold('rules', '自动规则', `${state.rules.length ? state.rules.filter(r => r.on).length + ' 条启用' : '暂无规则'}`, `<div class="rule-head"><button class="link-btn" data-action="add-rule">＋ 新增规则</button></div>` + (state.rules.length ? state.rules.map(r => {
+    ${fold('rules', '自动规则', `${state.rules.length ? state.rules.filter(r => r.on).length + ' 条启用' : '暂无规则'}`, (state.rules.length ? state.rules.map(r => {
       const a = ruleAct(r);
       return `<div class="switch-row">
         <div><strong>${ruleCond(r)}</strong><span>${a.act} · ${a.need}</span></div>
         <div class="row" style="gap:10px;flex:0 0 auto"><button class="link-btn" data-action="edit-rule" data-id="${r.id}">编辑</button>
         <button class="switch ${r.on ? 'on' : ''}" data-action="rule-toggle" data-id="${r.id}" aria-label="${ruleCond(r)}"></button></div>
       </div>`;
-    }).join('') : '<div class="empty" style="padding:12px 0">还没有自动规则</div>'))}
+    }).join('') : '<div class="empty" style="padding:12px 0">还没有自动规则</div>'), `<button class="link-btn" data-action="add-rule">＋ 新增规则</button>`)}
     ${fold('cmds', '指令记录', `${state.commands.length} 条 · 三态`, `${state.commands.length ? state.commands.map(c => `<div class="cmd-row">
         <span class="cmd-t num">${c.time}</span>
         <span class="cmd-say">${esc(c.say)}</span>
@@ -4424,6 +4424,8 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-action]');
   if (el && actions[el.dataset.action]) {
     e.stopPropagation();
+    // 折叠块标题行里的按钮：不要让点击顺带把折叠块开合
+    if (el.closest('summary')) e.preventDefault();
     actions[el.dataset.action](el);
     return;
   }
