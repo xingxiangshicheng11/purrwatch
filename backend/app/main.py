@@ -12,6 +12,7 @@ from .routers import (
     alerts,
     auth,
     cameras,
+    care,
     cats,
     devices,
     events,
@@ -66,6 +67,7 @@ app.include_router(auth.router)
 app.include_router(cameras.router)
 app.include_router(sensor_nodes.router)
 app.include_router(cats.router)
+app.include_router(care.router)
 app.include_router(events.router)
 app.include_router(activity.router)
 app.include_router(telemetry.router)

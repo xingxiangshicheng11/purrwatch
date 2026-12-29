@@ -136,6 +136,36 @@ def _create_manual_override_reminder(
     return alert
 
 
+def _create_rule_notice(db: Session, rule: AutoRule, device: Device, now: int) -> Alert:
+    alert = Alert(
+        owner_id=rule.owner_id if rule.owner_id is not None else device.owner_id,
+        event_id=None,
+        level="warning",
+        title=f"自动规则提醒：{rule.description}"[:128],
+        message=f"设备「{device.name}」的自动规则「{rule.description}」已满足条件，请及时查看。",
+        created_ts_ms=now,
+        read=False,
+    )
+    db.add(alert)
+    db.commit()
+    db.refresh(alert)
+    manager.broadcast_sync(
+        {
+            "type": "alert",
+            "data": {
+                "id": alert.id,
+                "event_id": alert.event_id,
+                "level": alert.level,
+                "title": alert.title,
+                "message": alert.message,
+                "created_ts_ms": alert.created_ts_ms,
+            },
+        },
+        alert.owner_id,
+    )
+    return alert
+
+
 def execute_auto_rules(
     db: Session,
     values: dict[str, Any],
@@ -176,9 +206,23 @@ def execute_auto_rules(
         last_triggered = state.get("last_triggered_ts_ms")
         if last_triggered is not None and now - int(last_triggered) < _cooldown_ms(condition):
             continue
+        action = condition.get("action", "turn_on")
+        if action == "notify":
+            alert = _create_rule_notice(db, rule, device, now)
+            state["last_triggered_ts_ms"] = now
+            results.append(
+                {
+                    "rule_id": rule.id,
+                    "device_id": device.id,
+                    "command": action,
+                    "ok": True,
+                    "message": "rule notice created",
+                    "alert_id": alert.id,
+                }
+            )
+            continue
         if _has_pending_command(db, device.id):
             continue
-        action = condition.get("action", "turn_on")
         command, ok, reason = execute_command(db, device, action, {}, source="auto", now_ms=now)
         state["last_triggered_ts_ms"] = now
         results.append(

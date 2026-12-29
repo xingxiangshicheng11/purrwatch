@@ -41,7 +41,8 @@ OWNER_TABLES = (
 
 
 EXTRA_COLUMNS: dict[str, dict[str, str]] = {
-    "users": {"token_version": "INTEGER"},
+    "users": {"token_version": "INTEGER", "display_name": "TEXT", "avatar_data_url": "TEXT"},
+    "cats": {"gender": "TEXT", "tag": "TEXT"},
     "devices": {
         "last_seen_ts_ms": "INTEGER",
         "room": "TEXT",

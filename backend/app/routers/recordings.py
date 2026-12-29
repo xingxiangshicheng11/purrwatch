@@ -117,6 +117,87 @@ def register_recording(
     return _to_recording_out(record)
 
 
+def _scan_recordings_for_user(db: Session, owner_id: int) -> list[Recording]:
+    from ..config import settings
+    from ..services.recording_manager import resolve_storage_path_in_subdir
+
+    root = settings.storage_dir / "recordings"
+    if not root.is_dir():
+        return []
+    camera_ids = {camera_id for (camera_id,) in db.query(Camera.id).filter(Camera.owner_id == owner_id).all()}
+    scanned: list[Recording] = []
+    for camera_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        if camera_dir.name not in camera_ids:
+            continue
+        for day_dir in sorted(p for p in camera_dir.iterdir() if p.is_dir()):
+            csv_path = day_dir / "segments.csv"
+            if not csv_path.is_file():
+                continue
+            for raw in csv_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split(",")
+                if len(parts) != 3:
+                    continue
+                name, start_s, end_s = (part.strip() for part in parts)
+                file_path = day_dir / name
+                if not file_path.is_file():
+                    continue
+                try:
+                    start_ms, end_ms = int(start_s), int(end_s)
+                except ValueError:
+                    continue
+                if end_ms <= start_ms:
+                    continue
+                rel_path = f"{settings.storage_dir.name}/{file_path.relative_to(settings.storage_dir).as_posix()}"
+                if resolve_storage_path_in_subdir(rel_path, allowed_subdirs=("recordings",)) is None:
+                    continue
+                size_mb = round(file_path.stat().st_size / 1024 / 1024, 2)
+                record = (
+                    db.query(Recording)
+                    .filter(
+                        Recording.owner_id == owner_id,
+                        Recording.camera_id == camera_dir.name,
+                        Recording.file_path == rel_path,
+                    )
+                    .first()
+                )
+                if record is None:
+                    record = Recording(
+                        owner_id=owner_id,
+                        camera_id=camera_dir.name,
+                        file_path=rel_path,
+                        start_ts_ms=start_ms,
+                        end_ts_ms=end_ms,
+                        size_mb=size_mb,
+                        status="ready",
+                    )
+                    db.add(record)
+                else:
+                    record.start_ts_ms = start_ms
+                    record.end_ts_ms = end_ms
+                    record.size_mb = size_mb
+                    record.status = "ready"
+                scanned.append(record)
+    db.commit()
+    for record in scanned:
+        db.refresh(record)
+    return scanned
+
+
+@router.post("/scan", response_model=list[RecordingOut])
+def scan_recordings(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _scan_recordings_for_user(db, current_user.id)
+    return list_recordings(
+        camera_id=None,
+        date=None,
+        include_deleted=False,
+        current_user=current_user,
+        db=db,
+    )
+
+
 @router.get("/{recording_id}/file")
 def get_recording_file(
     recording_id: int,

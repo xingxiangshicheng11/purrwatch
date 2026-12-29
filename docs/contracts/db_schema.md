@@ -13,6 +13,8 @@
 | password_hash | TEXT | 加盐密码哈希（PBKDF2-SHA256） |
 | role | TEXT | 角色，默认 `user`（预留给后续管理员扩展） |
 | token_version | INTEGER | Token 版本号，默认 0；修改密码时递增，使旧 Token 立即失效 |
+| display_name | TEXT | 页面显示昵称，可空；不影响登录账号 `username` |
+| avatar_data_url | TEXT | 头像图片 data URL（jpeg/png/webp，上限 300KB），可空 |
 | created_ts_ms | INTEGER | 创建时间 |
 
 默认演示账号：`demo` / `demo123456`。
@@ -26,6 +28,8 @@
 | breed | TEXT | 品种，可空 |
 | age | INTEGER | 年龄，可空 |
 | weight_kg | FLOAT | 体重，可空 |
+| gender | TEXT | 性别，可空 |
+| tag | TEXT | 一句话简介，可空 |
 | reference_images | JSON/TEXT | 参考图片路径列表；预留给后续个体识别扩展，第一版不参与识别 |
 | created_ts_ms | INTEGER | 创建时间 |
 
@@ -170,10 +174,19 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | key | TEXT PK | 设置分组键：多用户下为 `user:{user_id}`；旧版 `system` 记录迁移给 `demo` 用户 |
-| value | JSON | 设置项 JSON：温湿度上下限、食水低重量提醒值、离线阈值、录像保留天数、码率上限、烟感电压阈值等（每个用户独立） |
+| value | JSON | 设置项 JSON：温湿度上下限、食水低重量提醒值、离线阈值、录像保留天数、烟感电压阈值等（每个用户独立） |
 | updated_ts_ms | INTEGER | 更新时间 |
 
-默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`command_ack_timeout_s=30`、`recording_retention_days=7`、`recording_bitrate_limit_mbps=3.0`、`smoke_mv_threshold=1500.0`。
+默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`command_ack_timeout_s=30`、`recording_retention_days=7`、`smoke_mv_threshold=1500.0`。
+
+## care_item_states
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| owner_id | INTEGER PK | 所属用户 ID |
+| item_key | TEXT PK | 待办项稳定键（如 `cat3-ref`、`cat3-w`） |
+| done | BOOLEAN | 是否已完成 |
+| updated_ts_ms | INTEGER | 更新时间 |
 
 ## roi_configs
 

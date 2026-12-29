@@ -69,6 +69,8 @@ def create_cat(
         breed=payload.breed,
         age=payload.age,
         weight_kg=payload.weight_kg,
+        gender=payload.gender,
+        tag=payload.tag,
         reference_images=payload.reference_images,
         created_ts_ms=int(time.time() * 1000),
     )
