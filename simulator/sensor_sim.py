@@ -34,6 +34,7 @@ def build_payload(
     smoke_only: bool = False,
     illuminance: float | None = None,
     pir_motion: bool | None = None,
+    weights_only: bool = False,
 ) -> dict:
     payload = {
         "node_id": node_id,
@@ -45,10 +46,15 @@ def build_payload(
             {
                 "food_g": round(food_g, 1),
                 "water_g": round(water_g, 1),
-                "temp_c": round(temp_c, 1),
-                "humidity": round(humidity, 1),
             }
         )
+        if not weights_only:
+            payload.update(
+                {
+                    "temp_c": round(temp_c, 1),
+                    "humidity": round(humidity, 1),
+                }
+            )
         # 光照 / PIR 是契约里的可选扩展字段（IA1/IS1 扩展板才有），默认不发，
         # 只有显式给值时带上，免得影响既有报文断言。
         if illuminance is not None:
@@ -212,6 +218,7 @@ def run_dry(
     water_rate_g_per_s: float = 2.0,
     temp_rate_c_per_s: float = 0.1,
     humidity_rate_per_s: float = 0.2,
+    weights_only: bool = False,
 ) -> None:
     state = TelemetryState(
         food_g=food_g,
@@ -236,6 +243,7 @@ def run_dry(
             smoke_only=smoke_only,
             illuminance=illuminance,
             pir_motion=pir_motion,
+            weights_only=weights_only,
         )
         print(json.dumps(payload, ensure_ascii=False))
         state.advance(interval)
@@ -262,6 +270,7 @@ def run_mqtt(
     smoke_only: bool = False,
     illuminance: float | None = None,
     pir_motion: bool | None = None,
+    weights_only: bool = False,
     food_g: float = 380.0,
     water_g: float = 1250.0,
     temp_c: float = 24.5,
@@ -422,6 +431,7 @@ def run_mqtt(
                         smoke_only=smoke_only,
                         illuminance=illuminance,
                         pir_motion=pir_motion,
+                        weights_only=weights_only,
                     )
                     client.publish(
                         topics["telemetry"],
@@ -546,10 +556,16 @@ def main() -> None:
         action="store_true",
         help="optional device-side smoke alarm flag for a smoke sensor node",
     )
-    parser.add_argument(
+    simulation_mode = parser.add_mutually_exclusive_group()
+    simulation_mode.add_argument(
         "--smoke-only",
         action="store_true",
         help="only publish node_id/ts_ms/sampling_mode and optional smoke fields",
+    )
+    simulation_mode.add_argument(
+        "--weights-only",
+        action="store_true",
+        help="only publish node_id/ts_ms/sampling_mode and food_g/water_g (omit temp_c/humidity)",
     )
     parser.add_argument(
         "--illuminance",
@@ -590,6 +606,7 @@ def main() -> None:
             water_rate_g_per_s=args.water_rate,
             temp_rate_c_per_s=args.temp_rate,
             humidity_rate_per_s=args.humidity_rate,
+            weights_only=args.weights_only,
         )
         return
 
@@ -620,6 +637,7 @@ def main() -> None:
             water_rate_g_per_s=args.water_rate,
             temp_rate_c_per_s=args.temp_rate,
             humidity_rate_per_s=args.humidity_rate,
+            weights_only=args.weights_only,
         )
     except Exception as exc:
         print(json.dumps({"error": str(exc), "hint": "start Mosquitto or use --dry-run"}, ensure_ascii=False))
