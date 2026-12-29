@@ -10,6 +10,8 @@ import {
   formatNumber,
   formatPirState,
   formatSmokeAlarm,
+  getNodeDef,
+  isSupportedSensorNodeId,
   resolveLastActivityTs,
   SIMULATED_WEIGHT_NOTICE,
   SMOKE_DISCLAIMER
@@ -43,6 +45,31 @@ test('三节点列表按设备定义映射板型、在线状态和真实数据�
   assert.equal(describeNodeStatus(false), '离线 · OFFLINE')
   assert.equal(describeNodeStatus(null), '状态未知 · UNKNOWN')
   assert.equal(buildSensorCards([{ node_id: 'env-01', online: undefined }])[0].status_code, 'UNKNOWN')
+})
+
+test('env-* / pir-* / smoke-* 自定义节点动态识别，未知节点和 bowls-01 不进入三节点卡片', () => {
+  const cards = buildSensorCards([
+    { node_id: 'env-02', name: '二号环境节点', online: true },
+    { node_id: 'pir-02', online: false },
+    { node_id: 'smoke-02', online: true },
+    { node_id: 'bowls-01', online: true },
+    { node_id: 'test_ui_sensor_01', online: true }
+  ])
+  assert.deepEqual(
+    cards.map((item) => item.node_id),
+    ['env-02', 'pir-02', 'smoke-02']
+  )
+  assert.equal(cards[0].name, '二号环境节点')
+  assert.equal(cards[0].kind, 'env')
+  assert.equal(cards[0].board, 'E53-IA1')
+  assert.equal(cards[1].kind, 'pir')
+  assert.equal(cards[2].kind, 'smoke')
+  assert.equal(getNodeDef('env-03').kind, 'env')
+  assert.equal(getNodeDef('unknown-01').kind, 'unknown')
+  assert.equal(isSupportedSensorNodeId('env-02'), true)
+  assert.equal(isSupportedSensorNodeId('pir-02'), true)
+  assert.equal(isSupportedSensorNodeId('smoke-02'), true)
+  assert.equal(isSupportedSensorNodeId('test_ui_sensor_01'), false)
 })
 
 test('三节点字段映射正确，null 不替换为 0', () => {
