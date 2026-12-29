@@ -126,8 +126,7 @@ python scripts\media_pipeline.py check --camera-id cam_bowls --json storage\test
 python scripts\media_pipeline.py cleanup --days 7
 ```
 
-前端侧：回放页点时间轴上的事件圆点会跳到那一刻并起播对应分段；事件详情和「此刻」卡片里的
-`▶ evt-xxx.mp4` 是**事件片段播放入口**，走 `/api/events/{id}/clip/file`（带 token 查询参数）。
+前端侧：回放页点时间轴色块、可用分段按钮或事件会跳到对应时刻并起播分段；事件时刻没有录像时会自动跳到最近可用分段并提示；当天没有录像时显示“刷新录像/启动录制”引导。点「刷新录像」会重新请求 `/api/recordings`，无需整页刷新。事件详情里的 `▶ evt-xxx.mp4` 是**事件片段播放入口**，走 `/api/events/{id}/clip/file`（带 token 查询参数）。今天录制并注册的 mp4 在第二天会按时间戳自动出现在“回放 → 昨天”，默认保留 7 天。
 
 摄像头心跳（后台默认 30 秒无心跳会判离线；`deploy/demo.ps1` 在 MediaMTX 启动后会自动拉起此脚本）：
 
@@ -186,15 +185,16 @@ ffmpeg -re -stream_loop -1 -i storage\test\pattern.mp4 -c copy -f rtsp rtsp://12
 
 ## 4. 演示脚本
 
-`deploy/demo.ps1` 可一条命令拉起演示链路（预检 → 登录取 token → 可选 MediaMTX/FFmpeg HLS → 模拟数据源 → 收尾清理），不修改数据库、不删除文件：
+`deploy/demo.ps1` 可一条命令拉起演示链路（预检 → 登录取 token → 可选 MediaMTX/FFmpeg HLS → 自动录像并注册到 `/api/recordings` → 模拟数据源 → 收尾清理），不修改数据库、不删除文件：
 
 ```powershell
 pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 30
 pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -KeepBackend
 pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -SkipMedia
+pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -SkipRecord   # 只推流/演示，不自动录像
 ```
 
-常用参数：`-DemoSeconds`（默认 30）、`-KeepBackend`、`-SkipChecks`、`-BackendPort`（默认 8000）、`-SkipLogin`、`-Username`/`-Password`、`-SkipMedia`、`-MediaMtxExe`、`-FfmpegExe`、`-MediaSource`。MediaMTX/FFmpeg 自动查找路径，找不到只告警不中断演示；可用环境变量 `MEDIAMTX_EXE`/`FFMPEG_EXE` 指定。
+常用参数：`-DemoSeconds`（默认 30）、`-RecordSegment`（默认 20 秒）、`-SkipRecord`、`-KeepBackend`、`-SkipChecks`、`-BackendPort`（默认 8000）、`-SkipLogin`、`-Username`/`-Password`、`-SkipMedia`、`-MediaMtxExe`、`-FfmpegExe`、`-MediaSource`。MediaMTX/FFmpeg 自动查找路径，找不到只告警不中断演示；可用环境变量 `MEDIAMTX_EXE`/`FFMPEG_EXE` 指定。默认 `storage/test/pattern.mp4` 不存在时会自动调用 `media_pipeline.py testvideo` 生成 120 秒测试源；录制完成后会自动注册，前端进入回放或点「刷新录像」即可播放。
 
 ## 5. Docker Compose
 

@@ -26,7 +26,7 @@
 | 页面 | 数据接口 | 可做的操作 |
 | --- | --- | --- |
 | 首页 | `/api/events`、`/api/alerts`、`/api/telemetry/latest`、`/api/cameras` | 查看当前摄像头/系统概览、今日事件时间线与快捷入口；事件可跳到回放；实时数据失败时保留旧值并标记 STALE，不静默回退 Mock |
-| 监控 | `GET /api/cameras`、`/api/cameras/{id}/tracking`、`/api/recordings`、`/api/events/{id}/clip` | “今天”标签用 hls.js 播放当前摄像头 HLS 流并叠加 tracking 检测框/ROI 叠层；“回放”标签支持今天及保留期内日期、时间轴缩放/拖拽、事件跳转、录像分段与事件片段播放；右上角「摄像头管理」可添加/编辑摄像头（初版单账号仅 1 路，已有摄像头时不再显示新增）；无 `snapshot`/抓帧按钮 |
+| 监控 | `GET /api/cameras`、`/api/cameras/{id}/tracking`、`/api/recordings`、`/api/events/{id}/clip` | “今天”标签用 hls.js 播放当前摄像头 HLS 流并叠加 tracking 检测框/ROI 叠层；“回放”标签支持今天及保留期内日期、时间轴缩放/拖拽、事件跳转、录像分段与事件片段播放；进入回放/切换日期/点击「刷新录像」会重新拉取 `/api/recordings`，并支持跨午夜分段与“事件时刻无录像时跳到最近可用分段”；当天无录像时显示录制引导；右上角「摄像头管理」可添加/编辑摄像头（初版单账号仅 1 路，已有摄像头时不再显示新增）；无 `snapshot`/抓帧按钮 |
 | 事件与告警 | `/api/alerts`、`/api/alerts/{id}/read`、`GET/PATCH /api/settings`、`GET/PUT /api/settings/roi` | 按“需要处理/需要关注”和全部/未读/已读查看告警，单条或全部标为已读并写回后端；配置环境/盆重阈值、设备离线判定、录像保留、烟雾阈值；配置当前摄像头食盆区/水盆区/禁区 ROI（0–1 归一化坐标保存并推送 `pet/ai/{camera}/config/roi`），多摄像头历史账号可在 ROI 卡片切换摄像头 |
 | 猫档案 | `/api/cats`、`POST/PATCH/DELETE /api/cats`、`POST/GET/DELETE /api/cats/{id}/reference-images/...` | 新增/编辑/删除猫档案；一次上传多张参考图到后端 `storage/reference_images/{cat_id}/`，显示缩略图并可在缩略图右上角删除；参考图仅用于档案展示与后续扩展，第一版不做个体身份识别 |
 | 环境与盆重 | `/api/sensor-nodes`、`/api/telemetry/latest?node_id=`、`/api/telemetry/series?node_id=&hours=` | 查看温度/湿度/光照、食盆/水盆模拟称重、烟感原始 mV 等 KPI 与曲线；右上角「传感器管理」可添加/编辑 `env-* / pir-* / smoke-*` 前缀节点（如 `env-02`），节点列表与历史下拉动态更新；遥测/节点状态通过 WebSocket 实时更新，WS 断开自动退回 HTTP 轮询；模拟称重标注 `SIMULATED` |
@@ -41,7 +41,7 @@
 - **摄像头休眠时间**：当前版本没有单独的“摄像头休眠/无人自动停流”开关，设置中的“设备离线判定”（`offline_threshold_s`）只用于 MQTT 心跳超时判离线。
 - **传感器节点**：新增节点 ID 必须以 `env-` / `pir-` / `smoke-` 开头；后端 `node_id` 全局唯一，demo 账号已占用 `env-01`/`pir-01`/`smoke-01`/`bowls-01`，新账号请使用 `env-02` 等未占用 ID。`bowls-01` 为系统预置的模拟称重节点，不在“传感器管理”中新增。
 - **参考图与身份识别**：第一版只检测/跟踪“猫”，不做多猫个体身份识别、不按猫归因；参考图上传后仅存储/展示/可删除，特征注册接口固定返回 `deferred`。
-- **实时/回放**：没有真实 MediaMTX/FFmpeg 文件时显示占位/缺失提示，不伪造录像；事件片段需 `storage/clips/{event_id}.mp4` 存在才可播放。
+- **实时/回放**：回放数据来自 `storage/recordings/{camera}/{日期}/` 的真实 mp4，并通过 `scripts/media_pipeline.py record ... --register` 注册到 `/api/recordings`；`deploy/demo.ps1` 默认会自动启动录像并注册（`-SkipRecord` 可关闭），真实摄像头需单独运行录制作业。今天录制并注册的录像在第二天会自动作为“回放 → 昨天”按日期出现（默认保留 7 天）；页面跨零点会自动更新日期并在进入回放/点击「刷新录像」时重新拉取录像列表。没有录像时显示空态和刷新/录制引导，不伪造录像；事件片段需 `storage/clips/{event_id}.mp4` 存在才可播放。
 - **模拟数据边界**：`MOCK` 离线演示只在登录页主动选择后启用且只读；模拟称重（`SIMULATED`）不作为真实硬件重量或真实低重量告警依据；PIR 不代表猫识别，SF1 原始 ADC mV 不代表 ppm 或准确烟雾浓度。
 - **手机/热点访问**：前端请求统一走同源 `/api`、`/ws`，由 Vite/Nginx 代理；手机访问 `http://<笔记本IP>:5173/login` 即可，需保证 MediaMTX 的 8888 端口对热点网段放行。
 - **未提供能力**：不做手机 App/小程序/锁屏推送；漏水监测首版不实现；不做主机断电提醒或双向语音。

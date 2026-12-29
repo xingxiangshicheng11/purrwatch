@@ -622,15 +622,31 @@ const fmtSec = sec => `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec % 360
 const toSec = t => (+t.split(':')[0]) * 3600 + (+t.split(':')[1]) * 60;
 
 /* ---------- 日期与按天数据 ---------- */
-const TODAY = (() => {
+const currentDateStr = () => {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-})();
+};
+let TODAY = currentDateStr();
 const shiftDate = (d, n) => {
   const t = new Date(d + 'T00:00:00');
   t.setDate(t.getDate() + n);
   return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
 };
+const dayBoundsMs = date => {
+  const start = new Date(date + 'T00:00:00');
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return [start.getTime(), end.getTime()];
+};
+function syncToday() {
+  const next = currentDateStr();
+  if (next === TODAY) return false;
+  const old = TODAY;
+  TODAY = next;
+  if (state.replayDate === old) state.replayDate = next;
+  if (state.alertDate === old) state.alertDate = next;
+  return true;
+}
 const mdLabel = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
 const dayLabel = d => d === TODAY ? '今天' : d === shiftDate(TODAY, -1) ? '昨天'
   : d === shiftDate(TODAY, -2) ? '前天' : `${mdLabel(d)} 周${'日一二三四五六'[new Date(d + 'T00:00:00').getDay()]}`;
@@ -730,21 +746,30 @@ function dayEvents(date, camId) {
   return demo ? demo.events.slice().sort((a, b) => a.sec - b.sec) : real;
 }
 
-/* 某天的录像分段（同一时刻多路摄像头合并成一段，只要有一路有文件就算有录像） */
+/* 某天的录像分段：按时间区间与自然日重叠裁剪，支持跨午夜/跨天分段 */
 function daySegments(date, camId) {
+  const [dayStartMs, dayEndMs] = dayBoundsMs(date);
+  const camFilter = camId && camId !== 'all' ? camId : null;
   const list = [];
-  state.recordings.forEach(r => {
-    if (camId && r.camera_id !== camId) return;
-    const s = tsParts(r.start_ts_ms), e = tsParts(r.end_ts_ms);
-    if (s.date !== date) return;
-    if (list.some(x => x.cam === r.camera_id && x.from <= s.sec && x.to >= e.sec)) return;
+  (state.recordings || []).forEach(r => {
+    if (camFilter && r.camera_id !== camFilter) return;
+    const startMs = Number(r.start_ts_ms);
+    const endMs = Number(r.end_ts_ms);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return;
+    const clipStart = Math.max(startMs, dayStartMs);
+    const clipEnd = Math.min(endMs, dayEndMs);
+    if (clipEnd <= clipStart) return;
+    const from = Math.max(0, Math.round((clipStart - dayStartMs) / 1000));
+    const to = Math.min(86400, Math.round((clipEnd - dayStartMs) / 1000));
+    if (to <= from) return;
+    if (list.some(x => x.id === r.id || (x.cam === r.camera_id && x.startMs === startMs && x.endMs === endMs))) return;
     list.push({
-      from: s.sec,
-      to: e.sec,
-      startMs: r.start_ts_ms,
-      endMs: r.end_ts_ms,
+      from,
+      to,
+      startMs,
+      endMs,
       cam: r.camera_id,
-      ok: !!r.available,
+      ok: !!r.available && !!r.play_url,
       id: r.id,
       url: r.play_url || null
     });
@@ -756,14 +781,24 @@ function daySegments(date, camId) {
   if (!demo) return list;
   const camKey = CAM.id || 'cam_bowls';
   if (camId && camId !== 'all' && camId !== camKey) return list;
-  const base = new Date(date + 'T00:00:00').getTime();
   return demo.ranges.map((r, i) => ({
     from: r.from, to: r.to,
-    startMs: base + r.from * 1000, endMs: base + r.to * 1000,
+    startMs: dayStartMs + r.from * 1000, endMs: dayStartMs + r.to * 1000,
     cam: camKey, ok: !!r.url, demo: true,
     id: `demo-seg-${date}-${i}`, url: r.url,
     ai: r.ai || '', note: r.note || '', video: r.video || ''
   }));
+}
+
+function availableSegments(date, camId) {
+  return daySegments(date, camId).filter(s => s.ok && s.url);
+}
+
+function nearestAvailableSegment(date, sec, camId) {
+  const segs = availableSegments(date, camId);
+  if (!segs.length) return null;
+  const distance = s => (sec < s.from ? s.from - sec : sec > s.to ? sec - s.to : 0);
+  return segs.reduce((best, s) => (distance(s) < distance(best) ? s : best), segs[0]);
 }
 
 /* 录像缺口：同一摄像头头尾相接的分段之间空出超过 60 秒就算缺口 */
@@ -781,7 +816,8 @@ function dayGaps(date, camId) {
 
 /* 同一时间点可能有多个摄像头的分段：优先当前回放摄像头，其次任意可用分段 */
 function segmentAt(date, sec, camId) {
-  const segs = daySegments(date).filter(s => sec >= s.from && sec <= s.to);
+  const camFilter = camId && camId !== 'all' ? camId : null;
+  const segs = daySegments(date, camFilter).filter(s => sec >= s.from && sec <= s.to);
   if (!segs.length) return null;
   const wanted = camId && camId !== 'all' ? camId : CAM.id;
   /* 边界上可能同时命中两段：优先真的有录像文件的那段 */
@@ -1769,6 +1805,7 @@ const replayBody = (hideToday = false) => {
   const camFilter = state.replayCam === 'all' ? null : state.replayCam;
   const evs = dayEvents(date, state.replayCam);
   const gaps = dayGaps(date, camFilter);
+  const usableSegs = daySegments(date, state.replayCam).filter(s => s.ok && s.url);
   const filtered = evs.filter(e => state.replayType === '全部' || e.type === state.replayType);
   const pct = state.replaySec / 86400 * 100;
   /* 原来「历史记录」页的统计，挪到回放页；按当前回放日期与真实记录算 */
@@ -1831,10 +1868,22 @@ const replayBody = (hideToday = false) => {
               }
               state.replaySegKey = '';
               if (seg && seg.demo) return sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 });
+              const noSegs = usableSegs.length === 0;
+              const title = seg ? '这一段没有可用录像文件' : (noSegs ? '当天还没有可用录像文件' : '当前时刻不在录像分段内');
+              const desc = seg
+                ? '分段已登记但视频文件缺失，请检查 storage/recordings 并刷新录像。'
+                : (noSegs
+                  ? '请先启动录制作业并注册分段（scripts\\media_pipeline.py record ... --register），然后点击刷新录像。'
+                  : '当天已有录像分段，可点击下方时间轴色块、可用分段按钮，或“跳到最近可用分段”。');
               return `${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
               <div class="replay-noseg">
-                <strong>${seg ? '这一段没有可用录像文件' : '当前时刻不在任何录像分段内'}</strong>
-                <span>${seg ? '这一段有录像记录，但视频文件缺失' : '这一天的录像没有覆盖到这个时间点'}</span>
+                <strong>${title}</strong>
+                <span>${desc}</span>
+                <div class="row" style="gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap">
+                  ${noSegs || seg
+                    ? '<button class="btn btn-primary btn-sm" data-action="refresh-recordings">刷新录像</button>'
+                    : '<button class="btn btn-primary btn-sm" data-action="jump-nearest-segment">跳到最近可用分段</button>'}
+                </div>
               </div>`;
             })()}
             <div class="cam-overlay-top"><div class="cam-live" style="background:rgba(20,36,54,.64)">回放 · ${mdLabel(date)}</div><div class="cam-timecode" id="replayClock">${fmtSec(state.replaySec).slice(0, 5)}</div></div>
@@ -1861,8 +1910,18 @@ const replayBody = (hideToday = false) => {
               ${state.speedMenu === 'replay' ? speedPop('replay', state.speedReplay) : ''}
             </div>
             <button class="btn btn-ghost btn-sm" data-action="fullscreen" data-target="replayStage">${I.expand}<span class="fs-label">全屏</span></button>
+            <button class="btn btn-ghost btn-sm" data-action="refresh-recordings">刷新录像</button>
           </div>
           ${replayTimeline()}
+          ${hideToday ? (() => {
+            const shown = usableSegs.slice(-10);
+            return `<div class="row wrap" style="gap:8px;margin-top:12px;align-items:center">
+              <span class="faint" style="font-size:11.5px">可用录像分段（${usableSegs.length}）</span>
+              ${shown.length
+                ? shown.map(s => `<button class="btn btn-ghost btn-sm" data-action="seg-jump" data-from="${s.from}">${fmtSec(s.from).slice(0, 5)}–${fmtSec(s.to).slice(0, 5)}</button>`).join('')
+                : '<span class="faint" style="font-size:11.5px">暂无</span>'}
+            </div>`;
+          })() : ''}
         </section>
 
         ${hideToday ? '' : `<section>
@@ -2953,6 +3012,13 @@ function loadMockData() {
   renderPage();
 }
 
+async function loadRecordings() {
+  if (!authToken() || isMockMode()) return state.recordings;
+  const list = await apiGet('/api/recordings');
+  if (Array.isArray(list)) state.recordings = list;
+  return state.recordings;
+}
+
 async function loadBackend() {
   if (!authToken()) return;
   if (isMockMode()) {
@@ -3123,6 +3189,7 @@ function renderNav() {
 }
 
 function renderPage() {
+  syncToday();
   /* 401 跳转登录页时外壳可能已卸载，异步请求收尾不得再操作旧 DOM */
   const pageTitleEl = $('#pageTitle');
   const pageAreaEl = $('#pageArea');
@@ -3238,9 +3305,14 @@ const actions = {
     state.homeFeedOpen = !state.homeFeedOpen;
     renderPage();
   },
-  'live-tab': el => {
+  'live-tab': async el => {
     state.liveTab = el.dataset.tab === 'replay' ? 'replay' : 'today';
-    if (state.liveTab === 'replay') snapReplayToEvent();
+    if (state.liveTab === 'replay') {
+      await loadRecordings().catch(() => {});
+      snapReplayToEvent();
+    } else {
+      state.replaySkipSnap = false;
+    }
     renderPage();
   },
   'sensor-refresh': async () => {
@@ -3367,6 +3439,28 @@ const actions = {
     state.replaySec = Number(el.dataset.from) || 0;
     state.selectedEvent = null;
     state.replayPlaying = true;
+    state.replayAutoPlay = true;
+    state.replaySkipSnap = true;
+    renderPage();
+  },
+  'refresh-recordings': async () => {
+    if (isMockMode()) { toast('离线演示模式不读取实时录像', '🎞️'); return; }
+    try {
+      await loadRecordings();
+      snapReplayToEvent();
+      renderPage();
+      const count = availableSegments(state.replayDate, state.replayCam).length;
+      toast(`录像列表已刷新，${dayLabel(state.replayDate)} 可用 ${count} 段`, '🎞️');
+    } catch (e) { apiErr(e); }
+  },
+  'jump-nearest-segment': () => {
+    const seg = nearestAvailableSegment(state.replayDate, state.replaySec, state.replayCam);
+    if (!seg) { toast('这一天还没有可用录像，请先启动录制并刷新录像', '🎞️'); return; }
+    state.replaySec = seg.from;
+    state.selectedEvent = null;
+    state.replayPlaying = true;
+    state.replayAutoPlay = true;
+    state.replaySkipSnap = true;
     renderPage();
   },
   logout: () => {
@@ -3387,47 +3481,98 @@ const actions = {
     if (backendLoaded) toast('已重新连接后端并刷新数据', '🔄');
   },
   /* 所有“看回放”入口统一落到 监控 → 回放 标签（含今天） */
-  'go-replay': el => {
+  'go-replay': async el => {
+    await loadRecordings().catch(() => {});
     state.page = 'live';
     state.liveTab = 'replay';
     const ev = el && el.dataset && el.dataset.id ? findEvent(el.dataset.id) : null;
     if (ev) {
-      state.replayDate = ev.date || TODAY;
-      state.selectedEvent = ev.id;
-      state.replaySec = ev.sec;
+      const d = ev.date || TODAY;
+      state.replayDate = d;
       state.replayAutoPlay = true;
       state.replayPlaying = true;
       state.replayType = '全部';
+      state.replaySkipSnap = true;
+      const covering = availableSegments(d, 'all').find(s => ev.sec >= s.from && ev.sec <= s.to);
+      if (covering) {
+        state.selectedEvent = ev.id;
+        state.replaySec = ev.sec;
+      } else {
+        const near = nearestAvailableSegment(d, ev.sec, 'all');
+        if (near) {
+          state.selectedEvent = null;
+          state.replaySec = near.from;
+          toast('该事件时刻没有录像文件，已跳到最近可用分段', '🎞️');
+        } else {
+          state.selectedEvent = ev.id;
+          state.replaySec = ev.sec;
+          toast('这一天还没有可用录像，请先启动录制并刷新录像', '🎞️');
+        }
+      }
+    } else {
+      state.replaySkipSnap = false;
+      snapReplayToEvent();
     }
-    snapReplayToEvent();
     location.hash = 'live';
     renderPage();
   },
-  'open-event': el => {
+  'open-event': async el => {
     closeModal();
     const e = findEvent(el.dataset.id);
     if (!e) return;
+    await loadRecordings().catch(() => {});
+    const d = e.date || TODAY;
     state.replayCam = 'all';
-    state.selectedEvent = e.id;
-    state.replaySec = e.sec;
     state.replayAutoPlay = true;
     state.replayPlaying = true;
     state.replayType = '全部';
     state.page = 'live';
     state.liveTab = 'replay';
-    state.replayDate = e.date || TODAY;
+    state.replayDate = d;
+    state.replaySkipSnap = true;
+    const covering = availableSegments(d, 'all').find(s => e.sec >= s.from && e.sec <= s.to);
+    if (covering) {
+      state.selectedEvent = e.id;
+      state.replaySec = e.sec;
+    } else {
+      const near = nearestAvailableSegment(d, e.sec, 'all');
+      if (near) {
+        state.selectedEvent = null;
+        state.replaySec = near.from;
+        toast('该事件时刻没有录像文件，已跳到最近可用分段', '🎞️');
+      } else {
+        state.selectedEvent = e.id;
+        state.replaySec = e.sec;
+        toast('该事件所在日期没有可用录像，请先启动录制并刷新录像', '🎞️');
+      }
+    }
     location.hash = 'live';
     renderPage();
   },
   /* 「此刻」列表里点一条：留在当前回放画面，直接跳到该事件时刻 */
-  'event-jump': el => {
+  'event-jump': async el => {
     closeModal();
     const e = findEvent(el.dataset.id);
     if (!e) return;
+    await loadRecordings().catch(() => {});
     const d = e.date || state.replayDate || TODAY;
     if (d !== state.replayDate) state.replayDate = d;
-    state.selectedEvent = e.id;
-    state.replaySec = e.sec;
+    state.replaySkipSnap = true;
+    const covering = availableSegments(d, state.replayCam).find(s => e.sec >= s.from && e.sec <= s.to);
+    if (covering) {
+      state.selectedEvent = e.id;
+      state.replaySec = e.sec;
+    } else {
+      const near = nearestAvailableSegment(d, e.sec, state.replayCam);
+      if (near) {
+        state.selectedEvent = null;
+        state.replaySec = near.from;
+        toast('该事件时刻没有录像文件，已跳到最近可用分段', '🎞️');
+      } else {
+        state.selectedEvent = e.id;
+        state.replaySec = e.sec;
+      }
+    }
     state.replayAutoPlay = true;
     state.replayPlaying = true;
     renderPage();
@@ -3490,28 +3635,34 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
   'replay-type': el => { state.replayType = el.dataset.type; state.replayShowAll = false; renderPage(); },
   'toggle-events': () => { state.replayShowAll = !state.replayShowAll; renderPage(); },
   'replay-day': () => toast('回放只展示后端有录像分段的时段', '📅'),
-  'day-step': el => {
+  'day-step': async el => {
     const next = shiftDate(state.replayDate, +el.dataset.step);
     const min = shiftDate(TODAY, -(state.retentionDays - 1));
     const max = replayMaxDate();
     if (next > max) { toast('今天之后还没有录像', '📅'); return; }
     if (next < min) { toast(`只保留最近 ${state.retentionDays} 天，可在「事件与告警」里调大`, '📅'); return; }
+    await loadRecordings().catch(() => {});
     state.replayDate = next;
     state.replaySec = 12 * 3600;
     state.selectedEvent = null;
     state.replayShowAll = false;
+    state.replaySkipSnap = false;
     snapReplayToEvent();
     renderPage();
   },
-  'day-today': () => {
-    state.replayDate = TODAY; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; renderPage();
+  'day-today': async () => {
+    await loadRecordings().catch(() => {});
+    state.replayDate = TODAY; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; state.replaySkipSnap = false;
+    snapReplayToEvent();
+    renderPage();
   },
-  'day-set': el => {
+  'day-set': async el => {
     const d = el.dataset.date;
     const min = shiftDate(TODAY, -(state.retentionDays - 1));
     if (d > TODAY) { toast('今天之后还没有录像', '📅'); return; }
     if (d < min) { toast(`这天已超出保留范围（当前保留 ${state.retentionDays} 天），可在「事件与告警」调大`, '📅'); return; }
-    state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false;
+    await loadRecordings().catch(() => {});
+    state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; state.replaySkipSnap = false;
     snapReplayToEvent();
     renderPage();
   },
@@ -4220,12 +4371,13 @@ function startTrackingPoll() {
   }, 2000);
 }
 let replayTimer = null;
+let dateRolloverTimer = null;
 function syncReplayVideo() {
   const v = document.getElementById('replayVideo');
   if (!v) return;
   const startMs = Number(v.dataset.segStart);
   const endMs = Number(v.dataset.segEnd);
-  const dayStartMs = new Date(state.replayDate + 'T00:00:00').getTime();
+  const [dayStartMs] = dayBoundsMs(state.replayDate);
   const targetMs = dayStartMs + state.replaySec * 1000;
   const offset = Math.max(0, (targetMs - startMs) / 1000);
   let applied = false;
@@ -4263,10 +4415,14 @@ function syncReplayVideo() {
   v.onerror = () => toast('回放视频加载失败：文件缺失或无权限', '⚠️');
   v.onended = () => {
     const cam = v.dataset.segCam;
-    const next = daySegments(state.replayDate).find(s => s.cam === cam && s.ok && Math.abs(s.from - (endMs - dayStartMs) / 1000) <= 5);
+    const next = availableSegments(state.replayDate, state.replayCam).find(
+      s => s.cam === cam && s.startMs >= endMs - 1000 && s.startMs <= endMs + 5000
+    );
     if (next) {
       state.replaySec = next.from;
       state.replayPlaying = true;
+      state.replayAutoPlay = true;
+      state.replaySkipSnap = true;
       renderPage();
     } else {
       state.replayPlaying = false;
@@ -4278,12 +4434,41 @@ function syncReplayVideo() {
 /* 进入回放时，如果当前时刻附近没有事件，就落到最近的一条疑似事件上，
    这样右侧「此刻」和事件列表是同一个时刻，而不是一条都没选中 */
 function snapReplayToEvent() {
-  const evs = dayEvents(state.replayDate, state.replayCam);
+  const cam = state.replayCam;
+  const evs = dayEvents(state.replayDate, cam);
+  const usable = availableSegments(state.replayDate, cam);
+  if (usable.length) {
+    /* 当前播放位置已经在可用分段内：只有附近有事件时才对到事件，不把用户拉出录像 */
+    const currentSeg = usable.find(s => state.replaySec >= s.from && state.replaySec <= s.to);
+    if (currentSeg) {
+      if (evs.length && !momentOf(evs, state.replaySec)) {
+        const evInSeg = evs.find(e => e.sec >= currentSeg.from && e.sec <= currentSeg.to);
+        if (evInSeg) {
+          state.replaySec = evInSeg.sec;
+          state.selectedEvent = evInSeg.id;
+        }
+      }
+      return;
+    }
+    /* 优先落到有录像覆盖的事件上，避免事件时刻没有 mp4 */
+    const eventInSeg = evs.find(e => usable.some(s => e.sec >= s.from && e.sec <= s.to));
+    if (eventInSeg) {
+      state.replaySec = eventInSeg.sec;
+      state.selectedEvent = eventInSeg.id;
+      return;
+    }
+    const near = nearestAvailableSegment(state.replayDate, state.replaySec, cam);
+    if (near) {
+      state.replaySec = near.from;
+      state.selectedEvent = null;
+    }
+    return;
+  }
+  /* 当天没有任何可用录像文件：仍定位到事件，但由回放空态明确提示需要录制 */
   if (!evs.length) {
-    /* 没有事件的日期（本地素材实测那天）：直接把播放位置落到第一段录像开头，避免落在空白时段 */
-    const segs = daySegments(state.replayDate, state.replayCam);
+    const segs = daySegments(state.replayDate, cam);
     if (segs.length && !segs.some(s => state.replaySec >= s.from && state.replaySec <= s.to)) {
-      state.replaySec = segs[0].from + 1;
+      state.replaySec = segs[0].from;
       state.selectedEvent = null;
     }
     return;
@@ -4501,7 +4686,11 @@ document.addEventListener('change', e => {
     const d = e.target.value;
     if (!d) return;
     if (d > TODAY) { toast('今天之后还没有录像', '📅'); e.target.value = TODAY; return; }
-    state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; snapReplayToEvent(); renderPage(); return;
+    loadRecordings().catch(() => {}).finally(() => {
+      state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; state.replaySkipSnap = false;
+      snapReplayToEvent(); renderPage();
+    });
+    return;
   }
   if (e.target.id === 'alertDate') { state.alertDate = e.target.value || TODAY; renderPage(); return; }
   const el = e.target.closest('.roi-input');
@@ -4729,10 +4918,14 @@ if (state.page === 'env' && !isMockMode()) {
   loadSensorSeries();
 }
 if (state.page === 'env') ensureEnvData();
-
-
-
-
+dateRolloverTimer = setInterval(() => {
+  if (!syncToday()) return;
+  const refresh = () => {
+    if (state.page === 'live' || state.page === 'alerts' || state.page === 'home') renderPage();
+  };
+  if (authToken() && !isMockMode()) loadRecordings().catch(() => {}).finally(refresh);
+  else refresh();
+}, 60 * 1000);
 
 }
 
@@ -4745,6 +4938,7 @@ export function teardownConsole() {
   envSeriesSeq++;
   if (envSeriesController) { envSeriesController.abort(); envSeriesController = null; }
   clearTimeout(wsRetry); clearTimeout(wsTimer); clearInterval(detTimer); clearInterval(detTick); clearInterval(replayTimer);
+  clearInterval(dateRolloverTimer); dateRolloverTimer = null;
   detTick = null;
   detBuf = [];
   wsRetry = null; wsTimer = null;
