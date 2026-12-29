@@ -282,11 +282,11 @@ const SCENES = {
 
 const NAV = [
   { id: 'home', label: '首页', icon: 'home', title: '首页' },
-  { id: 'live', label: '监控', icon: 'live', title: '监控' },
-  { id: 'alerts', label: '事件与告警', icon: 'alert', title: '事件与告警' },
-  { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' },
   { id: 'env', label: '环境与盆重', icon: 'env', title: '环境与盆重' },
-  { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' }
+  { id: 'live', label: '监控与回放', icon: 'live', title: '监控与回放' },
+  { id: 'alerts', label: '告警', icon: 'alert', title: '告警' },
+  { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' },
+  { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' }
 ];
 
 /* 事件：字段对齐 api.md —— type / cat_id / identity / confidence / weight_change_g
@@ -1612,7 +1612,7 @@ renderers.live = () => {
     <div class="row-between wrap" style="margin-bottom:18px">
       <div class="tabs" id="liveCamTabs">${tabs}</div>
       <div class="row" style="gap:14px">
-        <span class="chip ${online ? 'chip-sage' : 'chip-rose'}"><span class="dot" style="background:${online ? 'var(--sage)' : 'var(--rose)'}"></span> ${online ? '在线' : '离线'}</span>
+        <span class="chip ${online ? 'chip-sage' : 'chip-rose'}">${online ? '在线' : '离线'}</span>
         <button class="btn btn-ghost btn-sm" data-action="manage-cameras">摄像头管理</button>
       </div>
     </div>
