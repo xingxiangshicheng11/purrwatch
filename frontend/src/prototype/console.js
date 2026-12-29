@@ -1691,7 +1691,7 @@ renderers.home = () => {
 renderers.live = () => {
   const s = SCENES.living;
   const cams = state.cameras || [];
-  const feed = state.events.slice().sort((a, b) => b.sec - a.sec).slice(0, 4);
+  const feed = state.events.slice().sort((a, b) => b.sec - a.sec).slice(0, 60);
   const online = CAM.online;
   const hls = hlsUrlFor(CAM.hls);
   state.liveHlsUrl = hls;
@@ -1763,7 +1763,7 @@ renderers.live = () => {
       <div class="cam-side">
         <section>
           <div class="section-head"><div><h3>AI 实时播报</h3><div class="sub">${online ? s.state : ''}</div></div><span class="chip ${online ? 'chip-sage' : 'chip-gray'}">${online ? '识别中' : '已暂停'}</span></div>
-          <div class="scroll-y" style="max-height:300px">
+          <div class="scroll-y live-feed">
           ${feed.map(e => `<div class="ai-feed-item"><span class="t num">${e.time}</span><p>${esc(e.title || e.type)} · ${Math.round(e.conf * 100)}%
             ${e.identity === '不确定' ? '<br><span class="faint" style="font-size:11px">身份不确定，仅记录整体重量</span>' : ''}</p></div>`).join('') || '<div class="empty" style="padding:12px 0">暂无事件</div>'}
           </div>

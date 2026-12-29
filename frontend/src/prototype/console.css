@@ -334,6 +334,10 @@ svg { display: block; }
 .cam-side { display: flex; flex-direction: column; gap: 28px; }
 .ai-feed-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .ai-feed-item:last-child { border-bottom: 0; }
+/* 默认只露出最新四条，其余下拉可见 */
+.live-feed { max-height: 166px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.live-feed::-webkit-scrollbar { width: 6px; }
+.live-feed::-webkit-scrollbar-thumb { background: var(--line-strong, #d6e0ea); border-radius: 99px; }
 .ai-feed-item .t { font-size: 10.5px; color: var(--ink-3); flex: 0 0 38px; font-variant-numeric: tabular-nums; }
 .ai-feed-item p { margin: 0; font-size: 12.5px; color: var(--ink); }
 .cam-thumb { display: flex; align-items: center; gap: 11px; padding: 8px 0 8px 10px; border-left: 2px solid transparent; transition: .16s; text-align: left; width: 100%; }
