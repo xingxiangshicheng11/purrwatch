@@ -11,9 +11,10 @@
 | POST | `/api/auth/register` | 用户自助注册，body: `{"username": "alice", "password": "pass123456"}`；用户名重复返回 409，返回 token 与用户信息 |
 | POST | `/api/auth/login` | 用户名密码登录，body 同上；失败返回 401 |
 | POST | `/api/auth/password` | 修改当前用户密码，body: `{"current_password": "旧密码", "new_password": "新密码"}`；旧密码错误返回 400，新密码长度 6～128 位不符合返回 422；修改成功后该用户此前签发的 Token 立即失效，需重新登录，登录后使用新密码 |
-| GET | `/api/auth/me` | 获取当前登录用户信息 |
+| GET | `/api/auth/me` | 获取当前登录用户信息（包含 `display_name`、`avatar_data_url`） |
+| PATCH | `/api/auth/me` | 修改当前用户显示昵称 `display_name`（2～16 个字符）或头像 `avatar_data_url`（`data:image/jpeg\|png\|webp;base64,...`，上限 300KB）；登录账号 `username` 不变 |
 
-- 登录响应：`{"access_token": "...", "token_type": "bearer", "user": {"id": 1, "username": "alice", "role": "user", "created_ts_ms": ...}}`
+- 登录响应：`{"access_token": "...", "token_type": "bearer", "user": {"id": 1, "username": "alice", "display_name": null, "avatar_data_url": null, "role": "user", "created_ts_ms": ...}}`
 - 请求认证：默认使用请求头 `Authorization: Bearer <token>`；WebSocket `/ws/events`、录像/片段文件 URL 以及参考图读取 URL 支持 `?token=<token>` 查询参数（方便浏览器 `<img>`/`<video>`/WebSocket 连接）。
 - 默认演示账号：首次启动自动创建 `demo` / `demo123456`，原有演示数据（猫、摄像头、设备、事件、告警、录像、规则、设置）归属该账号。
 - 数据隔离：猫档案、摄像头、设备、传感器节点、事件、活动记录、告警、设置、ROI、录像/片段、自动规则、指令记录全部按当前用户隔离；普通用户不能查看或修改其他用户数据（越权访问返回 404）。
@@ -49,7 +50,7 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/cameras` | 当前用户的摄像头列表，包含 `rtsp_url`、`hls_url`、在线状态和 `last_seen_ts_ms` |
-| POST | `/api/cameras` | 新增摄像头简单配置：`id`（可选，自动生成）、`name`、`location`、`rtsp_url`、`hls_url`；新摄像头初始为 `offline`，重复 ID 返回 409；初版每个账号只允许 1 路摄像头，已有摄像头时返回 409（`initial version supports only one camera per user`） |
+| POST | `/api/cameras` | 新增摄像头配置：`id`（可选，自动生成）、`name`、`location`、`rtsp_url`、`hls_url`；新摄像头初始为 `offline`，重复 ID 返回 409；支持同一账号配置多路摄像头 |
 | GET | `/api/cameras/{camera_id}` | 摄像头详情（仅本人） |
 | PUT / PATCH | `/api/cameras/{camera_id}` | 修改摄像头名称、位置、RTSP/HLS 地址 |
 | POST | `/api/cameras/{camera_id}/heartbeat` | 集成脚本（如 `scripts/camera_heartbeat.py`）/MediaMTX 上报心跳，body: `{"online": true, "ts_ms": ...}`；更新状态并推送 `camera_state`，超过 `offline_threshold_s` 未上报自动标记离线并告警 |
@@ -96,7 +97,7 @@
 | GET | `/api/cats` | 猫档案列表（基础信息记录，不参与第一版识别） |
 | POST | `/api/cats` | 新增猫档案 |
 | GET | `/api/cats/{cat_id}` | 单个猫档案 |
-| PUT / PATCH | `/api/cats/{cat_id}` | 编辑猫档案（名称、品种、年龄、体重等） |
+| PUT / PATCH | `/api/cats/{cat_id}` | 编辑猫档案（名称、品种、年龄、体重、性别 `gender`、一句话 `tag` 等） |
 | DELETE | `/api/cats/{cat_id}` | 删除猫档案及其关联参考图记录 |
 | POST | `/api/cats/{cat_id}/reference-images` | 上传参考图片（`multipart/form-data`，字段 `files`，可多张）；保留给后续个体识别扩展，第一版不参与识别 |
 | GET | `/api/cats/{cat_id}/reference-images/{filename}` | 读取已上传的参考图片文件流；需登录且猫档案属于当前用户，支持 `?token=<token>`；仅允许读取已登记在 `reference_images` 中且位于该猫目录下的图片文件（jpg/jpeg/png/webp/gif），文件不存在、越权或路径非法返回 404 |
@@ -111,9 +112,13 @@
   "breed": "中华田园猫",
   "age": 2,
   "weight_kg": 4.2,
+  "gender": "母",
+  "tag": "慢热 · 爱蹭腿",
   "reference_images": []
 }
 ```
+
+档案待办勾选状态通过 `/api/care` 持久化：`GET /api/care` 返回 `{item_key: bool}`；`PUT /api/care/{item_key}` body `{"done": true}` 更新并返回最新映射。
 
 事件身份约定：`auto` 模式下 AI 上报 `identity=confirmed` 且 `cat_id`/`cat_name` 匹配当前用户猫档案时，事件保存解析后的 `cat_id` 和 `identity=confirmed`；未提供、无法匹配或属于其他用户时回退 `cat_id=null`、`identity=uncertain`；`cat_only` 模式强制未知。多猫共用容器仍记录整体事件并标记 `meta.shared=true` 与 `meta.track_ids`，该整体事件统一未知猫/身份不确定。参考图特征比对与个体识别能力仍取决于 AI 视觉进展。
 
@@ -191,6 +196,7 @@
 |---|---|---|
 | GET | `/api/recordings?camera_id=&date=YYYY-MM-DD&include_deleted=false` | 指定摄像头和日期的录像分段列表；默认隐藏 `status=deleted` 的已清理记录，传 `include_deleted=true` 可查看全部 |
 | POST | `/api/recordings` | 注册/更新录像分段索引，供录像脚本在生成分段后写入 `recordings` 表 |
+| POST | `/api/recordings/scan` | 扫描当前用户摄像头在 `storage/recordings/` 下的 `segments.csv` 并登记/更新录像分段，返回最新录像列表 |
 | GET | `/api/recordings/{recording_id}/file` | 获取录像分段 MP4 文件；记录不存在、已删除或文件缺失返回 404 |
 
 录像分段字段：`id`、`camera_id`、`file_path`、`start_ts_ms`、`end_ts_ms`、`size_mb`、`status`、`available`、`play_url`。
@@ -228,7 +234,7 @@
 | PUT / PATCH | `/api/devices/{device_id}` | 修改设备 `name`、`device_type`、`online`、`state` |
 | DELETE | `/api/devices/{device_id}` | 删除设备，并级联删除其授权、操作限制、自动规则和指令记录 |
 | PATCH | `/api/devices/{device_id}/authorization` | 设置自动控制授权，body: `{"authorized": true}` |
-| POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；MQTT 启用时发布控制指令并先返回 `pending`，收到回执后更新为 `success`/`failed`；MQTT 未启用时保持演示模式立即成功 |
+| POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；MQTT 启用时发布控制指令并先返回 `pending`，收到回执后更新为 `success`/`failed`；MQTT 未启用时保持演示模式立即成功（仅更新本地状态，未真实下发设备） |
 | GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录、执行回执与失败信息 |
 | GET | `/api/devices/{device_id}/limits` | 查询设备操作限制及今日已执行次数 `used_today`（按北京时间当天统计 `pending` 和 `success` 指令） |
 | PATCH | `/api/devices/{device_id}/limits` | 设置现有智能宠物设备操作限制，body 示例：`{"daily_operation_limit": 5, "single_feed_limit": 1}`；返回包含 `used_today`；超限指令拒绝并返回失败原因。`pet_feeder` 的 `single_feed_limit` 单位为份（1 份 = 15 g，前端按克展示并换算），`water_fountain` 单位为 mL |
@@ -262,7 +268,7 @@
 - `room`、`brand`、`model` 可选，设备列表支持按 `room` 筛选；
 - 删除设备时级联删除 `device_authorizations`、`device_limits`、`auto_rules`、`control_commands` 中关联记录，返回 204。
 
-自动控制执行约定：系统默认不自动控制设备；只有设备已获得自动控制授权且规则启用时才执行规则；取消授权后立即停止自动控制。现有智能出粮器/饮水机等设备的指令执行前必须校验操作限制（每日操作次数、单次出粮量/出水量等），超限拒绝并记录失败原因。
+自动控制执行约定：系统默认不自动控制设备；只有设备已获得自动控制授权且规则启用时才执行规则；取消授权后立即停止自动控制。现有智能出粮器/饮水机等设备的指令执行前必须校验操作限制（每日操作次数、单次出粮量/出水量等），超限拒绝并记录失败原因。动作 `notify`（界面“仅提示，不自动执行”）触发时不向设备下发控制指令，而是生成一条 `warning` 级“自动规则提醒”告警并通过 WebSocket `alert` 推送。
 
 出粮模拟约定：`pet_feeder` 的 `feed` 指令使用 `params.portions`（份，1 份 = 15 g；默认 1 份）。MQTT 启用时设备返回 `ack status=success` 后，后台向称重模拟节点发布 `pet/sensor/{PURRWATCH_SENSOR_NODE_ID}/cmd/weight`（`{"delta_food_g": portions × 15}`，默认节点 `bowls-01`），模拟盆中重量在下一次遥测中增加对应克数；失败、超时或重复回执不增加重量。
 
@@ -346,6 +352,6 @@ ROI 结构约定（前后端与 AI 统一）：
 - 所有时间使用 epoch 毫秒 `ts_ms`
 - 资源不存在返回 `404`，请求参数错误返回 `422`
 - 前端开发服务器通过 Vite 代理访问 `/api` 与 `/ws`
-- 首版摄像头为 1 路；`hls_url` 由 MediaMTX 提供；第 2～3 路与 5 口交换机作为后续扩展
+- 支持同一账号配置多路摄像头；每路 `hls_url` 由 MediaMTX 提供并需独立配置心跳；未配置视频流地址时监控页提示“未配置视频流地址”
 - 告警仅在 Web 页面打开时通过 WebSocket 展示，不做手机 App、小程序或锁屏推送；环境阈值告警去重按“告警标题 + 传感器节点”区分，水盆倾倒告警去重按摄像头区分，避免多节点/多摄像头互相吞告警
 - 首版不做主机断电主动提醒（仅设备离线/网络断开检测）；烟感接入按上文约定：当前 SF1 仅上送未标定的 MQ-2 原始 ADC mV（不代表 ppm/准确烟雾浓度，固件不发送 `smoke_alarm`），后端旧显式 `smoke_alarm=true`/1500 mV 启发式规则仅作旧协议兼容且未标定；漏水传感器首版不实现，保留扩展接口

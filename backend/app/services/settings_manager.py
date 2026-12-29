@@ -14,7 +14,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "offline_threshold_s": 30,
     "command_ack_timeout_s": 30,
     "recording_retention_days": 7,
-    "recording_bitrate_limit_mbps": 3.0,
     "smoke_mv_threshold": 1500.0,
 }
 

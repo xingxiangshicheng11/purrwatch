@@ -306,7 +306,6 @@ const TYPE_COLOR = { '进食': '#2AA37E', '饮水': '#2B82C9', '异常': '#E06C7
 /* 录像分段与缺口：不再写死，由 GET /api/recordings 的片段按天算（见 daySegments / dayGaps） */
 
 /* 环境与盆重：温湿度（SHT31）+ 食盆/水盆称重平台，数值由 GET /api/telemetry 填 */
-const SIMULATED_WEIGHT_ENV_NOTICE = '食盆/水盆重量来自 bowls-01 模拟节点（SIMULATED，非真实硬件称重），仅用于界面演示，不代表实测称重，也不写入真实 BearPi 三节点。';
 const ENV_METRICS = {
   temp: { name: '客厅温度', unit: '°C', color: '#2B82C9', band: [18, 30], min: 12, max: 36,
     good: '阈值 18–30 °C', data: [] },
@@ -490,7 +489,7 @@ function limitsModal(d) {
 /* 阈值与 ROI（默认值对齐 contracts） */
 const THRESHOLDS = {
   temp_min: 18, temp_max: 30, humi_min: 30, humi_max: 70,
-  food_low: 80, water_low: 150, offline: 30, retention: 7, bitrate: 3.0, smoke: 1500
+  food_low: 80, water_low: 150, offline: 30, retention: 7, smoke: 1500
 };
 const ROI = {
   feeder: { x: 14, y: 66, w: 18, h: 22 },
@@ -568,6 +567,8 @@ const state = {
     water_fountain: { daily: 6, per: 100, used: 2, unit: 'mL', opts: [50, 100, 150] }
   },
   care: JSON.parse(JSON.stringify(CARE_ITEMS)),
+  careDone: {},
+  refErrors: {},
   recordings: [],
   activities: [],
   telemetry: [],
@@ -1195,8 +1196,8 @@ function lineChart(metric, range) {
       : (mock
           ? '这一时段还没有遥测数据'
           : weightMetric
-            ? 'bowls-01 模拟称重节点在这一时段暂无数据（SIMULATED）'
-            : `${envNodeId() || 'env-*'} 在这一时段暂无温湿度数据（/api/telemetry/series 返回空）`);
+            ? '模拟称重节点在这一时段暂无数据'
+            : '环境监测节点在这一时段暂无温湿度数据');
     return `<div class="empty" style="padding:44px 0">${msg}</div>`;
   }
   return '<div class="chart-wrap" style="position:relative"><div id="envChart" style="width:100%;height:280px"></div></div>';
@@ -1376,11 +1377,11 @@ function sensorCardsHtml() {
         </div>
         <div class="row sensor-tags">
           <span class="chip chip-gray">${esc(card.board)}</span>
-          <span class="chip chip-blue">数据来源：真实硬件 REAL</span>
-          ${stale && latest ? '<span class="chip chip-amber">STALE</span>' : ''}
+          <span class="chip chip-blue">真实硬件</span>
+          ${stale && latest ? '<span class="chip chip-amber">数据过期</span>' : ''}
         </div>
-        <div class="faint">Node ID：${esc(card.node_id)} · 最近上报：${esc(fmtTs(card.last_seen_ts_ms))}</div>
-        ${stale ? '<div class="sensor-note warn">节点离线或数据更新失败（OFFLINE/STALE）：以下保留最后一次有效数据，不是实时数据。</div>' : ''}
+        <div class="faint">节点编号：${esc(card.node_id)} · 最近上报：${esc(fmtTs(card.last_seen_ts_ms))}</div>
+        ${stale ? '<div class="sensor-note warn">节点离线或数据更新失败：以下保留最后一次有效数据，不是实时数据。</div>' : ''}
         ${err ? `<div class="sensor-note danger">该节点最新数据更新失败：${esc(err)}（保留上次有效数据）</div>` : ''}
         ${body}
       </article>`;
@@ -1889,7 +1890,7 @@ renderers.live = () => {
     : !online
       ? { title: '摄像头离线' }
       : !hls
-        ? { title: '摄像头离线' }
+        ? { title: '未配置视频流地址' }
         : null;
   return `<div class="page">
     <div class="row-between wrap" style="margin-bottom:18px">
@@ -1899,6 +1900,7 @@ renderers.live = () => {
         <button class="btn btn-ghost btn-sm" data-action="manage-cameras">摄像头管理</button>
       </div>
     </div>
+    ${cams.length > 1 ? `<div class="tabs" style="margin-bottom:14px">${cams.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
 
     <div class="cam-layout">
       <section class="card card-focus cam-stage">
@@ -1920,7 +1922,7 @@ renderers.live = () => {
                 <p id="liveErrMsg">正在连接 MediaMTX HLS…</p></div>
               </div>`}
           <div class="vp-tools">
-            <button class="vp-tool ${state.liveRoiOn ? 'on' : ''}" data-action="live-roi" title="显示/隐藏 ROI 区域（与 AI 归一化坐标同一口径）">ROI</button>
+            <button class="vp-tool ${state.liveRoiOn ? 'on' : ''}" data-action="live-roi" title="显示/隐藏区域标记">区域</button>
             <button class="vp-tool" data-action="fullscreen" data-target="camViewport">${I.expand}<span class="fs-label">全屏</span></button>
           </div>
         </div>
@@ -2065,7 +2067,7 @@ const replayBody = (hideToday = false) => {
               const noSegs = usableSegs.length === 0;
               const title = seg ? '这一段没有可用录像文件' : (noSegs ? '当天还没有可用录像文件' : '当前时刻不在录像分段内');
               const desc = seg
-                ? '分段已登记但视频文件缺失，请检查 storage/recordings 并刷新录像。'
+                ? '分段已登记但视频文件缺失，请检查录像文件后刷新录像。'
                 : (noSegs ? '' : '当天已有录像分段，可点击下方时间轴色块、可用分段按钮，或“跳到最近可用分段”。');
               return `${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
               <div class="replay-noseg">
@@ -2197,7 +2199,7 @@ function replayMarksFoldHtml() {
               ${note ? `<em class="mark-note">${note}</em>` : ''}</div>
             <div class="mark-body">
               <p class="mark-sub">${esc(e.desc)}</p>
-              <span class="mark-thumb">${sceneArt('living', e.cat || 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}<b class="mark-play">▶</b>${e.dur ? `<em>${e.dur}</em>` : ''}</span>
+              <span class="mark-thumb" aria-label="暂无抓拍图">${e.type === '进食' ? '🍚' : e.type === '饮水' ? '💧' : '⚠️'}<b class="mark-play">▶</b>${e.dur ? `<em>${e.dur}</em>` : ''}</span>
             </div>
           </div>
         </div>`;
@@ -2571,6 +2573,7 @@ renderers.alerts = () => `<div class="page">
     <section style="margin-top:26px">
       <div class="section-head"><div><h3>其它</h3></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
       ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
+      ${thRow('retention', '录像保留天数', '', '天', 1, 30)}
       ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
     </section>
 
@@ -2579,22 +2582,22 @@ renderers.alerts = () => `<div class="page">
 
 function roiSectionHtml() {
   return `<section class="card card-focus" style="margin-top:26px">
-      <div class="section-head" style="margin-bottom:14px"><div><h3>ROI 配置</h3><div class="sub">当前摄像头：${esc(CAM.name || CAM.id || '未配置')} · 预览按摄像头原图 640×480（4:3）铺满；0–1 归一化坐标与 AI 同一口径，保存后 PUT /api/settings/roi 并推给 pet/ai/{camera}/config/roi</div></div><button class="btn btn-ghost btn-sm" data-action="save-roi">${I.check} 保存 ROI</button></div>
+      <div class="section-head" style="margin-bottom:14px"><div><h3>区域配置</h3><div class="sub">当前摄像头：${esc(CAM.name || CAM.id || '未配置')} · 在预览图上标出食盆区、水盆区和禁入区域，保存后生效</div></div><button class="btn btn-ghost btn-sm" data-action="save-roi">${I.check} 保存区域</button></div>
       ${(state.cameras || []).length > 1 ? `<div class="tabs" style="margin-bottom:12px">${state.cameras.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
       <div class="roi-preview" id="roiPreview">
         ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
         ${[['feeder', '食盆区域'], ['water', '水盆区域']].map(([k, label]) => `<div class="roi-box" data-roi="${k}" style="left:${state.roi[k].x}%;top:${state.roi[k].y}%;width:${state.roi[k].w}%;height:${state.roi[k].h}%"><span class="roi-label">${label}</span>${roiHandlesHtml()}</div>`).join('')}
         ${(state.roi.forbid || []).map((b, idx) => `<div class="roi-box forbid" data-roi="forbid-${idx}" style="left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%"><span class="roi-label">禁区 ${idx + 1}</span>${roiHandlesHtml()}</div>`).join('')}
       </div>
-      <div class="roi-readout" id="roiReadout">拖动框体移动，拖拽 8 个手柄缩放；完成点击「保存 ROI」写入后端</div>
-      <div class="section-head" style="margin-top:18px;margin-bottom:8px"><div><h3 style="font-size:14px">禁入区域</h3><div class="sub">猫进入这些区域会生成 zone_intrusion 事件与告警</div></div><button class="link-btn" data-action="add-forbid">${I.plus} 添加禁区</button></div>
+      <div class="roi-readout" id="roiReadout">拖动框体移动，拖拽 8 个手柄缩放；完成后点击「保存区域」</div>
+      <div class="section-head" style="margin-top:18px;margin-bottom:8px"><div><h3 style="font-size:14px">禁入区域</h3><div class="sub">猫进入这些区域会生成告警并记录事件</div></div><button class="link-btn" data-action="add-forbid">${I.plus} 添加禁区</button></div>
       ${(state.roi.forbid || []).map((b, idx) => `<div class="roi-forbid-row">
         <i class="roi-dot forbid"></i>
         <span>禁区 ${idx + 1}</span>
         <span class="faint" style="font-size:11.5px;margin-left:auto">在预览图上拖动/拉伸</span>
         <button class="link-btn" data-action="del-forbid" data-idx="${idx}" style="color:#C04C5D">删除</button>
       </div>`).join('') || '<div class="faint" style="font-size:11.5px">还没有禁区（可选）</div>'}
-      <p class="faint" style="font-size:11.5px;margin:14px 0 0">食盆区、水盆区用来判断「有没有猫在吃 / 在喝」；画面其余区域一并检测，用于识别猫的位置和活动。判定锚点取猫框底边中点（bottom_center），和 AI 的 zones 口径一致；可在监控页顶部切换已配置摄像头。</p>
+      <p class="faint" style="font-size:11.5px;margin:14px 0 0">食盆区、水盆区用来判断猫是否在进食或饮水；其余区域用于识别猫的位置和活动。可在监控页顶部切换已配置摄像头。</p>
     </section>`;
 }
 
@@ -2633,7 +2636,7 @@ function catStackHtml(c, items) {
     </div>
     <div class="profile-hero">
       <span class="cat-avatar">${catAvatar(c.id)}</span>
-      <div><div class="row wrap" style="gap:8px"><h2>${c.name}</h2></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.weight == null ? '体重未记录' : c.weight + ' kg'}</p></div>
+      <div><div class="row wrap" style="gap:8px"><h2>${c.name}</h2></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.gender} · ${c.weight == null ? '体重未记录' : c.weight + ' kg'}</p>${c.tag ? `<p class="muted" style="margin:4px 0 0;font-size:13px">${esc(c.tag)}</p>` : ''}</div>
     </div>
     <div style="margin-top:18px">
       ${(c.refPaths || []).length
@@ -2641,7 +2644,11 @@ function catStackHtml(c, items) {
         <div class="ref-thumbs">${(c.refPaths || []).map((path, i) => {
             const url = state.refBlobs[path];
             const name = String(path).split('/').pop();
-            return `<div class="ref-thumb-item" title="${esc(name)}">${url ? `<img src="${url}" alt="参考图 ${i + 1}" />` : catAvatar(c.id)}<button class="ref-del" data-action="del-ref" data-id="${c.id}" data-file="${esc(name)}" title="删除这张参考图" aria-label="删除参考图 ${i + 1}">×</button></div>`;
+            const failed = !!state.refErrors[path];
+            const placeholder = failed
+              ? '<span class="faint" style="font-size:10px;text-align:center;line-height:1.3">加载失败</span>'
+              : '<span class="faint" style="font-size:10px;text-align:center;line-height:1.3">加载中…</span>';
+            return `<div class="ref-thumb-item" title="${esc(name)}">${url ? `<img src="${url}" alt="参考图 ${i + 1}" />` : placeholder}<button class="ref-del" data-action="del-ref" data-id="${c.id}" data-file="${esc(name)}" title="删除这张参考图" aria-label="删除参考图 ${i + 1}">×</button></div>`;
           }).join('')}</div>`
         : ''}
     </div>
@@ -2660,7 +2667,7 @@ function envNoticeHtml() {
   Object.entries(state.sensorErrors || {}).forEach(([nodeId, message]) => {
     if (message) errs.push(`${nodeId}：${message}`);
   });
-  if (state.envWeightError) errs.push(`bowls-01（模拟称重）：${state.envWeightError}`);
+  if (state.envWeightError) errs.push(`模拟称重：${state.envWeightError}`);
   if (!errs.length) return '';
   return `<div class="sensor-error-banner"><strong>数据加载失败</strong><span>${esc(errs.join('；'))}（保留上次有效数据，不是实时数据）</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
 }
@@ -2773,6 +2780,28 @@ function deviceActLabel(d) {
   return d.kind === 'pet_feeder' && state.limits[d.id] ? `手动出粮 ${state.limits[d.id].per} g` : d.action;
 }
 
+function deviceFormModal(dev) {
+  const editing = !!dev;
+  const d = dev || null;
+  const opts = [
+    ['ac', '空调'], ['fan', '风扇'], ['humidifier', '加湿器'], ['dehumidifier', '除湿机'],
+    ['pet_feeder', '智能出粮器'], ['water_fountain', '智能饮水机']
+  ];
+  openModal(`<h3>${editing ? '编辑设备' : '添加设备'}</h3>
+    ${editing
+      ? `<div class="field"><label>设备 ID</label><input value="${esc(d.id)}" disabled /></div>`
+      : `<div class="field"><label>设备 ID（可选，留空自动生成）</label><input id="newDevId" placeholder="例如：feeder_01" /></div>`}
+    <div class="field"><label>设备类型</label><select id="newDevType" ${editing ? 'disabled' : ''}>${opts.map(o => `<option value="${o[0]}" ${d && d.kind === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>
+    <div class="field"><label>名称</label><input id="newDevName" value="${esc(d ? d.name : '')}" placeholder="例如：卧室风扇" /></div>
+    <div class="field"><label>位置</label><input id="newDevRoom" value="${esc(d ? (d.room || '') : '')}" placeholder="例如：卧室" /></div>
+    <div class="row" style="gap:10px;align-items:flex-start">
+      <div class="field" style="flex:1;min-width:0"><label>品牌（可选）</label><input id="newDevBrand" value="${esc(d ? (d.brand || '') : '')}" placeholder="例如：Demo" /></div>
+      <div class="field" style="flex:1;min-width:0"><label>型号（可选）</label><input id="newDevModel" value="${esc(d ? (d.model || '') : '')}" placeholder="例如：AC-01" /></div>
+    </div>
+    <p class="field-hint">新设备默认为离线；设备使用该 ID 上报状态后会自动在线，授权后才能下发控制。</p>
+    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-device" data-edit="${editing ? '1' : '0'}" data-id="${esc(d ? d.id : '')}">${editing ? '保存' : '加入清单'}</button></div>`);
+}
+
 function deviceRowHtml(d) {
   return `<div class="device-row ${d.online ? '' : 'off'}" data-device-id="${esc(d.id)}">
     <span class="device-ico">${d.icon}</span>
@@ -2783,7 +2812,9 @@ function deviceRowHtml(d) {
         <span class="chip ${d.authorized ? 'chip-blue' : 'chip-gray'}" data-device-auth>${d.authorized ? '已授权控制' : '未授权'}</span>
       </div>
       <span data-device-meta>${d.meta}</span>
+      <span class="faint" style="font-size:11px">ID：${esc(d.id)}</span>
     </div>
+    <button class="link-btn" data-action="edit-device" data-id="${esc(d.id)}">编辑</button>
     ${state.limits[d.id] ? `<button class="link-btn" data-action="limits" data-id="${d.id}">操作限制</button>` : ''}
     <button class="btn btn-soft btn-sm" data-action="device-act" data-id="${d.id}" ${(!d.authorized || !d.online) ? 'style="color:var(--ink-3)"' : ''}>${deviceActLabel(d)}</button>
     <button class="switch ${d.authorized ? 'on' : ''}" data-action="auth-toggle" data-id="${d.id}" aria-label="授权 ${d.name}"></button>
@@ -3043,7 +3074,7 @@ const RULE_CMD = { ac_cool: 'turn_on', ac_heat: 'turn_on', ac_dry: 'turn_on', fa
 const SETTINGS_MAP = {
   temp_min: 'temp_min_c', temp_max: 'temp_max_c', humi_min: 'humidity_min', humi_max: 'humidity_max',
   food_low: 'food_low_g', water_low: 'water_low_g', offline: 'offline_threshold_s',
-  retention: 'recording_retention_days', bitrate: 'recording_bitrate_limit_mbps', smoke: 'smoke_mv_threshold'
+  retention: 'recording_retention_days', smoke: 'smoke_mv_threshold'
 };
 const CMD_ACTION = {
   feed: '手动出粮', power_on: '开启', power_off: '关闭', turn_on: '开启', turn_off: '关闭',
@@ -3089,11 +3120,11 @@ function applyCats(list) {
       rawAge: c.age,
       breed: c.breed || '品种未记录',
       age: c.age ? c.age + ' 岁' : '年龄未记录',
-      gender: prev.gender || '未记录',
+      gender: c.gender || prev.gender || '未记录',
       weight: c.weight_kg,
       refPaths,
       refs: refPaths.length,
-      tag: prev.tag || '',
+      tag: c.tag || prev.tag || '',
       status: prev.status || '',
       mood: prev.mood || '',
       food: prev.food || '', water: prev.water || '',
@@ -3105,33 +3136,21 @@ function applyCats(list) {
   buildCare(list);
 }
 
-/* 档案待办：只按后端字段生成，不写死文案 */
-/* 勾选状态没有后端字段，按条目 id 存本机 localStorage，刷新后仍在 */
-const CARE_DONE_KEY = 'pw_care_done';
-function careDoneMap() {
-  try {
-    const raw = localStorage.getItem(CARE_DONE_KEY);
-    const obj = raw ? JSON.parse(raw) : {};
-    return obj && typeof obj === 'object' ? obj : {};
-  } catch (e) { return {}; }
-}
-function saveCareDone(map) {
-  try { localStorage.setItem(CARE_DONE_KEY, JSON.stringify(map)); } catch (e) { /* 写不进就只在本次会话生效 */ }
-}
-
+/* 档案待办：只按后端字段生成，勾选状态由后端 /api/care 持久化 */
 function buildCare(list) {
-  const done = careDoneMap();
+  const done = state.careDone || {};
   const care = {};
-  Object.keys(CATS).forEach((id, i) => {
+  Object.keys(CATS).forEach(id => {
     const c = CATS[id];
+    const base = `cat${c.rawId}`;
     const items = [];
     if (!c.refs) {
-      items.push({ id: id + '-ref0', title: '还没有参考图', date: '0 张', done: false });
+      items.push({ id: `${base}-ref0`, title: '还没有参考图', date: '0 张', done: false });
     } else if (c.refs < 3) {
-      items.push({ id: id + '-ref', title: '可补充参考图', date: `当前 ${c.refs} 张`, done: false });
+      items.push({ id: `${base}-ref`, title: '可补充参考图', date: `当前 ${c.refs} 张`, done: false });
     }
     if (c.weight == null) {
-      items.push({ id: id + '-w', title: '还没记录体重', date: '档案里还没有体重记录', done: false });
+      items.push({ id: `${base}-w`, title: '还没记录体重', date: '档案里还没有体重记录', done: false });
     }
     care[id] = items.map(it => ({ ...it, done: !!done[it.id] }));
   });
@@ -3208,7 +3227,9 @@ function mapDevice(d) {
     online: !!d.online, authorized: !!d.authorized, on,
     kind: d.device_type,
     meta: kv.length ? kv.join(' · ') : (d.online ? '已连接，暂无状态上报' : '离线，等待设备重新上报'),
-    action: isPetDevice ? ui.action : on ? '关闭' : ui.action
+    action: isPetDevice ? ui.action : on ? '关闭' : ui.action,
+    brand: d.brand || '',
+    model: d.model || ''
   };
 }
 
@@ -3330,14 +3351,15 @@ async function loadRefImages() {
         const res = await fetch(API_BASE + '/api/cats/' + encodeURIComponent(c.rawId || c.code.replace('cat_', '')) + '/reference-images/' + encodeURIComponent(filename), {
           headers: { Authorization: 'Bearer ' + authToken() }
         });
-        if (!res.ok) continue;
+        if (!res.ok) { state.refErrors[path] = true; continue; }
         const blob = await res.blob();
         state.refBlobs[path] = URL.createObjectURL(blob);
+        delete state.refErrors[path];
         loaded += 1;
-      } catch (e) { /* 单张加载失败保留占位 */ }
+      } catch (e) { state.refErrors[path] = true; }
     }
   }
-  if (loaded && state.page === 'cats') renderPage();
+  if ((loaded || Object.keys(state.refErrors).length) && state.page === 'cats') renderPage();
 }
 
 function applyCamera(cam) {
@@ -3550,13 +3572,15 @@ async function loadBackend() {
       apiGet('/api/telemetry/series?hours=720').catch(() => []),
       apiGet('/api/sensor-nodes').catch(() => []),
       apiGet('/api/activity/records?limit=500').catch(() => []),
+      apiGet('/api/care').catch(() => ({})),
       fetch(API_BASE + '/health').then(r => r.ok ? r.json() : null).catch(() => null)
     ]);
-    const [cats, events, alerts, devices, rules, settings, latest, cameras, recordings, series, sensors, activities, health] = res;
+    const [cats, events, alerts, devices, rules, settings, latest, cameras, recordings, series, sensors, activities, careDone, health] = res;
     if (seq !== backendSeq) return;
 
-    apiGet('/api/auth/me').then(me => { state.me = me; }).catch(() => { state.me = null; });
+    apiGet('/api/auth/me').then(me => { syncStoredUser(me); paintUserChrome(); }).catch(() => { state.me = null; });
 
+    state.careDone = careDone && typeof careDone === 'object' && !Array.isArray(careDone) ? careDone : {};
     if (Array.isArray(cats)) applyCats(cats);
 
     applyEventsAndAlerts(events, alerts);
@@ -3651,13 +3675,19 @@ function markDataState(msg) {
 }
 
 /* ---------- 渲染主流程 ---------- */
-/* 本机自定义的头像与显示名：后端 users 表只有 username/role，没有头像字段也没有改名接口，
-   所以这两项只存在 localStorage，界面上立即生效但不写库。 */
-const AVATAR_KEY = 'pw_avatar';
-const NAME_KEY = 'pw_name';
 const defaultAvatarSrc = () => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(catAvatar('cat_1'));
-const userAvatarSrc = () => localStorage.getItem(AVATAR_KEY) || defaultAvatarSrc();
-const userDisplayName = () => localStorage.getItem(NAME_KEY) || (state.me && state.me.username) || 'demo';
+const userAvatarSrc = () => (state.me && state.me.avatar_data_url) || defaultAvatarSrc();
+const userDisplayName = () => (state.me && (state.me.display_name || state.me.username)) || 'demo';
+
+function syncStoredUser(user) {
+  if (!user) return;
+  state.me = user;
+  for (const store of [localStorage, sessionStorage]) {
+    if (store.getItem('pw_user') !== null) {
+      try { store.setItem('pw_user', JSON.stringify(user)); } catch (e) { /* 写不进不影响当前页面 */ }
+    }
+  }
+}
 
 function paintUserChrome() {
   const src = userAvatarSrc();
@@ -3681,7 +3711,6 @@ function renderNav() {
   </button>`).join('');
   $('#bellBadge').textContent = pending;
   $('#bellBadge').hidden = !pending;
-  /* 头像与显示名：优先用本机自定义的，没有就回落到账号与默认猫头像 */
   paintUserChrome();
   const headerTime = $('#camTimecode');
   if (!headerTime) return;
@@ -3772,17 +3801,19 @@ function cameraFormModal(cam) {
     <div class="field"><label>摄像头 ID（字母/数字/下划线/横线）</label><input id="camId" value="${esc(v.id || '')}" ${editing ? 'disabled' : ''} placeholder="留空自动生成" /></div>
     <div class="field"><label>名称（必填）</label><input id="camName" value="${esc(v.name || '')}" placeholder="例如：宿舍摄像头" /></div>
     <div class="field"><label>位置</label><input id="camLocation" value="${esc(v.location || '')}" placeholder="例如：宿舍" /></div>
+    <div class="field"><label>RTSP 地址（可选）</label><input id="camRtsp" value="${esc(v.rtsp_url || '')}" placeholder="例如：rtsp://192.168.1.64:554/Streaming/Channels/101" /></div>
+    <div class="field"><label>HLS 播放地址（用于网页直播）</label><input id="camHls" value="${esc(v.hls_url || '')}" placeholder="例如：http://127.0.0.1:8888/cam_bowls/index.m3u8" /></div>
     <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-camera" data-edit="${editing ? '1' : '0'}" data-id="${esc(v.id || '')}">保存</button></div>`);
 }
 
 function sensorFormModal(node) {
   const editing = !!node;
   const v = node || {};
-  openModal(`<h3>${editing ? '编辑传感器节点' : '添加传感器节点'}</h3><p class="modal-sub">node_id 必须以 env- / pir- / smoke- 开头并与固件一致（如 env-01、smoke-02）；创建后不可修改 node_id。</p>
+  openModal(`<h3>${editing ? '编辑传感器节点' : '添加传感器节点'}</h3><p class="modal-sub">节点 ID 需以 env- / pir- / smoke- 开头并与设备保持一致（如 env-01、smoke-02）；创建后不可修改。</p>
     <div class="field"><label>节点 ID（env-* / pir-* / smoke-*）</label><input id="sensorNodeId" value="${esc(v.node_id || '')}" ${editing ? 'disabled' : ''} placeholder="例如：env-02" /></div>
     <div class="field"><label>名称</label><input id="sensorName" value="${esc(v.name || '')}" placeholder="例如：环境监测节点" /></div>
     <div class="field"><label>位置</label><input id="sensorLocation" value="${esc(v.location || '')}" placeholder="例如：客厅" /></div>
-    <p class="field-hint">节点创建后初始为离线，收到第一条 MQTT 遥测（pet/sensor/&lt;node_id&gt;/telemetry）后自动上线；遥测字段按前缀类型隔离。称重模拟节点 bowls-01 由系统预置，不在这里新增。</p>
+    <p class="field-hint">节点创建后初始为离线，设备开始上报数据后会自动在线。称重模拟节点由系统预置，不在这里新增。</p>
     <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-sensor" data-edit="${editing ? '1' : '0'}" data-id="${esc(v.node_id || '')}">保存</button></div>`);
 }
 
@@ -3876,7 +3907,6 @@ const actions = {
     const id = el.dataset.id || '';
     const cam = id ? (state.cameras || []).find(c => c.id === id) : null;
     if (id && !cam) { toast('摄像头已不存在，请刷新后重试', '📷'); return; }
-    if (!id && (state.cameras || []).length) { toast('初版仅支持 1 路摄像头，请编辑现有摄像头', '📷'); return; }
     cameraFormModal(cam);
   },
   'save-camera': async el => {
@@ -3884,16 +3914,12 @@ const actions = {
     const name = ($('#camName')?.value || '').trim();
     const id = editing ? (el.dataset.id || '') : ($('#camId')?.value || '').trim();
     if (!name) { toast('请填写摄像头名称', '📷'); return; }
-    const exist = editing ? (state.cameras || []).find(c => c.id === id) : null;
     const payload = {
       name,
-      location: ($('#camLocation')?.value || '').trim() || null
+      location: ($('#camLocation')?.value || '').trim() || null,
+      rtsp_url: ($('#camRtsp')?.value || '').trim() || null,
+      hls_url: ($('#camHls')?.value || '').trim() || null
     };
-    /* 编辑时保留已有的取流地址：界面上不再暴露 RTSP/HLS 填写项 */
-    if (exist) {
-      payload.rtsp_url = exist.rtsp_url || null;
-      payload.hls_url = exist.hls_url || null;
-    }
     try {
       let saved;
       if (editing) {
@@ -3967,15 +3993,17 @@ const actions = {
     state.replaySkipSnap = true;
     renderPage();
   },
-  'refresh-recordings': async () => {
+  'refresh-recordings': async el => {
     if (isMockMode()) { toast('离线演示模式不读取实时录像', '🎞️'); return; }
+    setControlBusy(el, true, '刷新中…');
     try {
+      await apiSend('POST', '/api/recordings/scan');
       await loadRecordings();
       snapReplayToEvent();
       renderPage();
       const count = availableSegments(state.replayDate, state.replayCam).length;
       toast(`录像列表已刷新，${dayLabel(state.replayDate)} 可用 ${count} 段`, '🎞️');
-    } catch (e) { apiErr(e); }
+    } catch (e) { setControlBusy(el, false); apiErr(e); }
   },
   'jump-nearest-segment': () => {
     const seg = nearestAvailableSegment(state.replayDate, state.replaySec, state.replayCam);
@@ -3986,17 +4014,6 @@ const actions = {
     state.replayAutoPlay = true;
     state.replaySkipSnap = true;
     renderPage();
-  },
-  logout: () => {
-    if (sensorPoller) { sensorPoller.stop(); }
-    wsConnected = false;
-    sensorPollIntervalMs = 0;
-    if (wsConn) { try { wsConn.onclose = null; wsConn.close(); } catch (e) { /* 忽略 */ } wsConn = null; }
-    for (const store of [localStorage, sessionStorage]) {
-      for (const key of ['pw_login', 'pw_token', 'pw_user', 'pw_login_at', 'pw_mock', 'purrwatch_access_token', 'purrwatch_user']) store.removeItem(key);
-    }
-    if (window.__pwLogoutHook) { window.__pwLogoutHook(); return; }
-    location.replace('./login.html');
   },
   'reload-backend': async () => {
     if (isMockMode()) { loadMockData(); return; }
@@ -4079,34 +4096,6 @@ const actions = {
     window.scrollTo({ top: 0, behavior: 'instant' });
     renderPage();
   },
-  /* 「此刻」列表里点一条：留在当前回放画面，直接跳到该事件时刻 */
-  'event-jump': async el => {
-    closeModal();
-    const e = findEvent(el.dataset.id);
-    if (!e) return;
-    await loadRecordings().catch(() => {});
-    const d = e.date || state.replayDate || TODAY;
-    if (d !== state.replayDate) state.replayDate = d;
-    state.replaySkipSnap = true;
-    const covering = availableSegments(d, state.replayCam).find(s => e.sec >= s.from && e.sec < s.to);
-    if (covering) {
-      state.selectedEvent = e.id;
-      state.replaySec = e.sec;
-    } else {
-      const near = nearestAvailableSegment(d, e.sec, state.replayCam);
-      if (near) {
-        state.selectedEvent = null;
-        state.replaySec = near.from;
-        toast('该事件时刻没有录像文件，已跳到最近可用分段', '🎞️');
-      } else {
-        state.selectedEvent = e.id;
-        state.replaySec = e.sec;
-      }
-    }
-    state.replayAutoPlay = true;
-    state.replayPlaying = true;
-    renderPage();
-  },
   'event-detail': el => {
     const e = findEvent(el.dataset.id); if (!e) return;
     if (e.source === 'alert') {
@@ -4164,7 +4153,6 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
   },
   'replay-type': el => { state.replayType = el.dataset.type; state.replayShowAll = false; patchReplayMarksDom(); },
   'toggle-events': () => { state.replayShowAll = !state.replayShowAll; patchReplayMarksDom(); },
-  'replay-day': () => toast('回放只展示后端有录像分段的时段', '📅'),
   'day-step': async el => {
     const next = shiftDate(state.replayDate, +el.dataset.step);
     const min = shiftDate(TODAY, -(state.retentionDays - 1));
@@ -4177,12 +4165,6 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     state.selectedEvent = null;
     state.replayShowAll = false;
     state.replaySkipSnap = false;
-    snapReplayToEvent();
-    renderPage();
-  },
-  'day-today': async () => {
-    await loadRecordings().catch(() => {});
-    state.replayDate = TODAY; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false; state.replaySkipSnap = false;
     snapReplayToEvent();
     renderPage();
   },
@@ -4241,7 +4223,6 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
   },
   'alert-filter': el => { state.alertFilter = el.dataset.filter; patchAlertsDom(); },
   'alert-level': el => { state.alertLevel = el.dataset.level; state.alertFilter = 'all'; patchAlertsDom(); },
-  'alert-type': el => { state.alertType = el.dataset.type; patchAlertsDom(); },
   'alert-read': async el => {
     const e = findEvent(el.dataset.id);
     const alertId = el.dataset.alertId ? Number(el.dataset.alertId) : e && e.alertId;
@@ -4284,7 +4265,6 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       apiErr(e);
     }
   },
-  pref: el => { const k = el.dataset.key; state.prefs[k] = !state.prefs[k]; renderPage(); toast(`「${k === 'dnd' ? '免打扰时段' : '提醒项'}」已${state.prefs[k] ? '开启' : '关闭'}`, '🔔'); },
   'select-cat': el => {
     state.selectedCat = el.dataset.id;
     const c = CATS[state.selectedCat];
@@ -4292,24 +4272,33 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     patchDom('catList', catListHtml());
     patchDom('catStack', catStackHtml(c, state.care[state.selectedCat] || []));
   },
-  'care-toggle': el => {
+  'care-toggle': async el => {
     let hit = null;
     for (const list of Object.values(state.care)) {
       const it = list.find(x => x.id === el.dataset.id);
-      if (it) { it.done = !it.done; hit = it; break; }
+      if (it) { hit = it; break; }
     }
-    if (hit) {
-      const map = careDoneMap();
-      if (hit.done) map[hit.id] = true;
-      else delete map[hit.id];
-      saveCareDone(map);
-      toast(hit.done ? '已打勾记下（存在本机）' : '已取消勾选', '📋');
-    }
-    if (hit) {
-      el.classList.toggle('done', hit.done);
-      const items = state.care[state.selectedCat] || [];
-      const hint = document.querySelector('.care-bar-head .fold-hint');
-      if (hint) hint.textContent = `${items.filter(it => !it.done).length} 项待办${items.length ? ` · 共 ${items.length} 项` : ''}`;
+    if (!hit) return;
+    const prev = !!hit.done;
+    hit.done = !prev;
+    state.careDone = { ...(state.careDone || {}) };
+    if (hit.done) state.careDone[hit.id] = true;
+    else delete state.careDone[hit.id];
+    el.classList.toggle('done', hit.done);
+    const items = state.care[state.selectedCat] || [];
+    const hint = document.querySelector('.care-bar-head .fold-hint');
+    if (hint) hint.textContent = `${items.filter(it => !it.done).length} 项待办${items.length ? ` · 共 ${items.length} 项` : ''}`;
+    try {
+      const map = await apiSend('PUT', '/api/care/' + encodeURIComponent(hit.id), { done: hit.done });
+      state.careDone = map && typeof map === 'object' ? map : state.careDone;
+      toast(hit.done ? '已标记为已完成' : '已取消勾选', '📋');
+    } catch (err) {
+      hit.done = prev;
+      state.careDone = { ...(state.careDone || {}) };
+      if (prev) state.careDone[hit.id] = true;
+      else delete state.careDone[hit.id];
+      el.classList.toggle('done', prev);
+      apiErr(err);
     }
   },
   'del-ref': el => {
@@ -4357,7 +4346,6 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     const c = CATS[el.dataset.id];
     openModal(`<h3>上传「${c.name}」的参考图</h3><p class="modal-sub">可一次选多张；参考图仅用于档案展示与后续扩展，第一版不做个体身份识别。</p>
       <div class="field"><label>选择图片（可多选 JPG/PNG）</label><input id="refFiles" type="file" accept="image/*" multiple /></div>
-      <div class="field"><label>拍摄说明（仅备注，不写入后端）</label><input id="refNote" placeholder="例如：正面 · 自然光 · 手机拍摄" /></div>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-ref" data-id="${c.id}">上传</button></div>`);
   },
   'save-ref': async el => {
@@ -4392,6 +4380,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
   'add-cat': () => openModal(`<h3>添加一只猫</h3><p class="modal-sub">先记录名字和基础档案，参考图仅用于档案展示与后续扩展</p>
     <div class="field"><label>名字</label><input id="newCatName" placeholder="例如：汤圆" /></div>
     <div class="field"><label>品种</label><input id="newCatBreed" placeholder="例如：银渐层" /></div>
+    <div class="field"><label>性别</label><input id="newCatGender" placeholder="例如：公 / 母 / 未知" /></div>
     <div class="field"><label>一句话</label><input id="newCatTag" placeholder="例如：慢热 · 爱蹭腿" /></div>
     <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-cat">加入档案</button></div>`),
   'edit-cat': el => {
@@ -4427,12 +4416,12 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       name,
       breed: breedInput && breedInput !== '品种未记录' ? breedInput : null,
       age: Number.isNaN(age) ? null : age,
-      weight_kg: Number.isNaN(parseFloat($('#editCatWeight').value)) ? null : parseFloat($('#editCatWeight').value)
+      weight_kg: Number.isNaN(parseFloat($('#editCatWeight').value)) ? null : parseFloat($('#editCatWeight').value),
+      gender: $('#editCatGender').value.trim() || null,
+      tag: $('#editCatTag').value.trim() || null
     };
     try {
       await apiSend('PATCH', '/api/cats/' + catId, body);
-      c.tag = $('#editCatTag').value.trim() || c.tag;
-      c.gender = $('#editCatGender').value.trim() || c.gender;
       await reloadCats();
       closeModal(); renderPage(); toast(`「${name}」的档案已更新`, '✏️');
     } catch (e) { apiErr(e); }
@@ -4464,24 +4453,15 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
         name,
         breed: $('#newCatBreed').value.trim() || null,
         age: null,
-        weight_kg: null
+        weight_kg: null,
+        gender: ($('#newCatGender')?.value || '').trim() || null,
+        tag: ($('#newCatTag')?.value || '').trim() || null
       });
       await reloadCats();
       const added = Object.values(CATS).find(c => c.rawId === String(out && out.id));
       if (added) state.selectedCat = added.id;
       closeModal(); renderPage(); toast(`${name} 已加入猫档案`, '🎉');
     } catch (e) { apiErr(e); }
-  },
-  'env-metric': el => {
-    state.envMetric = el.dataset.metric;
-    document.querySelectorAll('[data-action="env-metric"]').forEach(b => b.classList.toggle('active', b.dataset.metric === state.envMetric));
-    renderEnvChart();
-  },
-  'env-range': el => {
-    state.envRange = el.dataset.range;
-    document.querySelectorAll('[data-action="env-range"]').forEach(b => b.classList.toggle('active', b.dataset.range === state.envRange));
-    if (isMockMode()) renderEnvChart();
-    else loadEnvSeries();
   },
   'auth-toggle': async el => {
     const d = state.devices.find(x => x.id === el.dataset.id);
@@ -4639,37 +4619,36 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       apiErr(e);
     }
   },
-  'add-device': () => {
-    const opts = [
-      ['ac', '空调', '❄️', '开启制冷 26 °C'],
-      ['fan', '风扇', '🌀', '开启 1 档'],
-      ['humidifier', '加湿器', '💦', '切到低档'],
-      ['dehumidifier', '除湿机', '🌫️', '开启除湿'],
-      ['pet_feeder', '智能出粮器', '🍚', '手动出粮 15 g'],
-      ['water_fountain', '智能饮水机', '💧', '切换流动模式']
-    ];
-    openModal(`<h3>添加设备</h3>
-      <div class="field"><label>设备类型</label><select id="newDevType">${opts.map(o => `<option value="${o[0]}">${o[1]}</option>`).join('')}</select></div>
-      <div class="field"><label>名称</label><input id="newDevName" placeholder="例如：卧室风扇" /></div>
-      <div class="field"><label>位置</label><input id="newDevRoom" placeholder="例如：卧室" /></div>
-      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-device">加入清单</button></div>`);
+  'add-device': () => deviceFormModal(null),
+  'edit-device': el => {
+    const d = state.devices.find(x => x.id === el.dataset.id);
+    if (d) deviceFormModal(d);
   },
   'save-device': async el => {
+    const editing = el.dataset.edit === '1';
     const map = {
-      ac: ['空调', '❄️', '开启制冷 26 °C'], fan: ['风扇', '🌀', '开启 1 档'],
-      humidifier: ['加湿器', '💦', '切到低档'], dehumidifier: ['除湿机', '🌫️', '开启除湿'],
-      pet_feeder: ['智能出粮器', '🍚', '手动出粮 15 g'], water_fountain: ['智能饮水机', '💧', '切换流动模式']
+      ac: '空调', fan: '风扇', humidifier: '加湿器', dehumidifier: '除湿机',
+      pet_feeder: '智能出粮器', water_fountain: '智能饮水机'
     };
-    const type = $('#newDevType').value;
-    const [defName] = map[type] || map.ac;
-    const name = $('#newDevName').value.trim() || defName;
-    const room = $('#newDevRoom').value.trim() || null;
+    const type = $('#newDevType')?.value || 'ac';
+    const name = ($('#newDevName')?.value || '').trim() || map[type] || '智能设备';
+    const room = ($('#newDevRoom')?.value || '').trim() || null;
+    const brand = ($('#newDevBrand')?.value || '').trim() || null;
+    const model = ($('#newDevModel')?.value || '').trim() || null;
+    const deviceId = editing ? (el.dataset.id || '') : ($('#newDevId')?.value || '').trim();
+    if (deviceId && !/^[A-Za-z0-9_-]+$/.test(deviceId)) { toast('设备 ID 只能包含字母、数字、下划线和横线', '⚠️'); return; }
     setControlBusy(el, true, '保存中…');
     try {
-      await apiSend('POST', '/api/devices', { name, device_type: type, room, online: false, state: {}, authorized: false });
+      if (editing) {
+        await apiSend('PATCH', '/api/devices/' + encodeURIComponent(deviceId), { name, room, brand, model });
+      } else {
+        const payload = { name, device_type: type, room, brand, model, online: false, state: {}, authorized: false };
+        if (deviceId) payload.id = deviceId;
+        await apiSend('POST', '/api/devices', payload);
+      }
       await refreshDevicesAndCommands();
       closeModal();
-      toast(`已加入「${name}」，授权后才能下发控制`, '➕');
+      toast(editing ? `设备「${name}」已更新` : `已加入「${name}」，授权后才能下发控制`, editing ? '✏️' : '➕');
     } catch (e) { setControlBusy(el, false); apiErr(e); }
   },
   'del-device': el => {
@@ -4722,6 +4701,21 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       state.roi.forbid.splice(idx, 1);
       patchRoiSectionDom();
     }
+  },
+  'save-password': async el => {
+    const current = ($('#pwdCurrent')?.value || '');
+    const next = ($('#pwdNew')?.value || '');
+    const confirm = ($('#pwdConfirm')?.value || '');
+    if (!current) { toast('请填写当前密码', '⚠️'); return; }
+    if (next.length < 6) { toast('新密码至少 6 位', '⚠️'); return; }
+    if (next !== confirm) { toast('两次输入的新密码不一致', '⚠️'); return; }
+    setControlBusy(el, true, '提交中…');
+    try {
+      await apiSend('POST', '/api/auth/password', { current_password: current, new_password: next });
+      closeModal();
+      toast('密码已修改，请重新登录', '✅');
+      setTimeout(() => { if (window.__pwLogoutHook) window.__pwLogoutHook(); }, 600);
+    } catch (e) { setControlBusy(el, false); apiErr(e); }
   },
   'save-roi': async el => {
     if (!state.cameras.length) { toast('还没有配置摄像头，ROI 需要先有摄像头（可在后台 API 新增摄像头）', '🎯'); return; }
@@ -5384,15 +5378,14 @@ function saveCustomAvatar(file) {
       const side = Math.min(img.width, img.height) || 1;
       ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
       const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-      try {
-        localStorage.setItem(AVATAR_KEY, dataUrl);
-      } catch (err) {
-        toast('图片太大，换一张试试', '⚠️');
-        return;
-      }
-      paintUserChrome();
-      closeUserMenu();
-      toast('头像已更新（只在本机生效）', '✅');
+      apiSend('PATCH', '/api/auth/me', { avatar_data_url: dataUrl })
+        .then(user => {
+          syncStoredUser(user);
+          paintUserChrome();
+          closeUserMenu();
+          toast('头像已更新', '✅');
+        })
+        .catch(err => apiErr(err));
     };
     img.onerror = () => toast('这张图读不出来，换一张试试', '⚠️');
     img.src = reader.result;
@@ -5476,16 +5469,31 @@ if (avatarBtnEl && userMenuEl) {
         renameInput.select();
       }
     });
-    renameForm.addEventListener('submit', e => {
+    renameForm.addEventListener('submit', async e => {
       e.preventDefault();
       const next = (renameInput.value || '').trim();
-      if (next.length < 2 || next.length > 16) { toast('用户名需 2～16 个字', '⚠️'); return; }
-      localStorage.setItem(NAME_KEY, next);
-      paintUserChrome();
-      closeUserMenu();
-      toast('用户名已更新（只在本机显示）', '✅');
+      if (next.length < 2 || next.length > 16) { toast('显示昵称需 2～16 个字', '⚠️'); return; }
+      try {
+        const user = await apiSend('PATCH', '/api/auth/me', { display_name: next });
+        syncStoredUser(user);
+        paintUserChrome();
+        closeUserMenu();
+        toast('显示昵称已更新', '✅');
+      } catch (err) { apiErr(err); }
     });
     renameForm.addEventListener('click', e => e.stopPropagation());
+  }
+
+  const menuPassword = $('#menuPassword');
+  if (menuPassword) {
+    menuPassword.addEventListener('click', () => {
+      closeUserMenu();
+      openModal(`<h3>修改密码</h3><p class="modal-sub">修改成功后需要重新登录。</p>
+        <div class="field"><label>当前密码</label><input id="pwdCurrent" type="password" autocomplete="current-password" /></div>
+        <div class="field"><label>新密码（至少 6 位）</label><input id="pwdNew" type="password" autocomplete="new-password" /></div>
+        <div class="field"><label>确认新密码</label><input id="pwdConfirm" type="password" autocomplete="new-password" /></div>
+        <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-password">确认修改</button></div>`);
+    });
   }
 
   const menuLogout = $('#menuLogout');

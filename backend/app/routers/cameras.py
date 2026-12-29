@@ -53,9 +53,6 @@ def create_camera(
     db: Session = Depends(get_db),
 ):
     name = _clean_required(payload.name, "name")
-    existing = db.query(Camera).filter(Camera.owner_id == current_user.id).first()
-    if existing is not None:
-        raise HTTPException(status_code=409, detail="initial version supports only one camera per user")
     camera_id = payload.id or _generate_camera_id(db)
     if db.get(Camera, camera_id) is not None:
         raise HTTPException(status_code=409, detail="camera id already exists")

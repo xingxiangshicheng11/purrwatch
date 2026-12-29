@@ -16,8 +16,19 @@ class HealthOut(BaseModel):
 class UserOut(ORMModel):
     id: int
     username: str
+    display_name: Optional[str] = None
+    avatar_data_url: Optional[str] = None
     role: str
     created_ts_ms: int
+
+
+class UserProfileUpdate(BaseModel):
+    display_name: Optional[str] = Field(default=None, min_length=2, max_length=16)
+    avatar_data_url: Optional[str] = Field(default=None, max_length=400_000)
+
+
+class CareUpdate(BaseModel):
+    done: bool
 
 
 class AuthRegister(BaseModel):
@@ -102,6 +113,8 @@ class CatCreate(BaseModel):
     breed: Optional[str] = None
     age: Optional[int] = None
     weight_kg: Optional[float] = None
+    gender: Optional[str] = None
+    tag: Optional[str] = None
     reference_images: list[str] = Field(default_factory=list)
 
 
@@ -110,6 +123,8 @@ class CatUpdate(BaseModel):
     breed: Optional[str] = None
     age: Optional[int] = None
     weight_kg: Optional[float] = None
+    gender: Optional[str] = None
+    tag: Optional[str] = None
     reference_images: Optional[list[str]] = None
 
 
@@ -119,6 +134,8 @@ class CatOut(ORMModel):
     breed: Optional[str] = None
     age: Optional[int] = None
     weight_kg: Optional[float] = None
+    gender: Optional[str] = None
+    tag: Optional[str] = None
     reference_images: list[str] = Field(default_factory=list)
     created_ts_ms: int
 
@@ -344,7 +361,6 @@ class SettingsOut(BaseModel):
     offline_threshold_s: int
     command_ack_timeout_s: int
     recording_retention_days: int
-    recording_bitrate_limit_mbps: float
     smoke_mv_threshold: float
 
 
@@ -358,7 +374,6 @@ class SettingsUpdate(BaseModel):
     offline_threshold_s: Optional[int] = Field(default=None, ge=1)
     command_ack_timeout_s: Optional[int] = Field(default=None, ge=1)
     recording_retention_days: Optional[int] = Field(default=None, ge=1)
-    recording_bitrate_limit_mbps: Optional[float] = Field(default=None, gt=0)
     smoke_mv_threshold: Optional[float] = Field(default=None, gt=0)
 
 

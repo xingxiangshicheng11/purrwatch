@@ -185,7 +185,8 @@ def test_camera_config_heartbeat_offline_and_isolation(client, created_users):
         json={"id": f"test-cam-extra-{uuid.uuid4().hex[:8]}", "name": "第二路摄像头"},
         headers=headers_a,
     )
-    assert second.status_code == 409
+    assert second.status_code == 201
+    assert len(client.get("/api/cameras", headers=headers_a).json()) == 2
     assert client.get("/api/cameras", headers=headers_b).json() == []
     assert client.get(f"/api/cameras/{camera_id}", headers=headers_b).status_code == 404
     assert client.patch(f"/api/cameras/{camera_id}", json={"name": "改"}, headers=headers_b).status_code == 404

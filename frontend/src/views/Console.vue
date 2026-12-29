@@ -12,7 +12,7 @@ onMounted(() => {
   initConsole()
 
   const user = document.getElementById('pwUser')
-  if (user) user.textContent = localStorage.getItem('pw_name') || auth.user?.username || ''
+  if (user) user.textContent = auth.user?.display_name || auth.user?.username || ''
 
   const logout = () => {
     auth.clear()

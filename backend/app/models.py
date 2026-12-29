@@ -8,6 +8,8 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     username = Column(String(64), unique=True, nullable=False, index=True)
+    display_name = Column(String(64), nullable=True)
+    avatar_data_url = Column(Text, nullable=True)
     password_hash = Column(String(256), nullable=False)
     role = Column(String(16), default="user", nullable=False)
     token_version = Column(Integer, nullable=False, default=0)
@@ -23,6 +25,8 @@ class Cat(Base):
     breed = Column(String(64), nullable=True)
     age = Column(Integer, nullable=True)
     weight_kg = Column(Float, nullable=True)
+    gender = Column(String(32), nullable=True)
+    tag = Column(String(128), nullable=True)
     reference_images = Column(JSON, default=list)
     created_ts_ms = Column(Integer, nullable=False)
 
@@ -199,6 +203,15 @@ class AppSetting(Base):
 
     key = Column(String(64), primary_key=True)
     value = Column(JSON, default=dict)
+    updated_ts_ms = Column(Integer, nullable=False)
+
+
+class CareItemState(Base):
+    __tablename__ = "care_item_states"
+
+    owner_id = Column(Integer, primary_key=True)
+    item_key = Column(String(128), primary_key=True)
+    done = Column(Boolean, default=False, nullable=False)
     updated_ts_ms = Column(Integer, nullable=False)
 
 

@@ -1,3 +1,4 @@
+import re
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -6,7 +7,15 @@ from sqlalchemy.orm import Session
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import User
-from ..schemas import AuthLogin, AuthRegister, PasswordChange, PasswordChangeOut, TokenOut, UserOut
+from ..schemas import (
+    AuthLogin,
+    AuthRegister,
+    PasswordChange,
+    PasswordChangeOut,
+    TokenOut,
+    UserOut,
+    UserProfileUpdate,
+)
 from ..services.auth import create_access_token, hash_password, verify_password
 from ..services.settings_manager import ensure_default_settings
 
@@ -20,6 +29,8 @@ def _to_token_out(user: User) -> TokenOut:
         user=UserOut(
             id=user.id,
             username=user.username,
+            display_name=user.display_name,
+            avatar_data_url=user.avatar_data_url,
             role=user.role,
             created_ts_ms=user.created_ts_ms,
         ),
@@ -77,4 +88,33 @@ def change_password(
 
 @router.get("/me", response_model=UserOut)
 def me(current_user: User = Depends(get_current_user)):
+    return current_user
+
+
+AVATAR_DATA_URL_PATTERN = re.compile(r"^data:image/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$")
+
+
+@router.patch("/me", response_model=UserOut)
+def update_me(
+    payload: UserProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    fields = payload.model_fields_set
+    if "display_name" in fields:
+        if payload.display_name is None:
+            current_user.display_name = None
+        else:
+            cleaned = payload.display_name.strip()
+            if len(cleaned) < 2 or len(cleaned) > 16:
+                raise HTTPException(status_code=422, detail="display_name must be 2-16 characters")
+            current_user.display_name = cleaned
+    if "avatar_data_url" in fields:
+        avatar = payload.avatar_data_url
+        if avatar is not None:
+            if len(avatar) > 300_000 or not AVATAR_DATA_URL_PATTERN.match(avatar):
+                raise HTTPException(status_code=422, detail="invalid avatar image")
+        current_user.avatar_data_url = avatar
+    db.commit()
+    db.refresh(current_user)
     return current_user

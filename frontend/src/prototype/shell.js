@@ -48,10 +48,11 @@ export const consoleShell = `
                 </div>
               </div>
               <button class="user-menu-item" id="menuAvatarPick" type="button">更换头像</button>
-              <button class="user-menu-item" id="menuRename" type="button">修改用户名</button>
+              <button class="user-menu-item" id="menuRename" type="button">修改显示昵称</button>
+              <button class="user-menu-item" id="menuPassword" type="button">修改密码</button>
               <button class="user-menu-item is-danger" id="menuLogout" type="button">退出登录</button>
               <form class="user-menu-rename" id="menuRenameForm" hidden>
-                <input id="menuRenameInput" type="text" maxlength="16" placeholder="新用户名" autocomplete="off" />
+                <input id="menuRenameInput" type="text" maxlength="16" placeholder="新显示昵称" autocomplete="off" />
                 <button class="user-menu-save" type="submit">保存</button>
               </form>
             </div>
