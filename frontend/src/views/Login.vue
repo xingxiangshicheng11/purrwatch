@@ -57,7 +57,7 @@ function doAuth(kind, username, pwd) {
   const run = kind === 'register' ? api.register(username, pwd) : api.login(username, pwd)
   return run
     .then((payload) => {
-      auth.save(payload, remember.value)
+      auth.save(payload, kind === 'login' ? remember.value : true)
       router.replace({ name: 'console' })
     })
     .catch((err) => {
@@ -231,7 +231,7 @@ function submit() {
                 autocomplete="new-password"
               />
             </div>
-            <label class="login-remember"><input v-model="remember" type="checkbox" /> 记住我</label>
+            <label v-if="mode === 'login'" class="login-remember"><input v-model="remember" type="checkbox" /> 记住我</label>
             <p v-if="error" class="login-error">{{ error }}</p>
             <button class="login-submit" type="submit" :disabled="loading">
               {{
