@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api, auth } from '../api/client'
@@ -12,6 +12,37 @@ const confirmPassword = ref('')
 const remember = ref(true)
 const loading = ref(false)
 const error = ref('')
+
+/* 浏览器会按“记住密码”自动回填账号密码，这里把初始表单恢复为空 */
+onMounted(() => {
+  let touched = false
+  const markTouched = () => {
+    touched = true
+  }
+  const accountEl = document.getElementById('loginAccount')
+  const passwordEl = document.getElementById('loginPassword')
+  ;[accountEl, passwordEl].forEach((el) => {
+    if (!el) return
+    el.addEventListener('keydown', markTouched, { once: true })
+    el.addEventListener('focus', markTouched, { once: true })
+  })
+  const clear = () => {
+    if (touched) return
+    if (!account.value && !password.value && !accountEl?.value && !passwordEl?.value) return
+    account.value = ''
+    password.value = ''
+    confirmPassword.value = ''
+    if (accountEl) accountEl.value = ''
+    if (passwordEl) passwordEl.value = ''
+  }
+  nextTick(clear)
+  const alive = Date.now()
+  const guard = setInterval(() => {
+    clear()
+    if (touched || Date.now() - alive > 8000) clearInterval(guard)
+  }, 200)
+  onUnmounted(() => clearInterval(guard))
+})
 
 function switchMode(next) {
   mode.value = next === 'register' ? 'register' : 'login'
@@ -168,15 +199,15 @@ function submit() {
               注册
             </button>
           </div>
-          <form novalidate @submit.prevent="submit">
+          <form novalidate autocomplete="off" @submit.prevent="submit">
             <div class="login-field">
               <label for="loginAccount">{{ mode === 'register' ? '账号' : '手机号 / 邮箱 / 账号' }}</label>
               <input
                 id="loginAccount"
                 v-model="account"
                 type="text"
-                :placeholder="mode === 'register' ? '2–32 位，字母/数字/中文' : 'demo 或你的账号'"
-                autocomplete="username"
+                :placeholder="mode === 'register' ? '2–32 位，字母/数字/中文' : '请输入账号'"
+                autocomplete="off"
                 spellcheck="false"
               />
             </div>
@@ -187,7 +218,7 @@ function submit() {
                 v-model="password"
                 type="password"
                 :placeholder="mode === 'register' ? '至少 6 位' : '至少 6 位'"
-                :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
+                autocomplete="new-password"
               />
             </div>
             <div v-if="mode === 'register'" class="login-field">
