@@ -1749,6 +1749,25 @@ svg { display: block; }
   top: 0;
   bottom: 0;
   min-width: 2px;
+  z-index: 1;
+}
+.tl-interval {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 3px;
+  z-index: 2;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.tl-interval.cat-present {
+  background: #9dc3e8;
+}
+.tl-interval.cat-drink {
+  background: #6fc2d2;
+}
+.tl-interval.cat-eat {
+  background: #e3b161;
 }
 .tl-cell.cat-recorded {
   background: #b9c7d8;

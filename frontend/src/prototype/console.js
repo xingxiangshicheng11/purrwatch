@@ -15,6 +15,12 @@ import Hls from 'hls.js'
 import * as MOCK from '../mock/data'
 import { createPoller } from '../utils/polling.js'
 import {
+  buildEventIntervals,
+  clipIntervalsToAvailable,
+  segmentBaseCat,
+  topIntervalAt
+} from '../utils/timeline.js'
+import {
   buildChartOption,
   buildSensorCards,
   buildSensorSummary,
@@ -761,16 +767,21 @@ const DEMO_HISTORY_ON = (() => {
     return typeof localStorage !== 'undefined' && localStorage.getItem('pw_demo_history') === '1';
   } catch (e) { return false; }
 })();
+const DEMO_EVENT_DURATION_S = { 进食: 120, 饮水: 60, 异常: 60 };
 const DEMO_HISTORY = (() => {
   const days = {};
   const add = (offset, evs, ranges) => {
     const date = shiftDate(TODAY, offset);
+    const dayStartMs = dayBoundsMs(date)[0];
     const secOf = t => { const [h, m] = t.split(':'); return (+h) * 3600 + (+m) * 60; };
     days[date] = {
       events: evs.map((x, i) => {
         const sec = secOf(x[0]), type = x[1], label = x[2];
+        const startMs = dayStartMs + sec * 1000;
+        const durationS = DEMO_EVENT_DURATION_S[type] || 60;
         return {
           id: `demo-${date}-${i + 1}`, date, time: x[0], sec, type,
+          startMs, endMs: startMs + durationS * 1000, durationS,
           cameraId: null,
           title: type === '异常' ? label : `${label} · 猫 · 身份不确定`,
           cat: null, catName: null, identity: '不适用', conf: 0.78,
@@ -835,6 +846,26 @@ const demoDay = date => (DEMO_HISTORY_ON ? DEMO_HISTORY[date] || null : null);
 function dayEvents(date, camId) {
   const real = state.events
     .filter(e => (e.date || TODAY) === date && (!camId || camId === 'all' || !e.cameraId || e.cameraId === camId))
+    .sort((a, b) => a.sec - b.sec);
+  if (real.length) return real;
+  const demo = demoDay(date);
+  return demo ? demo.events.slice().sort((a, b) => a.sec - b.sec) : real;
+}
+
+/* 时间轴用：按事件区间与当天有重叠取事件，覆盖跨午夜/跨天事件；没有真实事件时回落演示数据 */
+function dayTimelineEvents(date, camId) {
+  const [dayStartMs, dayEndMs] = dayBoundsMs(date);
+  const real = state.events
+    .filter(e => {
+      if (camId && camId !== 'all' && e.cameraId && e.cameraId !== camId) return false;
+      const startMs = Number(e.startMs);
+      if (Number.isFinite(startMs) && startMs > 0) {
+        const endMs = Number(e.endMs);
+        const effEnd = Number.isFinite(endMs) && endMs > startMs ? endMs : startMs + 1000;
+        return startMs < dayEndMs && effEnd > dayStartMs;
+      }
+      return (e.date || TODAY) === date;
+    })
     .sort((a, b) => a.sec - b.sec);
   if (real.length) return real;
   const demo = demoDay(date);
@@ -2141,6 +2172,7 @@ const TL_ZOOMS = [
 const TL_TICKS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200];
 
 let tlSegs = [];
+let tlIntervals = [];
 let tlDrag = null;
 
 const replayTimeline = () => `<div class="tl-panel" id="tlPanel">
@@ -2158,22 +2190,10 @@ const replayTimeline = () => `<div class="tl-panel" id="tlPanel">
         </div>
       </div>
       <div class="tl-ruler" id="tlRuler"></div>
-      <div class="tl-legend">${Object.keys(TL_CATS).map(k => `<span class="tl-lg"><i class="tl-sw ${TL_CATS[k].swatch}"></i>${TL_CATS[k].label}</span>`).join('')}</div>
+      <div class="tl-legend">${Object.keys(TL_CATS).map(k => `<span class="tl-lg"><i class="tl-sw ${TL_CATS[k].swatch}"></i>${TL_CATS[k].label}</span>`).join('')}<span class="faint" style="font-size:11px">事件按实际持续时段叠加高亮</span></div>
     </div>`;
 
-const tlCatOf = (seg, evs = []) => {
-  if (!seg.url) return 'missing';
-  const segEvs = (evs || []).filter(e => e.sec >= seg.from && e.sec < seg.to);
-  if (segEvs.some(e => e.type === '进食')) return 'eat';
-  if (segEvs.some(e => e.type === '饮水')) return 'drink';
-  if (segEvs.some(e => e.type === '异常')) return 'present';
-  const ai = seg.ai || '';
-  if (ai.includes('没有猫')) return 'none';
-  if (ai.includes('食盆')) return 'eat';
-  if (ai.includes('水盆')) return 'drink';
-  if (ai) return 'present';
-  return 'recorded';
-};
+const tlCatOf = seg => segmentBaseCat(seg);
 
 function tlView() {
   const span = Math.max(300, Math.min(TL_DAY, Number(state.tlSpan) || 3600));
@@ -2237,6 +2257,14 @@ function tlPaintCells() {
     const width = ((b - a) / span) * 100;
     html += `<div class="tl-cell ${TL_CATS[s.cat].swatch}" style="left:${left}%;width:${width}%"></div>`;
   });
+  tlIntervals.forEach(iv => {
+    const a = Math.max(iv.from, start);
+    const b = Math.min(iv.to, end);
+    if (b <= a) return;
+    const left = ((a - start) / span) * 100;
+    const width = ((b - a) / span) * 100;
+    html += `<div class="tl-interval ${TL_CATS[iv.cat].swatch}" style="left:${left}%;width:${width}%"></div>`;
+  });
   cells.innerHTML = html;
   const zoom = document.getElementById('tlZoom');
   if (zoom) [...zoom.children].forEach(b => b.classList.toggle('active', Math.abs(Number(b.dataset.span) - span) < 1));
@@ -2244,7 +2272,7 @@ function tlPaintCells() {
   tlSyncHead();
 }
 
-/* 悬停卡：显示光标所在分段的类别、时刻、片段区间与备注 */
+/* 悬停卡：优先显示光标所在事件区间的类别、真实起止与时长，否则显示分段信息 */
 function tlShowHover(clientX) {
   const track = document.getElementById('tlTrack');
   const card = document.getElementById('tlHover');
@@ -2255,14 +2283,25 @@ function tlShowHover(clientX) {
   const { start, span } = tlView();
   const t = start + ratio * span;
   const seg = tlSegs.find(s => t >= s.from && t < s.to);
-  const cat = seg ? seg.cat : 'none';
+  const hit = topIntervalAt(tlIntervals, t);
+  const cat = hit ? hit.cat : (seg ? seg.cat : 'none');
   const meta = TL_CATS[cat];
   card.className = `tl-hover cat-${cat}`;
   card.style.display = 'block';
   const half = (card.offsetWidth || 252) / 2;
   card.style.left = `${Math.max(half + 6, Math.min(r.width - half - 6, clientX - r.left))}px`;
-  const range = seg ? `片段 ${fmtSec(seg.from)} – ${fmtSec(seg.to)} · ${Math.round(seg.to - seg.from)} 秒` : `没有录像分段`;
-  const note = seg ? (seg.note || seg.ai || '') : '';
+  let range;
+  let note;
+  if (hit) {
+    const ev = hit.event || {};
+    const dur = Math.max(1, Math.round(hit.to - hit.from));
+    range = `事件 ${fmtSec(hit.from)} – ${fmtSec(hit.to)} · 持续 ${dur} 秒`;
+    note = ev.title || ev.type || ev.desc || '';
+    if (seg) range += ` · 所在片段 ${fmtSec(seg.from)} – ${fmtSec(seg.to)}`;
+  } else {
+    range = seg ? `片段 ${fmtSec(seg.from)} – ${fmtSec(seg.to)} · ${Math.round(seg.to - seg.from)} 秒` : `没有录像分段`;
+    note = seg ? (seg.note || seg.ai || '') : '';
+  }
   card.innerHTML = `<div class="tl-hover-top"><i class="tl-sw ${meta.swatch}"></i><b>${meta.label}</b><span class="num">${fmtSec(t)}</span></div>
     <div class="tl-hover-sub">${range}${note ? ` · ${esc(note)}` : ''}</div>`;
   if (guide) {
@@ -2294,14 +2333,24 @@ function bindReplayTimeline() {
   const panel = document.getElementById('tlPanel');
   const track = document.getElementById('tlTrack');
   if (!panel || !track) return;
-  const replayEvs = dayEvents(state.replayDate, state.replayCam);
-  tlSegs = daySegments(state.replayDate, state.replayCam).map(s => {
-    const segEvs = replayEvs.filter(e => e.sec >= s.from && e.sec < s.to);
-    const labels = [...new Set(segEvs.map(e => e.type === '进食' ? '疑似进食' : e.type === '饮水' ? '疑似饮水' : '异常事件'))];
+  const replayEvs = dayTimelineEvents(state.replayDate, state.replayCam);
+  tlSegs = daySegments(state.replayDate, state.replayCam).map(s => ({
+    ...s,
+    cat: tlCatOf(s),
+    note: s.note || ''
+  }));
+  const [dayStartMs, dayEndMs] = dayBoundsMs(state.replayDate);
+  tlIntervals = clipIntervalsToAvailable(
+    buildEventIntervals(replayEvs, state.replayDate, dayStartMs, dayEndMs),
+    tlSegs
+  );
+  tlSegs = tlSegs.map(s => {
+    const labels = [...new Set(tlIntervals
+      .filter(iv => iv.from < s.to && iv.to > s.from)
+      .map(iv => iv.event.type === '进食' ? '疑似进食' : iv.event.type === '饮水' ? '疑似饮水' : '异常事件'))];
     const eventNote = labels.join(' / ');
     return {
       ...s,
-      cat: tlCatOf(s, replayEvs),
       note: s.note ? (eventNote ? `${eventNote} · ${s.note}` : s.note) : eventNote
     };
   });
@@ -2881,6 +2930,11 @@ function mapEvent(ev, alertByEvent) {
   const w = ev.weight_change_g;
   const meta = ev.meta || {};
   const durS = meta.duration_s ? meta.duration_s : null;
+  const startMs = Number(ev.start_ts_ms);
+  const rawEndMs = Number(ev.end_ts_ms);
+  const endMs = Number.isFinite(startMs)
+    ? (Number.isFinite(rawEndMs) && rawEndMs > startMs ? rawEndMs : (durS ? startMs + Number(durS) * 1000 : startMs))
+    : null;
   const zone = meta.zone === 'water' ? '水盆' : meta.zone === 'forbidden' ? '禁区' : '食盆';
   const shared = !!meta.shared;
   const weight = (w === null || w === undefined) ? '—' : `${w < 0 ? '−' : '+'}${Math.abs(w).toFixed(1)} g`;
@@ -2890,6 +2944,9 @@ function mapEvent(ev, alertByEvent) {
   const alert = alertByEvent ? alertByEvent.get(ev.id) : null;
   return {
     id: ev.id, date: p.date, time: p.time, sec: p.sec, type,
+    startMs: Number.isFinite(startMs) ? startMs : null,
+    endMs,
+    durationS: durS,
     cameraId: ev.camera_id || null,
     title: type === '异常' ? label : `${label} · ${catLabel || '猫 · 身份不确定'}`,
     cat,
