@@ -14,6 +14,8 @@ param(
     [switch]$SkipMedia,
     [string]$Username = 'demo',
     [string]$Password = 'demo123456',
+    [int]$RecordSegment = 20,
+    [switch]$SkipRecord,
     [string]$MediaSource = '',
     [string]$MediaMtxExe = '',
     [string]$FfmpegExe = ''
@@ -191,23 +193,57 @@ if (-not $SkipMedia) {
         $source = if ($MediaSource) { $MediaSource } else { Join-Path $RepoRoot 'storage\test\pattern.mp4' }
         if ($null -eq $ffmpegPath) {
             Write-Warn2 '没找到 ffmpeg（PATH 和 winget 目录都没有），跳过推流；装法：winget install Gyan.FFmpeg，或用 -FfmpegExe 指定'
-        } elseif (-not (Test-Path -LiteralPath $source)) {
-            Write-Warn2 "找不到推流源 $source，先跑 python scripts\media_pipeline.py testvideo 生成"
         } else {
-            $PushProcess = Start-Process -FilePath $ffmpegPath `
-                -ArgumentList '-hide_banner', '-loglevel', 'warning', '-re', '-stream_loop', '-1', `
-                    '-i', $source, '-c', 'copy', '-f', 'rtsp', 'rtsp://127.0.0.1:8554/cam_bowls' `
-                -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden `
-                -RedirectStandardOutput (Join-Path $RepoRoot 'storage\test\push.out.log') `
-                -RedirectStandardError (Join-Path $RepoRoot 'storage\test\push.err.log')
-            $Started += $PushProcess
-            Start-Sleep -Seconds 4
-            if ($PushProcess.HasExited) {
-                Write-Warn2 '推流进程已退出，看 storage\test\push.err.log'
+            if (-not (Test-Path -LiteralPath $source)) {
+                Write-Warn2 "找不到推流源 $source，尝试生成 120 秒测试视频"
+                try {
+                    & python 'scripts\media_pipeline.py' testvideo --out $source --duration 120 | Out-Null
+                    if (Test-Path -LiteralPath $source) { Write-Ok "已生成测试视频 $source" }
+                    else { Write-Warn2 '测试视频生成失败' }
+                } catch {
+                    Write-Warn2 "测试视频生成失败：$($_.Exception.Message)"
+                }
+            }
+            if (-not (Test-Path -LiteralPath $source)) {
+                Write-Warn2 "找不到推流源 $source，跳过推流；可手动运行 python scripts\media_pipeline.py testvideo --out $source --duration 120"
             } else {
-                Write-Ok "已推一路测试流到 rtsp://127.0.0.1:8554/cam_bowls（源 $([IO.Path]::GetFileName($source))，循环播放）"
+                $PushProcess = Start-Process -FilePath $ffmpegPath `
+                    -ArgumentList '-hide_banner', '-loglevel', 'warning', '-re', '-stream_loop', '-1', `
+                        '-i', $source, '-c', 'copy', '-f', 'rtsp', 'rtsp://127.0.0.1:8554/cam_bowls' `
+                    -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden `
+                    -RedirectStandardOutput (Join-Path $RepoRoot 'storage\test\push.out.log') `
+                    -RedirectStandardError (Join-Path $RepoRoot 'storage\test\push.err.log')
+                $Started += $PushProcess
+                Start-Sleep -Seconds 4
+                if ($PushProcess.HasExited) {
+                    Write-Warn2 '推流进程已退出，看 storage\test\push.err.log'
+                } else {
+                    Write-Ok "已推一路测试流到 rtsp://127.0.0.1:8554/cam_bowls（源 $([IO.Path]::GetFileName($source))，循环播放）"
+                }
             }
         }
+    }
+}
+
+# ---------------------------------------------------------------- 自动录像（供回放使用）
+if ($MtxUp -and -not $SkipRecord) {
+    $RecordToken = if ($Token) { $Token } else { $env:PURRWATCH_TOKEN }
+    if (-not $RecordToken) {
+        Write-Warn2 '未取到 token，跳过自动录像；回放需要手动运行 scripts\media_pipeline.py record --register'
+    } else {
+        $RecordDir = Join-Path $RepoRoot 'storage\test'
+        New-Item -ItemType Directory -Path $RecordDir -Force | Out-Null
+        $RecordOutLog = Join-Path $RecordDir 'record.out.log'
+        $RecordErrLog = Join-Path $RecordDir 'record.err.log'
+        $RecordProcess = Start-Process -FilePath 'python' `
+            -ArgumentList 'scripts\media_pipeline.py', 'record', `
+                '--source', 'rtsp://127.0.0.1:8554/cam_bowls', '--camera-id', 'cam_bowls', `
+                '--segment', "$RecordSegment", '--duration', "$DemoSeconds", `
+                '--register', '--token', $RecordToken, '--api-base', "http://127.0.0.1:$BackendPort" `
+            -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput $RecordOutLog -RedirectStandardError $RecordErrLog
+        $Started += $RecordProcess
+        Write-Ok "自动录像已启动（cam_bowls，每段约 ${RecordSegment}s，运行 $DemoSeconds 秒后注册到 /api/recordings）"
     }
 }
 

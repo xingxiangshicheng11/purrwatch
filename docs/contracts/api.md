@@ -49,18 +49,18 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/cameras` | 当前用户的摄像头列表，包含 `rtsp_url`、`hls_url`、在线状态和 `last_seen_ts_ms` |
-| POST | `/api/cameras` | 新增摄像头简单配置：`id`（可选，自动生成）、`name`、`location`、`rtsp_url`、`hls_url`；新摄像头初始为 `offline`，重复 ID 返回 409 |
+| POST | `/api/cameras` | 新增摄像头简单配置：`id`（可选，自动生成）、`name`、`location`、`rtsp_url`、`hls_url`；新摄像头初始为 `offline`，重复 ID 返回 409；初版每个账号只允许 1 路摄像头，已有摄像头时返回 409（`initial version supports only one camera per user`） |
 | GET | `/api/cameras/{camera_id}` | 摄像头详情（仅本人） |
 | PUT / PATCH | `/api/cameras/{camera_id}` | 修改摄像头名称、位置、RTSP/HLS 地址 |
 | POST | `/api/cameras/{camera_id}/heartbeat` | 集成脚本（如 `scripts/camera_heartbeat.py`）/MediaMTX 上报心跳，body: `{"online": true, "ts_ms": ...}`；更新状态并推送 `camera_state`，超过 `offline_threshold_s` 未上报自动标记离线并告警 |
-| GET | `/api/cameras/{camera_id}/tracking` | 获取该摄像头最新实时跟踪结果（检测框、`track_id`）；`auto` 模式下若 AI 给出 `identity=confirmed` 且匹配当前用户猫档案，则返回解析后的 `cat_id`/`cat_name`/`identity=confirmed`，否则 `cat_id=null`/`cat_name=null`/`identity=uncertain`；`cat_only` 模式强制未知；无数据或超过 3 秒未更新时 `stale=true`、`detections=[]` |
+| GET | `/api/cameras/{camera_id}/tracking` | 获取该摄像头最新实时跟踪结果（检测框、`track_id`）；第一版 AI 配置 `identity.enabled=false`，默认返回 `cat_id=null`/`identity=uncertain`，不做多猫个体身份识别；后端保留 `PURRWATCH_AI_IDENTITY_MODE=auto|cat_only` 兼容旧模拟器，但当前前端不展示按猫归因；无数据或超过 3 秒未更新时 `stale=true`、`detections=[]` |
 
 传感器节点简单配置接口（仅本人数据）：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/sensor-nodes` | 当前用户的传感器节点列表 |
-| POST | `/api/sensor-nodes` | 新增节点：`node_id`（全局唯一，重复 409）、`name`、`location` |
+| POST | `/api/sensor-nodes` | 新增节点：`node_id`（全局唯一，重复 409；前端约定必须以 `env-` / `pir-` / `smoke-` 开头，如 `env-02`，以便按板型字段隔离与展示）、`name`、`location` |
 | GET | `/api/sensor-nodes/{node_id}` | 节点详情 |
 | PATCH | `/api/sensor-nodes/{node_id}` | 修改节点名称、位置 |
 
@@ -181,7 +181,7 @@
 - 三节点 `food_g`、`water_g` 固定为 `null`；软件模拟称重为 `SIMULATED`，不是真实硬件称重，也不参与真实硬件低重量告警。
 - 节点列表 `GET /api/sensor-nodes` 返回 `node_id`、`name`、`location`、`online`、`last_seen_ts_ms`、`sampling_mode`、`updated_ts_ms`；前端必须区分节点在线状态（ONLINE/OFFLINE/UNKNOWN）与数据更新时间，离线节点保留最后有效数据时应标注旧数据（STALE），不得表述为实时数据。
 - MQTT 身份/字段隔离：Topic 节点段必须与 payload `node_id` 一致；缺失/非法 `node_id` 被拒绝；`env-*`/`pir-*`/`smoke-*` 按板型字段白名单入库，旧无前缀节点保持兼容。
-- 前端当前通过 5 秒 HTTP 轮询刷新节点列表与各节点 latest；WebSocket `/ws/events` 也会推送 `type="telemetry"` 遥测和 `type="sensor_state"` 节点在线状态，前端可用轮询兜底。前端正式页面默认只使用真实 API（`REAL`），401/403/404/500/网络错误不得静默回退 Mock。
+- 前端优先通过 WebSocket `/ws/events` 接收 `type="telemetry"` 遥测和 `type="sensor_state"` 节点在线状态实时更新；WS 断开时自动退回 HTTP 轮询兜底（连接期间低频、断开后 5 秒），并仍支持手动/周期刷新节点列表与 latest。前端正式页面默认只使用真实 API（`REAL`），401/403/404/500/网络错误不得静默回退 Mock。
 
 烟感旧规则兼容约定：旧设备/模拟器上报显式 `smoke_alarm=true`，或 `smoke_mv >= smoke_mv_threshold`（默认 `1500` mV，可按用户设置修改）时，后台生成 `critical` 告警“烟雾异常”，并生成 `event_type=anomaly_smoke`、`category=anomaly` 的事件，关联当前用户第一路摄像头（无摄像头时仅生成告警），`cat_id=null`、`identity=uncertain`、`clip_path=null`，`meta` 包含 `source=smoke_sensor`、`node_id`、`smoke_mv`、`smoke_alarm`、`threshold_mv`；事件可在回放时间轴自动显示“烟雾异常”标记。同一烟感节点 60 秒内重复烟雾读数去重。该 1500 mV 阈值是未标定 ADC 电压的启发式策略，不代表已标定烟雾浓度；SF1 固件只发原始 `smoke_mv`，普通室内读数不触发该告警。
 
