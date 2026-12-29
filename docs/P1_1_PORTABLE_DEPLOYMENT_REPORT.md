@@ -567,17 +567,26 @@ bash deploy/portable/pi/purrwatch-ctl.sh stop
 
 未修改文件/范围：`ai-service/app/*`、`scripts/portable/pi_launcher.py`、`scripts/portable/pi_worker.py`、`deploy/portable/pi/*`、`scripts/portable/package.py`、已有部署压缩包、`backend/app/*`、`frontend/src/*`、`deploy/mediamtx/mediamtx.yml`、行为 A/ROI/MQTT 模板与契约。
 
-### 12.3 真实摄像头录像测试记录（基于用户实机反馈，如实记录）
+### 12.3 真实摄像头录像测试记录与自动登记复测（基于用户实机反馈，如实记录）
 
-- 测试环境：Windows P1.1 部署主机 + 真实树莓派摄像头 RTSP 推流；时间 2026-12-29。
-- 发现 1：Windows 缺少 FFmpeg 和 ffprobe。
-- 发现 2：执行录像脚本的 Python 环境缺少 `httpx`。
-- 已发生结果：安装 FFmpeg 后，现有 `scripts/media_pipeline.py` **成功录制 120 秒真实摄像头视频，生成 2 个 MP4**。
-- 失败项：数据库自动登记因缺少 `httpx` 失败（`POST /api/recordings` 未完成）。
-- 本轮补充后状态：
-  - `install.ps1 -WithRecording` 可检查/复用 FFmpeg、ffprobe 并将缺失的 `httpx` 安装到实际执行录像脚本的 Python 环境；
-  - **尚待 Windows 实机重新验证**：安装 httpx 后重新执行 120 秒手动录像并确认 `--register` 登记成功（`GET /api/recordings` 返回 `available=true`）；本轮开发环境无真实树莓派摄像头推流，未重复执行该实机录像，不虚构登记成功结果；
-  - 当前仅支持**手动录像结束后登记**（`media_pipeline.py record` 退出后批量 `POST /api/recordings`），不支持正式自动连续录像，不默认启动录像。
+- 测试环境：Windows P1.1 部署主机 + 真实树莓派 **OV5647 摄像头** RTSP 流（经 MediaMTX `cam_bowls`）；时间 2026-12-29。
+- 初始问题与第一次录制（120 秒）：
+  - Windows 初始缺少 FFmpeg 和 ffprobe；录像 Python 环境缺少 `httpx`；
+  - 安装 FFmpeg 后，现有 `scripts/media_pipeline.py` 成功录制 120 秒真实摄像头视频，生成 **2 段 MP4**；
+  - 数据库自动登记因缺少 `httpx` 失败；安装 `httpx` 后通过现有 `POST /api/recordings` API **手动补登记成功**。
+- Windows 录像依赖安装与诊断复测：`install.ps1 -WithRecording` / `diagnose.ps1 -WithRecording` 相关检查已通过。
+- 第二次录制（30 秒）与自动登记复测：
+  - 生成 **1 段 MP4**；
+  - 现有 `scripts/media_pipeline.py --register` **自动登记成功**，输出 `recordings 入库 1/1 段`。
+- 数据库查询结果：`GET /api/recordings?camera_id=cam_bowls` 返回 **3 条记录**，全部 `status=ready`、`available=true`；总录像时长 **150 秒**，总大小 **29.79 MB**。
+- 网络断联与恢复（P1.1 树莓派 launcher 实机观察）：
+  - 网络断联后 launcher **PID 保持 6707**；
+  - 摄像头、FFmpeg、AI 及心跳均**自动恢复**；
+  - 观察到 **publisher 重启计数 96**；后续考虑长时间断网重试退避优化（本轮不修改 launcher/部署包）。
+- 仍未完成/不声称完成：
+  - **连续自动录像**待组员完善（当前仅支持手动运行 `media_pipeline.py`，录制结束后登记）；
+  - **当天前端回放**待组员完善/确认；本轮未执行前端回放验收，不虚构前端回放结果。
+- 验收证据：`docs/evidence/2026-12-29/p1_1_real_camera_recording_acceptance.md`（仅脱敏文字记录，不含录像/数据库/Token）。
 
 ### 12.4 本轮本地验证结果
 
@@ -588,20 +597,29 @@ bash deploy/portable/pi/purrwatch-ctl.sh stop
 - `portable_cli.py diagnose --help`：已出现 `--require-recording, --with-recording`
 - 未运行真实摄像头/Docker 启动/视频写入/数据库写入；未提交任何录像、数据库、密码或 Token。
 
-### 12.5 验收清单
+### 12.5 验收清单（2026-12-29 复测更新）
 
 | 验收项 | 状态 | 证据/说明 |
 |---|---|---|
 | 基础部署模式缺少录像依赖仅提示警告 | 已通过（本地自动化） | `check_recording_tools`/`check_recording_httpx`/`check_recording_storage` 在 `require_recording=False` 下返回 `warn`，不阻断基础部署 |
 | 启用录像模式缺少 FFmpeg/ffprobe/httpx 判定失败 | 已通过（本地自动化） | `require_recording=True` 下返回 `fail`；`diagnose.ps1 -WithRecording` 传 `--require-recording` |
-| 检查并复用已有 FFmpeg、ffprobe、httpx，不重复安装 | 已实现（脚本检查）；实机复测待做 | `install.ps1` 先检测 PATH/WinGet 目录与目标 Python 的 `httpx`，存在则复用不执行安装 |
-| FFmpeg 用户范围安装避免管理员上下文冲突 | 已实现（脚本检查）；实机复测待做 | 管理员上下文拒绝 `winget --scope user` 并提示普通 PowerShell 或手动安装 |
-| 安装后明确提示 PATH 刷新要求 | 已通过（静态检查/脚本实现） | `install.ps1` 提示关闭并重新打开 PowerShell 刷新 PATH；非 PATH 但 WinGet 目录命中时诊断也提示刷新 |
-| httpx 安装到实际执行录像脚本的 Python 环境 | 已实现（脚本检查）；实机复测待做 | 按 `-RecordingPython`/`PURRWATCH_RECORDING_PYTHON`/PATH `python`/`PURRWATCH_PYTHON`/后端 Python 解析并打印解释器路径 |
-| 录像存储目录可写性检查 | 已通过（本地自动化） | 可写目录 `pass`、被文件占用路径在基础模式 `warn`/录像模式 `fail`，探针文件自动清理 |
+| 检查并复用已有 FFmpeg、ffprobe、httpx，不重复安装 | 已通过（用户实机） | Windows 录像依赖安装及诊断已通过相关检查；脚本先检测 PATH/WinGet 目录与目标 Python 的 `httpx`，存在则复用 |
+| FFmpeg 用户范围安装避免管理员上下文冲突 | 已实现并实机安装通过 | 管理员上下文拒绝 `winget --scope user` 并提示普通 PowerShell 或手动安装；用户实机已完成 FFmpeg 安装 |
+| 安装后明确提示 PATH 刷新要求 | 已通过（脚本实现/实机检查） | `install.ps1` 提示关闭并重新打开 PowerShell 刷新 PATH；非 PATH 但 WinGet 目录命中时诊断也提示刷新 |
+| httpx 安装到实际执行录像脚本的 Python 环境 | 已通过（用户实机） | 安装 `httpx` 后首次 120 秒录像通过 API 手动补登记成功，第二次 30 秒脚本自动登记成功 |
+| 录像存储目录可写性检查 | 已通过（本地自动化/实机诊断） | 可写目录 `pass`、被文件占用路径在基础模式 `warn`/录像模式 `fail`，探针文件自动清理；实机诊断通过 |
 | 默认不启动录像、不影响基础部署 | 已通过（静态/回归测试） | `start.ps1` 无 `media_pipeline`/录像启动逻辑；基础部署测试全部通过 |
-| 真实摄像头 120 秒录像生成 2 个 MP4 | 用户实机已通过 | 2026-12-29 用户反馈，现有 `media_pipeline.py` 录制成功 |
-| 真实摄像头录像自动登记 `POST /api/recordings` | 待实机复测 | 上轮因缺少 httpx 失败；本轮补安装能力后按部署指南第 13.3 节复测，不虚构成功 |
-| 更新中文部署文档与验收清单 | 已完成 | `docs/P1_1_PORTABLE_DEPLOYMENT.md` 第 3/7/10/13 节、本报告第 12 节 |
-| 不修改 AI 核心/Pi launcher/部署包/Backend/Frontend/契约 | 已遵守 | 改动仅涉及安装/诊断脚本、CLI 参数、测试与文档；部署包未重打包 |
-| 不提交录像/数据库/密码/Token，未 push/未建 PR | 已遵守 | 未新增二进制/数据/凭据文件；仅在本地 `feat/ai-portable-deployment` 分支改动 |
+| 首次真实摄像头 120 秒录像生成 2 段 MP4 | 已通过（用户实机） | 生成 2 段 MP4；安装 httpx 后通过现有 API 手动补登记成功 |
+| 第二次真实摄像头 30 秒录像自动登记 | 已通过（用户实机） | 生成 1 段 MP4，脚本输出 `recordings 入库 1/1 段` |
+| 3 条录像记录状态与总时长/大小 | 已通过（用户实机） | `GET /api/recordings?camera_id=cam_bowls` 返回 3 条，全部 `status=ready`、`available=true`；总时长 150 秒，总大小 29.79 MB；真实 OV5647 摄像头 RTSP 流 |
+| 网络断联后自动恢复（launcher PID 保持） | 已通过（用户实机观察） | 断联后 launcher PID 保持 6707，摄像头、FFmpeg、AI、心跳自动恢复；记录 publisher 重启计数 96 供后续长时间断网退避优化 |
+| 更新中文部署文档与验收清单 | 已完成 | `docs/P1_1_PORTABLE_DEPLOYMENT.md` 第 13.4 节、本报告第 12.3/12.5 节、验收证据文件 |
+| 不修改 AI 核心/Pi launcher/部署包/Backend/Frontend/契约 | 已遵守 | 本轮仅更新文档与验收证据，未改代码、launcher、Backend/Frontend 或部署包 |
+| 不提交录像/数据库/密码/Token，未 push/未建 PR | 已遵守 | 未新增二进制/数据/凭据文件；仅本地文档与证据变更 |
+| 连续自动录像 | 待组员完善 | 当前仅手动运行脚本、录制结束后登记；不声称已支持正式自动连续录像 |
+| 当天前端回放 | 待组员完善/确认 | 本轮未执行前端回放验收，不虚构前端回放结果 |
+
+### 12.6 本次更新范围（仅文档与验收证据）
+
+- 本次仅更新 `docs/P1_1_PORTABLE_DEPLOYMENT.md`、`docs/P1_1_PORTABLE_DEPLOYMENT_REPORT.md` 和新增 `docs/evidence/2026-12-29/p1_1_real_camera_recording_acceptance.md`。
+- 未修改任何业务/launcher/安装/诊断代码，未提交真实录像 MP4、数据库、日志、密码或 Token；未 push、未创建 PR。

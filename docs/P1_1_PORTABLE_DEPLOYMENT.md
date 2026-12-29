@@ -479,7 +479,7 @@ bash deploy/portable/pi/purrwatch-ctl.sh start
 
 ## 13. Windows 手动录像测试流程（使用现有 scripts/media_pipeline.py）
 
-> 当前仅支持**手动运行现有 `scripts/media_pipeline.py record`，在录制结束后批量登记**到 `POST /api/recordings`；**不支持/不声称已支持正式自动连续录像**，不实现新的常驻录像服务，**不默认启动任何录像进程**。AI 识别核心、树莓派 launcher/部署包、Backend/Frontend 业务逻辑、MQTT/ROI/行为 A 契约均未改变。
+> 当前仅支持**手动运行现有 `scripts/media_pipeline.py record`，在录制结束后批量登记**到 `POST /api/recordings`（`--register` 已实机验证自动登记成功；已有文件可用现有 API 手动补登记）；**不支持/不声称已支持正式自动连续录像**，不实现新的常驻录像服务，**不默认启动任何录像进程**。AI 识别核心、树莓派 launcher/部署包、Backend/Frontend 业务逻辑、MQTT/ROI/行为 A 契约均未改变。
 
 ### 13.1 前置依赖与诊断
 
@@ -546,8 +546,19 @@ Invoke-RestMethod -Headers $h "http://127.0.0.1:8001/api/recordings?camera_id=ca
 
 - 前端回放当前按既有口径只展示昨天及更早的录像，当天分段可先用上述 API 验证；不要为此修改 Backend/Frontend 业务逻辑。
 
-### 13.4 真实摄像头录像测试结果记录（2026-12-29）
+### 13.4 真实摄像头录像测试结果记录（2026-12-29，实机复测通过）
 
-- 用户实机反馈：Windows 初始缺少 FFmpeg 和 ffprobe；录像 Python 环境缺少 `httpx`。
-- 安装 FFmpeg 后，现有 `scripts/media_pipeline.py` 已成功录制真实摄像头 **120 秒**视频，生成 **2 个 MP4**；
-- 数据库自动登记因缺少 `httpx` 失败（`POST /api/recordings` 未完成）；本轮已补充 `install.ps1 -WithRecording` 将 `httpx` 安装到实际执行录像脚本的 Python 环境，并补充录像模式诊断/存储目录可写性检查；**登记成功结果需在 Windows 实机按 13.3 重新录制测试后确认，本文不虚构成功结果**。
+测试视频源：真实树莓派 **OV5647 摄像头** RTSP 流（经 MediaMTX `cam_bowls`）。
+
+| 检查项 | 实测结果 |
+|---|---|
+| 首次录制 120 秒 | 生成 **2 段 MP4**；当时录像 Python 环境缺少 `httpx`，脚本自动登记失败；安装 `httpx` 后通过现有 `POST /api/recordings` API **手动补登记成功** |
+| 第二次录制 30 秒 | 生成 **1 段 MP4**；现有 `scripts/media_pipeline.py` 自动登记成功，输出 `recordings 入库 1/1 段` |
+| `GET /api/recordings?camera_id=cam_bowls` | 返回 **3 条记录**，全部 `status=ready`、`available=true` |
+| 合计 | 总录像时长 **150 秒**，总大小 **29.79 MB** |
+| Windows 录像依赖安装与诊断 | 已通过相关检查（`install.ps1 -WithRecording` / `diagnose.ps1 -WithRecording`） |
+| 网络断联与自动恢复 | 网络断联后 launcher PID 保持 **6707**，摄像头、FFmpeg、AI 及心跳均自动恢复；观察到 publisher 重启计数达到 **96**，后续考虑长时间断网重试退避优化（本轮未修改 launcher） |
+| 连续自动录像 | **待组员完善**，本轮不声称已支持正式自动连续录像 |
+| 当天前端回放 | **待组员完善/确认**，本轮未执行前端回放验收，不虚构回放结果 |
+
+- 本轮文档更新只记录用户实机验收结果，未提交任何真实录像 MP4、数据库、日志、密码或 Token；验收证据汇总见 `docs/evidence/2026-12-29/p1_1_real_camera_recording_acceptance.md`。
