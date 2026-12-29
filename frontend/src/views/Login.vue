@@ -108,7 +108,6 @@ function submit() {
   }
   doAuth('login', u, password.value)
 }
-
 </script>
 
 <template>
@@ -231,7 +230,9 @@ function submit() {
                 autocomplete="new-password"
               />
             </div>
-            <label v-if="mode === 'login'" class="login-remember"><input v-model="remember" type="checkbox" /> 记住我</label>
+            <label v-if="mode === 'login'" class="login-remember"
+              ><input v-model="remember" type="checkbox" /> 记住我</label
+            >
             <p v-if="error" class="login-error">{{ error }}</p>
             <button class="login-submit" type="submit" :disabled="loading">
               {{
