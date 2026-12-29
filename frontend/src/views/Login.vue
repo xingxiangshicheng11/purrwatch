@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api, auth } from '../api/client'
@@ -12,6 +12,37 @@ const confirmPassword = ref('')
 const remember = ref(true)
 const loading = ref(false)
 const error = ref('')
+
+/* 浏览器会按“记住密码”自动回填账号密码，这里把初始表单恢复为空 */
+onMounted(() => {
+  let touched = false
+  const markTouched = () => {
+    touched = true
+  }
+  const accountEl = document.getElementById('loginAccount')
+  const passwordEl = document.getElementById('loginPassword')
+  ;[accountEl, passwordEl].forEach((el) => {
+    if (!el) return
+    el.addEventListener('keydown', markTouched, { once: true })
+    el.addEventListener('focus', markTouched, { once: true })
+  })
+  const clear = () => {
+    if (touched) return
+    if (!account.value && !password.value && !accountEl?.value && !passwordEl?.value) return
+    account.value = ''
+    password.value = ''
+    confirmPassword.value = ''
+    if (accountEl) accountEl.value = ''
+    if (passwordEl) passwordEl.value = ''
+  }
+  nextTick(clear)
+  const alive = Date.now()
+  const guard = setInterval(() => {
+    clear()
+    if (touched || Date.now() - alive > 8000) clearInterval(guard)
+  }, 200)
+  onUnmounted(() => clearInterval(guard))
+})
 
 function switchMode(next) {
   mode.value = next === 'register' ? 'register' : 'login'
@@ -26,7 +57,7 @@ function doAuth(kind, username, pwd) {
   const run = kind === 'register' ? api.register(username, pwd) : api.login(username, pwd)
   return run
     .then((payload) => {
-      auth.save(payload, remember.value)
+      auth.save(payload, kind === 'login' ? remember.value : true)
       router.replace({ name: 'console' })
     })
     .catch((err) => {
@@ -76,28 +107,6 @@ function submit() {
     return
   }
   doAuth('login', u, password.value)
-}
-
-function loginDemo() {
-  mode.value = 'login'
-  confirmPassword.value = ''
-  account.value = 'demo'
-  password.value = 'demo123456'
-  remember.value = true
-  doAuth('login', 'demo', 'demo123456')
-}
-
-function enterOfflineDemo() {
-  error.value = ''
-  localStorage.setItem('pw_mock', '1')
-  auth.save(
-    {
-      access_token: 'mock-offline',
-      user: { id: 0, username: '离线演示', role: 'demo', created_ts_ms: Date.now() }
-    },
-    true
-  )
-  router.replace({ name: 'console' })
 }
 </script>
 
@@ -176,9 +185,6 @@ function enterOfflineDemo() {
       <div class="login-panel">
         <div class="login-card">
           <h2>{{ mode === 'register' ? '注册新账号' : '登录' }}</h2>
-          <p class="login-sub">
-            {{ mode === 'register' ? '注册后自动登录，可配置自己的摄像头与传感器节点' : '登录后进入居家监测管理端' }}
-          </p>
           <div class="login-mode-tabs" role="tablist" aria-label="登录或注册">
             <button type="button" class="login-mode-tab" :class="{ on: mode === 'login' }" @click="switchMode('login')">
               登录
@@ -192,15 +198,15 @@ function enterOfflineDemo() {
               注册
             </button>
           </div>
-          <form novalidate @submit.prevent="submit">
+          <form novalidate autocomplete="off" @submit.prevent="submit">
             <div class="login-field">
               <label for="loginAccount">{{ mode === 'register' ? '账号' : '手机号 / 邮箱 / 账号' }}</label>
               <input
                 id="loginAccount"
                 v-model="account"
                 type="text"
-                :placeholder="mode === 'register' ? '2–32 位，字母/数字/中文' : 'demo 或你的账号'"
-                autocomplete="username"
+                :placeholder="mode === 'register' ? '2–32 位，字母/数字/中文' : '请输入账号'"
+                autocomplete="off"
                 spellcheck="false"
               />
             </div>
@@ -211,7 +217,7 @@ function enterOfflineDemo() {
                 v-model="password"
                 type="password"
                 :placeholder="mode === 'register' ? '至少 6 位' : '至少 6 位'"
-                :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
+                autocomplete="new-password"
               />
             </div>
             <div v-if="mode === 'register'" class="login-field">
@@ -224,7 +230,9 @@ function enterOfflineDemo() {
                 autocomplete="new-password"
               />
             </div>
-            <label class="login-remember"><input v-model="remember" type="checkbox" /> 记住我</label>
+            <label v-if="mode === 'login'" class="login-remember"
+              ><input v-model="remember" type="checkbox" /> 记住我</label
+            >
             <p v-if="error" class="login-error">{{ error }}</p>
             <button class="login-submit" type="submit" :disabled="loading">
               {{
@@ -232,11 +240,6 @@ function enterOfflineDemo() {
               }}
             </button>
           </form>
-          <button class="login-demo" type="button" @click="loginDemo">用演示账号直接进入 →</button>
-          <button class="login-demo login-demo-offline" type="button" @click="enterOfflineDemo">
-            离线演示模式（MOCK，内置样例，只读）
-          </button>
-          <p class="login-hint">当前演示环境账号为 <code>demo</code>，密码 <code>demo123456</code></p>
         </div>
       </div>
     </div>
@@ -437,12 +440,6 @@ function enterOfflineDemo() {
   letter-spacing: 0.01em;
 }
 
-.login-sub {
-  margin: 0 0 18px;
-  font-size: 12px;
-  color: var(--ink-3);
-}
-
 .login-mode-tabs {
   display: flex;
   gap: 4px;
@@ -536,37 +533,6 @@ function enterOfflineDemo() {
 .login-submit:disabled {
   opacity: 0.62;
   cursor: default;
-}
-
-.login-demo {
-  display: block;
-  margin: 18px auto 0;
-  font-size: 12px;
-  color: var(--orange-deep);
-  font-weight: 600;
-}
-
-.login-demo:hover {
-  text-decoration: underline;
-}
-
-.login-demo-offline {
-  margin-top: 10px;
-  color: var(--ink-3);
-  font-weight: 500;
-}
-
-.login-hint {
-  margin: 14px 0 0;
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--ink-3);
-  text-align: center;
-}
-
-.login-hint code {
-  font-family: inherit;
-  color: var(--ink-2);
 }
 
 @media (max-width: 860px) {
