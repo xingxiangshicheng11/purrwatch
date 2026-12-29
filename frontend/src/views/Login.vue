@@ -78,27 +78,6 @@ function submit() {
   doAuth('login', u, password.value)
 }
 
-function loginDemo() {
-  mode.value = 'login'
-  confirmPassword.value = ''
-  account.value = 'demo'
-  password.value = 'demo123456'
-  remember.value = true
-  doAuth('login', 'demo', 'demo123456')
-}
-
-function enterOfflineDemo() {
-  error.value = ''
-  localStorage.setItem('pw_mock', '1')
-  auth.save(
-    {
-      access_token: 'mock-offline',
-      user: { id: 0, username: '离线演示', role: 'demo', created_ts_ms: Date.now() }
-    },
-    true
-  )
-  router.replace({ name: 'console' })
-}
 </script>
 
 <template>
@@ -176,9 +155,6 @@ function enterOfflineDemo() {
       <div class="login-panel">
         <div class="login-card">
           <h2>{{ mode === 'register' ? '注册新账号' : '登录' }}</h2>
-          <p class="login-sub">
-            {{ mode === 'register' ? '注册后自动登录，可配置自己的摄像头与传感器节点' : '登录后进入居家监测管理端' }}
-          </p>
           <div class="login-mode-tabs" role="tablist" aria-label="登录或注册">
             <button type="button" class="login-mode-tab" :class="{ on: mode === 'login' }" @click="switchMode('login')">
               登录
@@ -232,11 +208,6 @@ function enterOfflineDemo() {
               }}
             </button>
           </form>
-          <button class="login-demo" type="button" @click="loginDemo">用演示账号直接进入 →</button>
-          <button class="login-demo login-demo-offline" type="button" @click="enterOfflineDemo">
-            离线演示模式（MOCK，内置样例，只读）
-          </button>
-          <p class="login-hint">当前演示环境账号为 <code>demo</code>，密码 <code>demo123456</code></p>
         </div>
       </div>
     </div>
@@ -437,12 +408,6 @@ function enterOfflineDemo() {
   letter-spacing: 0.01em;
 }
 
-.login-sub {
-  margin: 0 0 18px;
-  font-size: 12px;
-  color: var(--ink-3);
-}
-
 .login-mode-tabs {
   display: flex;
   gap: 4px;
@@ -536,37 +501,6 @@ function enterOfflineDemo() {
 .login-submit:disabled {
   opacity: 0.62;
   cursor: default;
-}
-
-.login-demo {
-  display: block;
-  margin: 18px auto 0;
-  font-size: 12px;
-  color: var(--orange-deep);
-  font-weight: 600;
-}
-
-.login-demo:hover {
-  text-decoration: underline;
-}
-
-.login-demo-offline {
-  margin-top: 10px;
-  color: var(--ink-3);
-  font-weight: 500;
-}
-
-.login-hint {
-  margin: 14px 0 0;
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--ink-3);
-  text-align: center;
-}
-
-.login-hint code {
-  font-family: inherit;
-  color: var(--ink-2);
 }
 
 @media (max-width: 860px) {
