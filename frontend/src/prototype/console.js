@@ -4508,25 +4508,20 @@ function startReplayTick() {
   }, 1000);
 }
 
-/* 侧栏：桌面可收起 / 拖动调宽，窗口变窄自动收窄；≤900px 变抽屉 + 遮罩 */
+/* 侧栏：桌面只保留收起/展开，宽度固定；≤900px 变抽屉 + 遮罩 */
 function initSidebar() {
   const shell = document.querySelector('.app-shell');
   const sb = $('#sidebar');
   const btn = $('#sidebarToggle');
   if (!shell || !sb || !btn) return;
   const isMobile = () => window.innerWidth <= 900;
-  let savedW = Number(localStorage.getItem('pw_sidebar_w'));
-  if (!Number.isFinite(savedW) || savedW <= 0) savedW = NaN;
-  const clampW = w => Math.max(160, Math.min(320, Math.round(w)));
-  const maxW = () => Math.max(160, Math.min(320, window.innerWidth * 0.4));
-  const applyWidth = () => {
-    if (Number.isFinite(savedW)) {
-      shell.classList.add('side-resized');
-      shell.style.setProperty('--sidebar-w', clampW(Math.min(savedW, maxW())) + 'px');
-    } else {
-      shell.classList.remove('side-resized');
-      shell.style.removeProperty('--sidebar-w');
-    }
+  /* 早期版本支持拖动调宽（会存到本机），这里清掉残留宽度，回到固定宽度 */
+  localStorage.removeItem('pw_sidebar_w');
+  const resetWidth = () => {
+    shell.classList.remove('side-resized');
+    shell.style.removeProperty('--sidebar-w');
+    const rz = $('#sidebarResizer');
+    if (rz) rz.remove();
   };
   const closeMobile = () => sb.classList.remove('open');
   const syncMode = () => {
@@ -4541,7 +4536,7 @@ function initSidebar() {
       closeMobile();
       const collapsed = localStorage.getItem('pw_side') === 'collapsed';
       shell.classList.toggle('side-collapsed', collapsed);
-      applyWidth();
+      resetWidth();
       btn.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏');
     }
   };
@@ -4596,57 +4591,12 @@ function initSidebar() {
       }
       const collapsed = shell.classList.toggle('side-collapsed');
       localStorage.setItem('pw_side', collapsed ? 'collapsed' : 'open');
-      if (collapsed) {
-        shell.classList.remove('side-resized');
-        shell.style.removeProperty('--sidebar-w');
-      } else {
-        applyWidth();
-      }
+      resetWidth();
       btn.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏');
     });
   }
 
-  let resizer = $('#sidebarResizer');
-  if (!resizer) {
-    resizer = document.createElement('div');
-    resizer.id = 'sidebarResizer';
-    resizer.className = 'sidebar-resizer';
-    resizer.title = '拖动调整侧栏宽度（双击恢复默认）';
-    sb.appendChild(resizer);
-  }
-  if (!resizer.__pwBound) {
-    resizer.__pwBound = true;
-    resizer.addEventListener('pointerdown', e => {
-      if (isMobile() || shell.classList.contains('side-collapsed')) return;
-      e.preventDefault();
-      resizer.classList.add('dragging');
-      try { resizer.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
-      const startX = e.clientX;
-      const startW = sb.getBoundingClientRect().width;
-      const onMove = ev => {
-        savedW = clampW(Math.min(maxW(), startW + ev.clientX - startX));
-        shell.classList.add('side-resized');
-        shell.style.setProperty('--sidebar-w', savedW + 'px');
-      };
-      const onUp = () => {
-        resizer.classList.remove('dragging');
-        try { resizer.releasePointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
-        resizer.removeEventListener('pointermove', onMove);
-        resizer.removeEventListener('pointerup', onUp);
-        resizer.removeEventListener('pointercancel', onUp);
-        if (Number.isFinite(savedW)) localStorage.setItem('pw_sidebar_w', String(savedW));
-      };
-      resizer.addEventListener('pointermove', onMove);
-      resizer.addEventListener('pointerup', onUp);
-      resizer.addEventListener('pointercancel', onUp);
-    });
-    resizer.addEventListener('dblclick', () => {
-      savedW = NaN;
-      localStorage.removeItem('pw_sidebar_w');
-      shell.classList.remove('side-resized');
-      shell.style.removeProperty('--sidebar-w');
-    });
-  }
+  resetWidth();
   syncMode();
 }
 

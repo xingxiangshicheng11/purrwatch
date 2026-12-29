@@ -1192,35 +1192,6 @@ svg { display: block; }
   }
 }
 
-.sidebar-resizer {
-  position: absolute;
-  top: 0;
-  right: -3px;
-  width: 6px;
-  height: 100%;
-  cursor: col-resize;
-  z-index: 12;
-  touch-action: none;
-}
-
-.sidebar-resizer::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 2px;
-  width: 2px;
-  height: 38px;
-  margin-top: -19px;
-  border-radius: 2px;
-  background: transparent;
-  transition: background 0.15s;
-}
-
-.sidebar-resizer:hover::after,
-.sidebar-resizer.dragging::after {
-  background: var(--orange);
-}
-
 .sidebar-backdrop {
   display: none;
   position: fixed;
@@ -1239,8 +1210,8 @@ svg { display: block; }
     --sidebar-w: 74px;
   }
 
-  .app-shell.side-collapsed .sidebar-resizer {
-    display: none;
+  .app-shell.side-collapsed {
+    --sidebar-w: 74px;
   }
 }
 

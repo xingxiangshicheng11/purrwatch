@@ -20,7 +20,6 @@ export const consoleShell = `
           <span class="side-user-name" id="sideUserName">demo</span>
         </button>
       </div>
-      <div class="sidebar-resizer" id="sidebarResizer" title="拖动调整侧栏宽度（双击恢复默认）"></div>
     </aside>
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
