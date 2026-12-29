@@ -15,6 +15,12 @@ import Hls from 'hls.js'
 import * as MOCK from '../mock/data'
 import { createPoller } from '../utils/polling.js'
 import {
+  buildEventIntervals,
+  clipIntervalsToAvailable,
+  segmentBaseCat,
+  topIntervalAt
+} from '../utils/timeline.js'
+import {
   buildChartOption,
   buildSensorCards,
   buildSensorSummary,
@@ -494,6 +500,8 @@ const ROI = {
 const normToPct = arr => (Array.isArray(arr) && arr.length === 4)
   ? { x: +(arr[0] * 100).toFixed(2), y: +(arr[1] * 100).toFixed(2), w: +(arr[2] * 100).toFixed(2), h: +(arr[3] * 100).toFixed(2) }
   : null;
+const ROI_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+const roiHandlesHtml = () => ROI_HANDLES.map(h => `<i class="roi-handle roi-handle-${h}" data-handle="${h}"></i>`).join('');
 let roiSeq = 0;
 function resetRoi() {
   state.roi = JSON.parse(JSON.stringify(ROI));
@@ -615,6 +623,99 @@ function bindFolds() {
   });
 }
 
+/* ROI 预览：直接拖动框体移动，拖拽 8 个手柄缩放；坐标仍以百分比写回 state.roi */
+function bindRoiDrag() {
+  const preview = document.getElementById('roiPreview');
+  if (!preview || preview.__roiDragBound) return;
+  preview.__roiDragBound = true;
+  const readout = document.getElementById('roiReadout');
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const round2 = v => Math.round(v * 100) / 100;
+  const MIN_SIZE = 2;
+  const boxInfo = key => {
+    if (key === 'feeder') return { box: state.roi.feeder, label: '食盆区域' };
+    if (key === 'water') return { box: state.roi.water, label: '水盆区域' };
+    const m = /^forbid-(\d+)$/.exec(key || '');
+    if (!m) return null;
+    const b = (state.roi.forbid || [])[Number(m[1])];
+    return b ? { box: b, label: `禁区 ${Number(m[1]) + 1}` } : null;
+  };
+  const showReadout = (label, b) => {
+    if (!readout) return;
+    readout.textContent = `${label}：x ${b.x.toFixed(1)}% · y ${b.y.toFixed(1)}% · 宽 ${b.w.toFixed(1)}% · 高 ${b.h.toFixed(1)}%`;
+  };
+  const paintBox = (el, b) => {
+    el.style.left = `${b.x}%`;
+    el.style.top = `${b.y}%`;
+    el.style.width = `${b.w}%`;
+    el.style.height = `${b.h}%`;
+  };
+  preview.addEventListener('pointerdown', e => {
+    const boxEl = e.target.closest('.roi-box');
+    if (!boxEl || !preview.contains(boxEl)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const info = boxInfo(boxEl.dataset.roi);
+    if (!info) return;
+    const handle = e.target.closest('.roi-handle')?.dataset.handle || '';
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = preview.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startBox = { ...info.box };
+    preview.querySelectorAll('.roi-box.active').forEach(el => el.classList.remove('active'));
+    boxEl.classList.add('active');
+    showReadout(info.label, info.box);
+    try { preview.setPointerCapture(pointerId); } catch (err) { /* 忽略 */ }
+    const onMove = ev => {
+      if (ev.pointerId !== pointerId) return;
+      const dx = (ev.clientX - startX) / rect.width * 100;
+      const dy = (ev.clientY - startY) / rect.height * 100;
+      let x = startBox.x, y = startBox.y, w = startBox.w, h = startBox.h;
+      if (!handle) {
+        x = clamp(startBox.x + dx, 0, 100 - startBox.w);
+        y = clamp(startBox.y + dy, 0, 100 - startBox.h);
+      } else {
+        if (handle.includes('e')) w = clamp(startBox.w + dx, MIN_SIZE, 100 - startBox.x);
+        if (handle.includes('s')) h = clamp(startBox.h + dy, MIN_SIZE, 100 - startBox.y);
+        if (handle.includes('w')) {
+          const right = startBox.x + startBox.w;
+          const nextX = clamp(startBox.x + dx, 0, right - MIN_SIZE);
+          x = nextX;
+          w = right - nextX;
+        }
+        if (handle.includes('n')) {
+          const bottom = startBox.y + startBox.h;
+          const nextY = clamp(startBox.y + dy, 0, bottom - MIN_SIZE);
+          y = nextY;
+          h = bottom - nextY;
+        }
+      }
+      info.box.x = round2(clamp(x, 0, 100));
+      info.box.y = round2(clamp(y, 0, 100));
+      info.box.w = round2(clamp(w, MIN_SIZE, 100 - info.box.x));
+      info.box.h = round2(clamp(h, MIN_SIZE, 100 - info.box.y));
+      paintBox(boxEl, info.box);
+      showReadout(info.label, info.box);
+      ev.preventDefault();
+    };
+    const onUp = ev => {
+      if (ev.pointerId !== pointerId) return;
+      try { preview.releasePointerCapture(pointerId); } catch (err) { /* 忽略 */ }
+      preview.removeEventListener('pointermove', onMove);
+      preview.removeEventListener('pointerup', onUp);
+      preview.removeEventListener('pointercancel', onUp);
+      boxEl.classList.remove('active');
+      showReadout(info.label, info.box);
+    };
+    preview.addEventListener('pointermove', onMove);
+    preview.addEventListener('pointerup', onUp);
+    preview.addEventListener('pointercancel', onUp);
+  });
+}
+
 /* ---------- 工具 ---------- */
 const $ = (sel, root = document) => root.querySelector(sel);
 const pad = n => String(n).padStart(2, '0');
@@ -666,16 +767,21 @@ const DEMO_HISTORY_ON = (() => {
     return typeof localStorage !== 'undefined' && localStorage.getItem('pw_demo_history') === '1';
   } catch (e) { return false; }
 })();
+const DEMO_EVENT_DURATION_S = { 进食: 120, 饮水: 60, 异常: 60 };
 const DEMO_HISTORY = (() => {
   const days = {};
   const add = (offset, evs, ranges) => {
     const date = shiftDate(TODAY, offset);
+    const dayStartMs = dayBoundsMs(date)[0];
     const secOf = t => { const [h, m] = t.split(':'); return (+h) * 3600 + (+m) * 60; };
     days[date] = {
       events: evs.map((x, i) => {
         const sec = secOf(x[0]), type = x[1], label = x[2];
+        const startMs = dayStartMs + sec * 1000;
+        const durationS = DEMO_EVENT_DURATION_S[type] || 60;
         return {
           id: `demo-${date}-${i + 1}`, date, time: x[0], sec, type,
+          startMs, endMs: startMs + durationS * 1000, durationS,
           cameraId: null,
           title: type === '异常' ? label : `${label} · 猫 · 身份不确定`,
           cat: null, catName: null, identity: '不适用', conf: 0.78,
@@ -740,6 +846,26 @@ const demoDay = date => (DEMO_HISTORY_ON ? DEMO_HISTORY[date] || null : null);
 function dayEvents(date, camId) {
   const real = state.events
     .filter(e => (e.date || TODAY) === date && (!camId || camId === 'all' || !e.cameraId || e.cameraId === camId))
+    .sort((a, b) => a.sec - b.sec);
+  if (real.length) return real;
+  const demo = demoDay(date);
+  return demo ? demo.events.slice().sort((a, b) => a.sec - b.sec) : real;
+}
+
+/* 时间轴用：按事件区间与当天有重叠取事件，覆盖跨午夜/跨天事件；没有真实事件时回落演示数据 */
+function dayTimelineEvents(date, camId) {
+  const [dayStartMs, dayEndMs] = dayBoundsMs(date);
+  const real = state.events
+    .filter(e => {
+      if (camId && camId !== 'all' && e.cameraId && e.cameraId !== camId) return false;
+      const startMs = Number(e.startMs);
+      if (Number.isFinite(startMs) && startMs > 0) {
+        const endMs = Number(e.endMs);
+        const effEnd = Number.isFinite(endMs) && endMs > startMs ? endMs : startMs + 1000;
+        return startMs < dayEndMs && effEnd > dayStartMs;
+      }
+      return (e.date || TODAY) === date;
+    })
     .sort((a, b) => a.sec - b.sec);
   if (real.length) return real;
   const demo = demoDay(date);
@@ -2052,6 +2178,7 @@ const TL_ZOOMS = [
 const TL_TICKS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200];
 
 let tlSegs = [];
+let tlIntervals = [];
 let tlDrag = null;
 
 const replayTimeline = () => `<div class="tl-panel" id="tlPanel">
@@ -2069,22 +2196,10 @@ const replayTimeline = () => `<div class="tl-panel" id="tlPanel">
         </div>
       </div>
       <div class="tl-ruler" id="tlRuler"></div>
-      <div class="tl-legend">${Object.keys(TL_CATS).map(k => `<span class="tl-lg"><i class="tl-sw ${TL_CATS[k].swatch}"></i>${TL_CATS[k].label}</span>`).join('')}</div>
+      <div class="tl-legend">${Object.keys(TL_CATS).map(k => `<span class="tl-lg"><i class="tl-sw ${TL_CATS[k].swatch}"></i>${TL_CATS[k].label}</span>`).join('')}<span class="faint" style="font-size:11px">事件按实际持续时段叠加高亮</span></div>
     </div>`;
 
-const tlCatOf = (seg, evs = []) => {
-  if (!seg.url) return 'missing';
-  const segEvs = (evs || []).filter(e => e.sec >= seg.from && e.sec < seg.to);
-  if (segEvs.some(e => e.type === '进食')) return 'eat';
-  if (segEvs.some(e => e.type === '饮水')) return 'drink';
-  if (segEvs.some(e => e.type === '异常')) return 'present';
-  const ai = seg.ai || '';
-  if (ai.includes('没有猫')) return 'none';
-  if (ai.includes('食盆')) return 'eat';
-  if (ai.includes('水盆')) return 'drink';
-  if (ai) return 'present';
-  return 'recorded';
-};
+const tlCatOf = seg => segmentBaseCat(seg);
 
 function tlView() {
   const span = Math.max(300, Math.min(TL_DAY, Number(state.tlSpan) || 3600));
@@ -2148,6 +2263,14 @@ function tlPaintCells() {
     const width = ((b - a) / span) * 100;
     html += `<div class="tl-cell ${TL_CATS[s.cat].swatch}" style="left:${left}%;width:${width}%"></div>`;
   });
+  tlIntervals.forEach(iv => {
+    const a = Math.max(iv.from, start);
+    const b = Math.min(iv.to, end);
+    if (b <= a) return;
+    const left = ((a - start) / span) * 100;
+    const width = ((b - a) / span) * 100;
+    html += `<div class="tl-interval ${TL_CATS[iv.cat].swatch}" style="left:${left}%;width:${width}%"></div>`;
+  });
   cells.innerHTML = html;
   const zoom = document.getElementById('tlZoom');
   if (zoom) [...zoom.children].forEach(b => b.classList.toggle('active', Math.abs(Number(b.dataset.span) - span) < 1));
@@ -2155,7 +2278,7 @@ function tlPaintCells() {
   tlSyncHead();
 }
 
-/* 悬停卡：显示光标所在分段的类别、时刻、片段区间与备注 */
+/* 悬停卡：优先显示光标所在事件区间的类别、真实起止与时长，否则显示分段信息 */
 function tlShowHover(clientX) {
   const track = document.getElementById('tlTrack');
   const card = document.getElementById('tlHover');
@@ -2166,14 +2289,25 @@ function tlShowHover(clientX) {
   const { start, span } = tlView();
   const t = start + ratio * span;
   const seg = tlSegs.find(s => t >= s.from && t < s.to);
-  const cat = seg ? seg.cat : 'none';
+  const hit = topIntervalAt(tlIntervals, t);
+  const cat = hit ? hit.cat : (seg ? seg.cat : 'none');
   const meta = TL_CATS[cat];
   card.className = `tl-hover cat-${cat}`;
   card.style.display = 'block';
   const half = (card.offsetWidth || 252) / 2;
   card.style.left = `${Math.max(half + 6, Math.min(r.width - half - 6, clientX - r.left))}px`;
-  const range = seg ? `片段 ${fmtSec(seg.from)} – ${fmtSec(seg.to)} · ${Math.round(seg.to - seg.from)} 秒` : `没有录像分段`;
-  const note = seg ? (seg.note || seg.ai || '') : '';
+  let range;
+  let note;
+  if (hit) {
+    const ev = hit.event || {};
+    const dur = Math.max(1, Math.round(hit.to - hit.from));
+    range = `事件 ${fmtSec(hit.from)} – ${fmtSec(hit.to)} · 持续 ${dur} 秒`;
+    note = ev.title || ev.type || ev.desc || '';
+    if (seg) range += ` · 所在片段 ${fmtSec(seg.from)} – ${fmtSec(seg.to)}`;
+  } else {
+    range = seg ? `片段 ${fmtSec(seg.from)} – ${fmtSec(seg.to)} · ${Math.round(seg.to - seg.from)} 秒` : `没有录像分段`;
+    note = seg ? (seg.note || seg.ai || '') : '';
+  }
   card.innerHTML = `<div class="tl-hover-top"><i class="tl-sw ${meta.swatch}"></i><b>${meta.label}</b><span class="num">${fmtSec(t)}</span></div>
     <div class="tl-hover-sub">${range}${note ? ` · ${esc(note)}` : ''}</div>`;
   if (guide) {
@@ -2205,14 +2339,24 @@ function bindReplayTimeline() {
   const panel = document.getElementById('tlPanel');
   const track = document.getElementById('tlTrack');
   if (!panel || !track) return;
-  const replayEvs = dayEvents(state.replayDate, state.replayCam);
-  tlSegs = daySegments(state.replayDate, state.replayCam).map(s => {
-    const segEvs = replayEvs.filter(e => e.sec >= s.from && e.sec < s.to);
-    const labels = [...new Set(segEvs.map(e => e.type === '进食' ? '疑似进食' : e.type === '饮水' ? '疑似饮水' : '异常事件'))];
+  const replayEvs = dayTimelineEvents(state.replayDate, state.replayCam);
+  tlSegs = daySegments(state.replayDate, state.replayCam).map(s => ({
+    ...s,
+    cat: tlCatOf(s),
+    note: s.note || ''
+  }));
+  const [dayStartMs, dayEndMs] = dayBoundsMs(state.replayDate);
+  tlIntervals = clipIntervalsToAvailable(
+    buildEventIntervals(replayEvs, state.replayDate, dayStartMs, dayEndMs),
+    tlSegs
+  );
+  tlSegs = tlSegs.map(s => {
+    const labels = [...new Set(tlIntervals
+      .filter(iv => iv.from < s.to && iv.to > s.from)
+      .map(iv => iv.event.type === '进食' ? '疑似进食' : iv.event.type === '饮水' ? '疑似饮水' : '异常事件'))];
     const eventNote = labels.join(' / ');
     return {
       ...s,
-      cat: tlCatOf(s, replayEvs),
       note: s.note ? (eventNote ? `${eventNote} · ${s.note}` : s.note) : eventNote
     };
   });
@@ -2349,6 +2493,25 @@ renderers.alerts = () => {
       <div class="section-head"><div><h3>其它</h3></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
       ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
       ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
+    </section>
+
+    <section class="card card-focus" style="margin-top:26px">
+      <div class="section-head" style="margin-bottom:14px"><div><h3>ROI 配置</h3><div class="sub">当前摄像头：${esc(CAM.name || CAM.id || '未配置')} · 预览按摄像头原图 640×480（4:3）铺满；0–1 归一化坐标与 AI 同一口径，保存后 PUT /api/settings/roi 并推给 pet/ai/{camera}/config/roi</div></div><button class="btn btn-ghost btn-sm" data-action="save-roi">${I.check} 保存 ROI</button></div>
+      ${(state.cameras || []).length > 1 ? `<div class="tabs" style="margin-bottom:12px">${state.cameras.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
+      <div class="roi-preview" id="roiPreview">
+        ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
+        ${[['feeder', '食盆区域'], ['water', '水盆区域']].map(([k, label]) => `<div class="roi-box" data-roi="${k}" style="left:${state.roi[k].x}%;top:${state.roi[k].y}%;width:${state.roi[k].w}%;height:${state.roi[k].h}%"><span class="roi-label">${label}</span>${roiHandlesHtml()}</div>`).join('')}
+        ${(state.roi.forbid || []).map((b, idx) => `<div class="roi-box forbid" data-roi="forbid-${idx}" style="left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%"><span class="roi-label">禁区 ${idx + 1}</span>${roiHandlesHtml()}</div>`).join('')}
+      </div>
+      <div class="roi-readout" id="roiReadout">拖动框体移动，拖拽 8 个手柄缩放；完成点击「保存 ROI」写入后端</div>
+      <div class="section-head" style="margin-top:18px;margin-bottom:8px"><div><h3 style="font-size:14px">禁入区域</h3><div class="sub">猫进入这些区域会生成 zone_intrusion 事件与告警</div></div><button class="link-btn" data-action="add-forbid">${I.plus} 添加禁区</button></div>
+      ${(state.roi.forbid || []).map((b, idx) => `<div class="roi-forbid-row">
+        <i class="roi-dot forbid"></i>
+        <span>禁区 ${idx + 1}</span>
+        <span class="faint" style="font-size:11.5px;margin-left:auto">在预览图上拖动/拉伸</span>
+        <button class="link-btn" data-action="del-forbid" data-idx="${idx}" style="color:#C04C5D">删除</button>
+      </div>`).join('') || '<div class="faint" style="font-size:11.5px">还没有禁区（可选）</div>'}
+      <p class="faint" style="font-size:11.5px;margin:14px 0 0">食盆区、水盆区用来判断「有没有猫在吃 / 在喝」；画面其余区域一并检测，用于识别猫的位置和活动。判定锚点取猫框底边中点（bottom_center），和 AI 的 zones 口径一致；可在监控页顶部切换已配置摄像头。</p>
     </section>
   </div>`;
 };
@@ -2801,6 +2964,11 @@ function mapEvent(ev, alertByEvent) {
   const w = ev.weight_change_g;
   const meta = ev.meta || {};
   const durS = meta.duration_s ? meta.duration_s : null;
+  const startMs = Number(ev.start_ts_ms);
+  const rawEndMs = Number(ev.end_ts_ms);
+  const endMs = Number.isFinite(startMs)
+    ? (Number.isFinite(rawEndMs) && rawEndMs > startMs ? rawEndMs : (durS ? startMs + Number(durS) * 1000 : startMs))
+    : null;
   const zone = meta.zone === 'water' ? '水盆' : meta.zone === 'forbidden' ? '禁区' : '食盆';
   const shared = !!meta.shared;
   const weight = (w === null || w === undefined) ? '—' : `${w < 0 ? '−' : '+'}${Math.abs(w).toFixed(1)} g`;
@@ -2810,6 +2978,9 @@ function mapEvent(ev, alertByEvent) {
   const alert = alertByEvent ? alertByEvent.get(ev.id) : null;
   return {
     id: ev.id, date: p.date, time: p.time, sec: p.sec, type,
+    startMs: Number.isFinite(startMs) ? startMs : null,
+    endMs,
+    durationS: durS,
     cameraId: ev.camera_id || null,
     title: type === '异常' ? label : `${label} · ${catLabel || '猫 · 身份不确定'}`,
     cat,
@@ -3232,6 +3403,7 @@ function renderPage() {
   }
   renderNav();
   bindChartHover();
+  bindRoiDrag();
   bindFolds();
   if (state.page === 'env') renderEnvChart();
   else if (envChart) {

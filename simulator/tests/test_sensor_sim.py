@@ -54,6 +54,26 @@ def test_build_payload_smoke_fields_optional():
     assert set(smoke_only) == {"node_id", "ts_ms", "sampling_mode", "smoke_mv", "smoke_alarm"}
 
 
+def test_build_payload_weights_only_omits_environment_fields():
+    payload = sim.build_payload(
+        "bowls-01",
+        380.04,
+        1249.96,
+        24.56,
+        52.04,
+        "normal",
+        weights_only=True,
+    )
+    assert payload == {
+        "node_id": "bowls-01",
+        "ts_ms": payload["ts_ms"],
+        "food_g": 380.0,
+        "water_g": 1250.0,
+        "sampling_mode": "normal",
+    }
+    assert isinstance(payload["ts_ms"], int)
+
+
 def test_build_status_payload():
     online = sim.build_status_payload("bowls-01", True)
     offline = sim.build_status_payload("bowls-01", False)

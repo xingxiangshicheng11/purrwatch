@@ -587,15 +587,31 @@ svg { display: block; }
 .cmd-state.wait { background: var(--amber-soft); color: #A8741C; }
 .cmd-state.fail { background: var(--rose-soft); color: #C04C5D; }
 
-.roi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 18px; }
-/* ROI 预览按摄像头原图比例（4:3 / 640×480）铺，和 AI 归一化坐标同一口径，
-   不再画在 16:9 的插画上（那样框的百分比和真实帧对不上） */
-.roi-preview { position: relative; aspect-ratio: 4 / 3; border-radius: 10px; background: #DFE9F2; overflow: hidden; border: 1px solid var(--line); }
-.roi-preview svg.scene { width: 100%; height: 100%; display: block; }
-.roi-box { position: absolute; border: 2px dashed rgba(43,130,201,.9); border-radius: 6px; }
-.roi-box span { position: absolute; top: -17px; left: -2px; background: var(--orange); color: #fff; font-size: 9.5px; padding: 1px 6px; border-radius: 5px 5px 5px 0; white-space: nowrap; }
-.roi-box.forbid { border-color: rgba(224,108,122,.9); }
-.roi-box.forbid span { background: var(--rose); }
+/* ROI 预览按摄像头原图比例（4:3 / 640×480）铺，和 AI 归一化坐标同一口径；
+   框体和手柄都用 Pointer Events 操作，坐标仍以百分比存 state.roi */
+.roi-preview { position: relative; aspect-ratio: 4 / 3; border-radius: 10px; background: #DFE9F2; overflow: hidden; border: 1px solid var(--line); touch-action: none; user-select: none; }
+.roi-preview svg.scene { width: 100%; height: 100%; display: block; pointer-events: none; }
+.roi-box { position: absolute; box-sizing: border-box; border: 2px dashed rgba(43,130,201,.9); border-radius: 6px; background: rgba(43,130,201,.06); cursor: move; touch-action: none; user-select: none; transition: box-shadow .12s, border-color .12s; }
+.roi-box.active { border-style: solid; box-shadow: 0 0 0 2px rgba(43,130,201,.25); z-index: 5; }
+.roi-box.forbid { border-color: rgba(224,108,122,.9); background: rgba(224,108,122,.06); }
+.roi-box.forbid.active { box-shadow: 0 0 0 2px rgba(224,108,122,.25); }
+.roi-label { position: absolute; top: -17px; left: -2px; background: var(--orange); color: #fff; font-size: 9.5px; padding: 1px 6px; border-radius: 5px 5px 5px 0; white-space: nowrap; pointer-events: none; user-select: none; }
+.roi-box.forbid .roi-label { background: var(--rose); }
+.roi-handle { position: absolute; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid rgba(43,130,201,.95); border-radius: 3px; background: #fff; z-index: 6; opacity: .85; touch-action: none; }
+.roi-box.forbid .roi-handle { border-color: rgba(224,108,122,.95); }
+.roi-box:hover .roi-handle, .roi-box.active .roi-handle { opacity: 1; }
+.roi-handle-nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.roi-handle-n { left: 50%; top: -5px; transform: translateX(-50%); cursor: ns-resize; }
+.roi-handle-ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.roi-handle-e { right: -5px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+.roi-handle-se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.roi-handle-s { left: 50%; bottom: -5px; transform: translateX(-50%); cursor: ns-resize; }
+.roi-handle-sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.roi-handle-w { left: -5px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+.roi-readout { margin-top: 10px; min-height: 16px; font-size: 11.5px; color: var(--ink-3); }
+.roi-forbid-row { display: flex; align-items: center; gap: 8px; max-width: 420px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.roi-dot { width: 10px; height: 10px; border-radius: 3px; background: rgba(43,130,201,.9); flex: 0 0 auto; }
+.roi-dot.forbid { background: var(--rose); }
 
 .cam-offline { position: absolute; inset: 0; display: grid; place-items: center; background: #EAF1F8; text-align: center; padding: 20px; }
 .cam-offline .off-ico { font-size: 30px; }
@@ -1746,6 +1762,25 @@ svg { display: block; }
   top: 0;
   bottom: 0;
   min-width: 2px;
+  z-index: 1;
+}
+.tl-interval {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 3px;
+  z-index: 2;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.tl-interval.cat-present {
+  background: #9dc3e8;
+}
+.tl-interval.cat-drink {
+  background: #6fc2d2;
+}
+.tl-interval.cat-eat {
+  background: #e3b161;
 }
 .tl-cell.cat-recorded {
   background: #b9c7d8;
