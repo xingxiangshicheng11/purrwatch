@@ -2330,36 +2330,6 @@ renderers.alerts = () => {
       ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
       ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
     </section>
-
-    <section class="card card-focus" style="margin-top:26px">
-      <div class="section-head" style="margin-bottom:14px"><div><h3>ROI 配置</h3><div class="sub">当前摄像头：${esc(CAM.name || CAM.id || '未配置')} · 预览按摄像头原图 640×480（4:3）铺满；0–1 归一化坐标与 AI 同一口径，保存后 PUT /api/settings/roi 并推给 pet/ai/{camera}/config/roi</div></div><button class="btn btn-ghost btn-sm" data-action="save-roi">${I.check} 保存 ROI</button></div>
-      ${(state.cameras || []).length > 1 ? `<div class="tabs" style="margin-bottom:12px">${state.cameras.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>` : ''}
-      <div class="roi-preview" id="roiPreview">
-        ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
-        ${[['feeder', '食盆区域'], ['water', '水盆区域']].map(([k, label]) => `<span class="roi-box" data-roi="${k}" style="left:${state.roi[k].x}%;top:${state.roi[k].y}%;width:${state.roi[k].w}%;height:${state.roi[k].h}%"><span>${label}</span></span>`).join('')}
-        ${(state.roi.forbid || []).map((b, idx) => `<span class="roi-box forbid" data-roi="forbid-${idx}" style="left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%"><span>禁区 ${idx + 1}</span></span>`).join('')}
-      </div>
-      <div class="roi-grid" style="margin-top:16px">
-        ${[['feeder', '食盆区域'], ['water', '水盆区域']].map(([k, label]) => `<div>
-          <div class="faint" style="font-size:11px;margin-bottom:6px">${label}</div>
-          <div class="th-inline" style="gap:6px">
-            <input class="num-input roi-input" data-box="${k}" data-pos="x" type="number" step="0.1" value="${state.roi[k].x}" min="0" max="100" /><span class="faint" style="font-size:11px">%x</span>
-            <input class="num-input roi-input" data-box="${k}" data-pos="y" type="number" step="0.1" value="${state.roi[k].y}" min="0" max="100" /><span class="faint" style="font-size:11px">%y</span>
-          </div>
-          <div class="th-inline" style="gap:6px;margin-top:6px">
-            <input class="num-input roi-input" data-box="${k}" data-pos="w" type="number" step="0.1" value="${state.roi[k].w}" min="4" max="100" /><span class="faint" style="font-size:11px">宽</span>
-            <input class="num-input roi-input" data-box="${k}" data-pos="h" type="number" step="0.1" value="${state.roi[k].h}" min="4" max="100" /><span class="faint" style="font-size:11px">高</span>
-          </div>
-        </div>`).join('')}
-      </div>
-      <div class="section-head" style="margin-top:18px;margin-bottom:8px"><div><h3 style="font-size:14px">禁入区域</h3><div class="sub">猫进入这些区域会生成 zone_intrusion 事件与告警</div></div><button class="link-btn" data-action="add-forbid">${I.plus} 添加禁区</button></div>
-      ${(state.roi.forbid || []).map((b, idx) => `<div class="row wrap" style="gap:6px;align-items:center;margin-bottom:6px">
-        <span class="faint" style="font-size:11px;flex:0 0 42px">禁区 ${idx + 1}</span>
-        ${['x', 'y', 'w', 'h'].map(pos => `<input class="num-input roi-input" data-box="forbid" data-idx="${idx}" data-pos="${pos}" type="number" step="0.1" value="${b[pos]}" min="0" max="100" style="width:58px" title="${pos}" />`).join('')}
-        <button class="link-btn" data-action="del-forbid" data-idx="${idx}" style="color:#C04C5D;margin-left:4px">删除</button>
-      </div>`).join('') || '<div class="faint" style="font-size:11.5px">还没有禁区（可选）</div>'}
-      <p class="faint" style="font-size:11.5px;margin:14px 0 0">食盆区、水盆区用来判断「有没有猫在吃 / 在喝」；画面其余区域一并检测，用于识别猫的位置和活动。判定锚点取猫框底边中点（bottom_center），和 AI 的 zones 口径一致；可在监控页顶部切换已配置摄像头。</p>
-    </section>
   </div>`;
 };
 
@@ -2763,9 +2733,9 @@ function buildCare(list) {
     const c = CATS[id];
     const items = [];
     if (!c.refs) {
-      items.push({ id: id + '-ref0', title: '还没有参考图', date: '0 张 · 仅用于档案展示，第一版不做个体身份识别', done: false });
+      items.push({ id: id + '-ref0', title: '还没有参考图', date: '0 张', done: false });
     } else if (c.refs < 3) {
-      items.push({ id: id + '-ref', title: '可补充参考图', date: `当前 ${c.refs} 张 · 仅用于档案展示与后续扩展`, done: false });
+      items.push({ id: id + '-ref', title: '可补充参考图', date: `当前 ${c.refs} 张`, done: false });
     }
     if (c.weight == null) {
       items.push({ id: id + '-w', title: '还没记录体重', date: '档案里还没有体重记录', done: false });
