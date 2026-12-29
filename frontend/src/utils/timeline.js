@@ -8,9 +8,9 @@ const EVENT_CATEGORY = {
 }
 
 export const CAT_PRIORITY = {
-  present: 1,
-  drink: 2,
-  eat: 3
+  present: 3,
+  eat: 2,
+  drink: 1
 }
 
 export function eventIntervalCat(type) {
