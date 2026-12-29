@@ -1615,7 +1615,6 @@ renderers.live = () => {
         <button class="btn btn-ghost btn-sm" data-action="manage-cameras">摄像头管理</button>
       </div>
     </div>
-    ${cams.length ? `<div class="tabs" id="liveCameraTabs" style="margin-bottom:14px">${cams.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}<i class="cam-tab-dot ${c.status === 'online' ? 'on' : ''}"></i></button>`).join('')}</div>` : ''}
 
     <div class="cam-layout">
       <section class="card card-focus cam-stage">
@@ -3229,10 +3228,10 @@ const actions = {
   'manage-sensors': () => {
     if (isMockMode()) { toast('离线演示模式只读，不能管理传感器节点', '📡'); return; }
     const nodes = state.sensors || [];
-    openModal(`<h3>传感器节点管理</h3><p class="modal-sub">当前账号已登记 ${nodes.length} 个节点；node_id 必须与固件配置一致，收到遥测后自动上线。</p>
+    openModal(`<h3>传感器节点管理</h3>
       <div class="device-list">${nodes.length ? nodes.map(n => `<div class="device-row">
         <span class="device-ico">📡</span>
-        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(n.name || n.node_id)}</strong><span class="chip ${n.online ? 'chip-sage' : 'chip-gray'}">${n.online ? '在线' : '离线'}</span></div><span>${esc(n.node_id)}${n.location ? ' · ' + esc(n.location) : ''}</span></div>
+        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(n.name || n.node_id)}</strong><span class="chip ${n.online ? 'chip-sage' : 'chip-gray'}">${n.online ? '在线' : '离线'}</span></div><span>${n.location ? esc(n.location) : ''}</span></div>
         <button class="link-btn" data-action="sensor-form" data-id="${esc(n.node_id)}">编辑</button>
       </div>`).join('') : '<div class="empty" style="padding:20px 0">还没有传感器节点，点下方添加</div>'}</div>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button><button class="btn btn-primary" data-action="sensor-form">＋ 添加节点</button></div>`);
