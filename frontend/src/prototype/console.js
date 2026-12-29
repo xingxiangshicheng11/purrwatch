@@ -292,7 +292,8 @@ const NAV = [
   { id: 'live', label: '监控与回放', icon: 'live', title: '监控与回放' },
   { id: 'alerts', label: '告警', icon: 'alert', title: '告警' },
   { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' },
-  { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' }
+  { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' },
+  { id: 'settings', label: '设置', icon: 'gear', title: '设置' }
 ];
 
 /* 事件：字段对齐 api.md —— type / cat_id / identity / confidence / weight_change_g
@@ -539,6 +540,8 @@ const state = {
   replaySec: 0,
   selectedEvent: null,
   replayType: '全部',
+  alertDate: '',
+  commandDate: '',
   speedMenu: null,
   speedReplay: '1.0×',
   alertFilter: 'all',
@@ -734,6 +737,7 @@ function syncToday() {
   TODAY = next;
   if (state.replayDate === old) state.replayDate = next;
   if (state.alertDate === old) state.alertDate = next;
+  if (state.commandDate === old) state.commandDate = next;
   return true;
 }
 const mdLabel = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
@@ -742,6 +746,7 @@ const dayLabel = d => d === TODAY ? '今天' : d === shiftDate(TODAY, -1) ? '昨
 
 state.replayDate = TODAY;
 state.alertDate = TODAY;
+state.commandDate = TODAY;
 state.retentionDays = 7;
 state.catQuery = '';
 state.events.forEach(e => { e.date = TODAY; });
@@ -2193,6 +2198,15 @@ function bindReplayTimeline() {
   }
 }
 
+function dateFilterHtml(inputId, value, todayAction, allAction) {
+  return `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+    <label class="faint" for="${inputId}" style="font-size:12px">日期</label>
+    <span class="day-field"><input type="date" id="${inputId}" value="${value || ''}" max="${TODAY}" /></span>
+    <button class="day-chip ${value === TODAY ? 'on' : ''}" data-action="${todayAction}">今天</button>
+    <button class="day-chip ${!value ? 'on' : ''}" data-action="${allAction}">全部</button>
+  </div>`;
+}
+
 function alertsMainHtml() {
   // 只有「需要处理 / 需要关注」两档算告警；info（提示与记录）不计入
   const LEVELS = [
@@ -2203,7 +2217,8 @@ function alertsMainHtml() {
     .slice()
     .sort((a, b) => b.created_ts_ms - a.created_ts_ms)
     .filter(a => LEVELS.some(l => l.key === a.level))
-    .map(a => ({ ...mapAlert(a), refId: a.event_id && state.events.some(e => e.id === a.event_id) ? a.event_id : 'alert-' + a.id }));
+    .map(a => ({ ...mapAlert(a), refId: a.event_id && state.events.some(e => e.id === a.event_id) ? a.event_id : 'alert-' + a.id }))
+    .filter(a => !state.alertDate || a.date === state.alertDate);
   const pending = alertItems.filter(a => !a.read).length;
   const countOf = key => alertItems.filter(a => a.level === key).length;
   /* 分类必选：当前选中哪一类，下面的列表就只出这一类，读/未读只看这一类内部的计数 */
@@ -2229,6 +2244,7 @@ function alertsMainHtml() {
       <div class="section-head"><div><h2>告警</h2></div>
         <button class="link-btn" data-action="mark-all">全部标为已读</button>
       </div>
+      ${dateFilterHtml('alertDate', state.alertDate, 'alert-date-today', 'alert-date-all')}
       <div class="al-filter-row">
         <div class="seg">${levelTabs.map(l => `<button class="${alertLevel === l.key ? 'active' : ''}" data-action="alert-level" data-level="${l.key}"><i class="tab-dot ${l.tone}"></i>${l.label} ${l.n}</button>`).join('')}</div>
         <div class="seg al-seg-right">${statusTabs.map(([k, label, n]) => `<button class="${alertFilter === k ? 'active' : ''}" data-action="alert-filter" data-filter="${k}">${label} ${n}</button>`).join('')}</div>
@@ -2251,8 +2267,10 @@ function patchAlertsDom() {
 
 renderers.alerts = () => `<div class="page">
     <div id="alertsMain">${alertsMainHtml()}</div>
+  </div>`;
 
-    <section style="margin-top:24px">
+renderers.settings = () => `<div class="page">
+    <section>
       <div class="section-head"><div><h2>环境与盆重阈值</h2></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
       ${thRow('temp_min', '温度下限', '', '°C', 5, 30)}
       ${thRow('temp_max', '温度上限', '', '°C', 20, 40)}
@@ -2263,7 +2281,7 @@ renderers.alerts = () => `<div class="page">
     </section>
 
     <section style="margin-top:26px">
-      <div class="section-head"><div><h3>其它</h3></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
+      <div class="section-head"><div><h2>其它阈值</h2></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
       ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
       ${thRow('retention', '录像保留天数', '', '天', 1, 30)}
       ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
@@ -2575,7 +2593,7 @@ function rulesFoldHtml() {
 }
 
 function commandsFoldHtml() {
-  return fold('cmds', '指令记录', `${state.commands.length} 条 · 三态`, `${state.commands.length ? state.commands.map(c => `<div class="cmd-row">
+  return fold('cmds', '指令记录', `${state.commands.length} 条 · 三态`, `${dateFilterHtml('commandDate', state.commandDate, 'command-date-today', 'command-date-all')}${state.commands.length ? state.commands.map(c => `<div class="cmd-row">
       <span class="cmd-t num">${c.time}</span>
       <span class="cmd-say">${esc(c.say)}</span>
       <span class="cmd-note faint">${c.note}</span>
@@ -2971,12 +2989,13 @@ function buildCommands(cmdLists) {
     });
   }));
   cmds.sort((a, b) => b.ts - a.ts);
-  return cmds.slice(0, 20);
+  return cmds.slice(0, 100);
 }
 async function loadCommands() {
   if (!state.devices.length) { state.commands = []; return; }
+  const query = state.commandDate ? `?limit=200&date=${encodeURIComponent(state.commandDate)}` : '?limit=200';
   const lists = await Promise.all(
-    state.devices.map(d => apiGet('/api/devices/' + d.id + '/commands').catch(() => []))
+    state.devices.map(d => apiGet('/api/devices/' + d.id + '/commands' + query).catch(() => []))
   );
   const cmds = buildCommands(lists);
   if (cmds.length) state.commands = cmds;
@@ -3331,11 +3350,13 @@ function paintUserChrome() {
 
 function renderNav() {
   const pending = unreadCount();
-  $('#navList').innerHTML = NAV.map(n => `<button class="nav-item ${state.page === n.id ? 'active' : ''}" data-action="nav" data-page="${n.id}" title="${n.label}">
+  $('#navList').innerHTML = NAV.filter(n => n.id !== 'settings').map(n => `<button class="nav-item ${state.page === n.id ? 'active' : ''}" data-action="nav" data-page="${n.id}" title="${n.label}">
     ${I[n.icon] || I.gear}
     <span>${n.label}</span>
     ${n.id === 'alerts' && pending ? `<span class="nav-count">${pending}</span>` : ''}
   </button>`).join('');
+  const settingsBtn = $('#sideSettings');
+  if (settingsBtn) settingsBtn.classList.toggle('active', state.page === 'settings');
   $('#bellBadge').textContent = pending;
   $('#bellBadge').hidden = !pending;
   paintUserChrome();
@@ -3462,7 +3483,7 @@ const actions = {
     state.liveError = '';
     resetRoi();
     await loadRoiForCurrentCamera();
-    if (state.page === 'alerts') patchRoiSectionDom();
+    if (state.page === 'settings') patchRoiSectionDom();
     else renderPage();
   },
   'manage-cameras': () => {
@@ -3810,6 +3831,18 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
   },
   'alert-filter': el => { state.alertFilter = el.dataset.filter; patchAlertsDom(); },
   'alert-level': el => { state.alertLevel = el.dataset.level; state.alertFilter = 'all'; patchAlertsDom(); },
+  'alert-date-today': () => { state.alertDate = TODAY; patchAlertsDom(); },
+  'alert-date-all': () => { state.alertDate = ''; patchAlertsDom(); },
+  'command-date-today': async () => {
+    state.commandDate = TODAY;
+    await loadCommands();
+    if (state.page === 'devices') patchCommandsDom();
+  },
+  'command-date-all': async () => {
+    state.commandDate = '';
+    await loadCommands();
+    if (state.page === 'devices') patchCommandsDom();
+  },
   'alert-read': async el => {
     const e = findEvent(el.dataset.id);
     const alertId = el.dataset.alertId ? Number(el.dataset.alertId) : e && e.alertId;
@@ -3832,8 +3865,10 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     }
   },
   'mark-all': async el => {
-    const unread = (state.alerts || []).filter(a => !a.read);
-    if (!unread.length) { toast('没有未读告警', '✅'); return; }
+    const unread = (state.alerts || []).filter(
+      a => !a.read && (!state.alertDate || tsParts(a.created_ts_ms).date === state.alertDate)
+    );
+    if (!unread.length) { toast('当前日期没有未读告警', '✅'); return; }
     const prev = unread.map(a => a.id);
     setControlBusy(el, true, '处理中…');
     unread.forEach(a => { a.read = true; });
@@ -4857,7 +4892,12 @@ document.addEventListener('change', e => {
     });
     return;
   }
-  if (e.target.id === 'alertDate') { state.alertDate = e.target.value || TODAY; renderPage(); return; }
+  if (e.target.id === 'alertDate') { state.alertDate = e.target.value || ''; patchAlertsDom(); return; }
+  if (e.target.id === 'commandDate') {
+    state.commandDate = e.target.value || '';
+    loadCommands().then(() => { if (state.page === 'devices') patchCommandsDom(); }).catch(apiErr);
+    return;
+  }
   const el = e.target.closest('.roi-input');
   if (!el) return;
   const v = Math.max(0, Math.min(100, parseFloat(el.value) || 0));

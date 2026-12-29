@@ -1,7 +1,8 @@
 import time
 import uuid
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
@@ -21,6 +22,7 @@ from ..schemas import (
     DeviceUpdate,
 )
 from ..services.device_manager import count_device_used_today, execute_command
+from ..services.time_utils import beijing_date_bounds_ms
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
 rules_router = APIRouter(prefix="/api/auto-rules", tags=["devices"])
@@ -278,18 +280,22 @@ def send_command(
 @router.get("/{device_id}/commands", response_model=list[CommandOut])
 def list_commands(
     device_id: str,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1, le=500),
+    date: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     _get_owned_device(db, device_id, current_user.id)
-    return (
-        db.query(ControlCommand)
-        .filter(ControlCommand.device_id == device_id, ControlCommand.owner_id == current_user.id)
-        .order_by(ControlCommand.issued_ts_ms.desc())
-        .limit(limit)
-        .all()
+    query = db.query(ControlCommand).filter(
+        ControlCommand.device_id == device_id, ControlCommand.owner_id == current_user.id
     )
+    if date:
+        try:
+            start_ms, end_ms = beijing_date_bounds_ms(date)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="invalid date") from exc
+        query = query.filter(ControlCommand.issued_ts_ms >= start_ms, ControlCommand.issued_ts_ms < end_ms)
+    return query.order_by(ControlCommand.issued_ts_ms.desc()).limit(limit).all()
 
 
 @rules_router.get("", response_model=list[AutoRuleOut])
