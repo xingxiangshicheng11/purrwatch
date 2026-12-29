@@ -67,8 +67,7 @@ def _scan_real_recordings(owner_id: int) -> list[Recording]:
                         owner_id=owner_id,
                         camera_id=camera_dir.name,
                         # 与 media_pipeline.py 入库格式保持一致（storage/recordings/...）
-                        file_path=f"{settings.storage_dir.name}/"
-                        f"{file_path.relative_to(settings.storage_dir).as_posix()}",
+                        file_path=f"storage/{file_path.relative_to(settings.storage_dir).as_posix()}",
                         start_ts_ms=start_ms,
                         end_ts_ms=end_ms,
                         size_mb=round(file_path.stat().st_size / 1024 / 1024, 2),

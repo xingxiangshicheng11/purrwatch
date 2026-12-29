@@ -150,7 +150,7 @@ def _scan_recordings_for_user(db: Session, owner_id: int) -> list[Recording]:
                     continue
                 if end_ms <= start_ms:
                     continue
-                rel_path = f"{settings.storage_dir.name}/{file_path.relative_to(settings.storage_dir).as_posix()}"
+                rel_path = f"storage/{file_path.relative_to(settings.storage_dir).as_posix()}"
                 if resolve_storage_path_in_subdir(rel_path, allowed_subdirs=("recordings",)) is None:
                     continue
                 size_mb = round(file_path.stat().st_size / 1024 / 1024, 2)
