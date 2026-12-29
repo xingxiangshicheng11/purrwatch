@@ -19,6 +19,7 @@ from ..models import (
 )
 from ..ws_manager import manager
 from .cat_refs import resolve_cat
+from .device_manager import feed_weight_delta_g
 from .event_engine import (
     WATER_TIP_ZONE_DROP_G,
     build_feeding_event,
@@ -1058,6 +1059,26 @@ def ingest_device_state(db: Session, payload: dict[str, Any]) -> Optional[Device
     return device
 
 
+def _apply_feeder_feed_weight(db: Session, command: ControlCommand) -> None:
+    if command.command != "feed":
+        return
+    device = db.get(Device, command.device_id)
+    if device is None or device.device_type != "pet_feeder":
+        return
+    delta_g = feed_weight_delta_g(command.params)
+    if delta_g <= 0:
+        return
+    try:
+        from ..mqtt_client import publish_message
+
+        publish_message(
+            f"pet/sensor/{app_settings.sensor_node_id}/cmd/weight",
+            {"ts_ms": int(command.acked_ts_ms or _now_ms()), "delta_food_g": delta_g},
+        )
+    except Exception:
+        pass
+
+
 def ingest_device_ack(db: Session, payload: dict[str, Any]) -> Optional[ControlCommand]:
     command_id = str(payload.get("command_id") or "")
     if not command_id:
@@ -1091,6 +1112,8 @@ def ingest_device_ack(db: Session, payload: dict[str, Any]) -> Optional[ControlC
     if alert is not None:
         db.refresh(alert)
         _broadcast_alert(alert)
+    if command.status == "success":
+        _apply_feeder_feed_weight(db, command)
     manager.broadcast_sync(
         {
             "type": "device_ack",

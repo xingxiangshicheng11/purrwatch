@@ -11,6 +11,7 @@
 | `pet/sensor/{node}/telemetry` | 模拟节点 → 后台 | `normal` 约 1Hz，`focus` 约 5Hz |
 | `pet/sensor/{node}/status` | 模拟节点 → 后台 | 连接后发布 `online: true`，正常退出发布 `online: false`，两者均保留；连接时设置 LWT `online: false`；在线时定期发送心跳 |
 | `pet/sensor/{node}/cmd/sampling` | 后台 → 模拟节点 | 订阅 `{"mode":"focus","duration_s":N}` 和 `{"mode":"normal"}` |
+| `pet/sensor/{node}/cmd/weight` | 后台 → 称重模拟节点 | 订阅 `{"delta_food_g":15.0}` 等增量；出粮成功回执后增加 `food_g` |
 
 补充约定：
 

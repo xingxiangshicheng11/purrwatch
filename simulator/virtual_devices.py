@@ -41,6 +41,7 @@ DEFAULT_PORT = 1883
 DEFAULT_STATE_INTERVAL = 30.0
 DEFAULT_KEEPALIVE = 30
 DEFAULT_ACK_DELAY = 0.0
+FEEDER_GRAMS_PER_PORTION = 15.0
 
 # 多设备各跑一个线程，日志需要串行化，避免同一行被拆开
 _LOG_LOCK = threading.Lock()
@@ -185,7 +186,12 @@ def _ack_for(device_type: str, command: str, params: dict, fail: bool, fail_comm
     if fail or (fail_command and command == fail_command):
         return "failed", f"simulated failure for {command}"
     if command == "feed" and device_type == "pet_feeder":
-        return "success", f"分粮 {params.get('portions', 1)} 份"
+        portions = params.get("portions", 1)
+        try:
+            grams = round(float(portions) * FEEDER_GRAMS_PER_PORTION, 1)
+        except (TypeError, ValueError):
+            return "success", f"分粮 {portions} 份"
+        return "success", f"分粮 {portions} 份（{grams:g} g）"
     if command in {"dispense_water", "dispense"} and device_type == "water_fountain":
         return "success", f"出水 {params.get('amount_ml', 0)} ml"
     if command in {"turn_on", "on", "start"}:

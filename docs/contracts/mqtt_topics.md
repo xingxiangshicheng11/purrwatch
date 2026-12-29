@@ -11,6 +11,7 @@
 | `pet/sensor/{node}/telemetry` | 传感器节点（BearPi/ESP32）→ 后台 | 温湿度、光照、PIR、烟感原始 ADC 与采样模式遥测（旧模拟器/旧节点可含重量字段） |
 | `pet/sensor/{node}/status` | 传感器节点 → 后台 | 在线/离线状态与心跳（`online:true/false`），LWT 检测异常离线 |
 | `pet/sensor/{node}/cmd/sampling` | 后台 → 节点 | 采样模式指令（当前 N5 三节点固件未启用 focus 切换） |
+| `pet/sensor/{node}/cmd/weight` | 后台 → 称重模拟器 | 模拟盆重增量指令（出粮成功后向 `bowls-01` 增加 `delta_food_g`） |
 | `pet/ai/{camera}/zone` | AI → 后台 | 猫进入/离开区域事件 |
 | `pet/ai/{camera}/event` | AI → 后台 | 疑似进食、疑似饮水、异常事件 |
 | `pet/ai/{camera}/tracking` | AI → 后台 | 实时猫检测框、跟踪 ID 与可选身份字段，用于前端画面框选跟随；是否返回个体身份取决于 AI 能力 |
@@ -95,6 +96,19 @@
 ```
 
 - 传感器节点收到 `focus` 后提高采样频率，超过 `duration_s` 自动恢复 `normal`；收到 `normal` 可提前恢复，`duration_s` 上限由节点配置
+
+## weight command（称重模拟）
+
+```json
+{
+  "ts_ms": 1797840000000,
+  "delta_food_g": 15.0
+}
+```
+
+- 仅称重模拟器 `sensor_sim.py` 使用；收到后把 `delta_food_g` 累加到下一次遥测的 `food_g`（`delta_water_g` 可选），不会修改真实 BearPi 三节点的 `null` 重量字段
+- 后台在 `pet_feeder` 的 `feed` 指令收到设备 `ack status=success` 后发布到 `pet/sensor/{PURRWATCH_SENSOR_NODE_ID}/cmd/weight`；`params.portions` 为份数，1 份 = 15 g（如 `portions=1` 对应 `delta_food_g=15.0`）
+- 指令失败、超时或重复 `ack` 不会重复发布增量指令
 
 ## AI zone
 

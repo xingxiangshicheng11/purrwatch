@@ -239,6 +239,56 @@ def test_device_command_publish_pending_and_ack(temp_device, monkeypatch):
         )
 
 
+def test_feeder_feed_ack_publishes_food_weight_delta(temp_device, monkeypatch):
+    now = int(time.time() * 1000)
+    published: list[tuple[str, dict]] = []
+
+    def fake_publish(topic: str, payload: dict) -> bool:
+        published.append((topic, payload))
+        return True
+
+    monkeypatch.setattr(settings, "mqtt_enabled", True)
+    monkeypatch.setattr(mqtt_client, "publish_message", fake_publish)
+
+    with SessionLocal() as db:
+        device = db.get(Device, temp_device)
+        assert device is not None
+        device.device_type = "pet_feeder"
+        device.state = {"power": "on", "last_feed_portions": 0}
+        db.commit()
+
+        record, ok, reason = device_manager.execute_command(
+            db, device, "feed", {"portions": 1}, source="manual", now_ms=now
+        )
+        assert ok is True and reason == "ok"
+        assert published[-1][0] == f"pet/device/{temp_device}/command"
+
+        acked = ingest.ingest_device_ack(
+            db,
+            {"command_id": record.command_id, "status": "success", "message": "ok", "ts_ms": now + 500},
+        )
+        assert acked is not None and acked.status == "success"
+        weight_topic = f"pet/sensor/{settings.sensor_node_id}/cmd/weight"
+        weight_pubs = [item for item in published if item[0] == weight_topic]
+        assert weight_pubs == [(weight_topic, {"ts_ms": now + 500, "delta_food_g": 15.0})]
+
+        ingest.ingest_device_ack(
+            db,
+            {"command_id": record.command_id, "status": "success", "message": "ok", "ts_ms": now + 600},
+        )
+        assert len([item for item in published if item[0] == weight_topic]) == 1
+
+        failed_record, ok2, _ = device_manager.execute_command(
+            db, device, "feed", {"portions": 1}, source="manual", now_ms=now + 1000
+        )
+        assert ok2 is True
+        ingest.ingest_device_ack(
+            db,
+            {"command_id": failed_record.command_id, "status": "failed", "message": "jam", "ts_ms": now + 1500},
+        )
+        assert len([item for item in published if item[0] == weight_topic]) == 1
+
+
 def test_device_command_publish_failure_records_failed_and_alert(temp_device, monkeypatch):
     now = int(time.time() * 1000)
     monkeypatch.setattr(settings, "mqtt_enabled", True)

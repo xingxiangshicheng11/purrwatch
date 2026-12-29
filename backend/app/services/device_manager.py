@@ -1,3 +1,4 @@
+import math
 import time
 import uuid
 from typing import Any, Optional
@@ -7,6 +8,22 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import Alert, ControlCommand, Device, DeviceAuthorization, DeviceLimit
 from ..ws_manager import manager
+
+FEEDER_GRAMS_PER_PORTION = 15.0
+
+
+def feed_weight_delta_g(params: Optional[dict[str, Any]] = None) -> float:
+    """Convert a feeder ``feed`` command's portions into simulated bowl grams (1 portion = 15 g)."""
+    raw = (params or {}).get("portions", 1)
+    if isinstance(raw, bool):
+        raw = 1
+    try:
+        portions = float(raw)
+    except (TypeError, ValueError):
+        portions = 1.0
+    if not math.isfinite(portions) or portions <= 0:
+        return 0.0
+    return round(portions * FEEDER_GRAMS_PER_PORTION, 1)
 
 
 def apply_device_command(
