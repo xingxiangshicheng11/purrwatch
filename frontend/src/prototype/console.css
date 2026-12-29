@@ -1544,8 +1544,10 @@ svg { display: block; }
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 2px;
+  padding: 11px 10px 11px 12px;
   border-bottom: 1px solid var(--line);
+  border-left: 3px solid transparent;
+  transition: background .14s, border-color .14s;
 }
 .al-row:hover {
   background: var(--surface-soft);
@@ -1555,27 +1557,24 @@ svg { display: block; }
   font-size: 13px;
   text-align: center;
 }
+/* 告警行标题：字号/字重/颜色与其他模块的列表行一致，只读/未读都不改字 */
 .al-row .al-title {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--ink);
 }
-/* 已读 / 未读：字重统一（不加粗区分），靠标题颜色深浅 + 行尾小圆点表示 */
-.al-row.is-read .al-title {
-  color: var(--ink-3);
+/* 未读 / 已读：字一律不动，用「左侧主题色竖条 + 整行极浅底色」表示未读 */
+.al-row.is-unread {
+  background: #F5F9FD;
+  border-left-color: var(--orange);
 }
-.al-state {
-  flex: 0 0 6px;
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  background: var(--orange);
+.al-row.is-unread:hover {
+  background: #EEF5FC;
 }
-.al-state.is-read {
+.al-row.is-read {
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 .al-row .al-detail {
   display: inline-flex;

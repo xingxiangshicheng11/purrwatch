@@ -2181,7 +2181,6 @@ renderers.alerts = () => {
         ? `<div class="al-list">${alertList.map(a => `<div class="al-row ${a.read ? 'is-read' : 'is-unread'}">
           <span class="al-dot ${toneOf(a.level)}"></span>
           <div class="al-title">${esc(a.title || '告警')}</div>
-          <span class="al-state${a.read ? ' is-read' : ''}" title="${a.read ? '已读' : '未读'}"></span>
           <button class="al-detail" data-action="event-detail" data-id="${esc(a.refId)}">详情 ${I.arrow}</button>
         </div>`).join('')}</div>`
         : `<div class="empty">没有${alertLevel === 'critical' ? '需要处理' : '需要关注'}的告警${alertFilter === 'pending' ? '（未读）' : alertFilter === 'read' ? '（已读）' : ''}</div>`}
