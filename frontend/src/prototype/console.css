@@ -60,15 +60,23 @@ svg { display: block; }
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   z-index: 30;
+  /* 整列可滚动：窗口被系统状态栏压住或缩放变大时，也能滑到底部的头像 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
+.sidebar::-webkit-scrollbar { width: 6px; }
+.sidebar::-webkit-scrollbar-thumb { background: #D8DFE8; border-radius: 3px; }
+.sidebar::-webkit-scrollbar-track { background: transparent; }
+/* 底部留出安全余量，头像不被系统任务栏/状态栏压住 */
+.sidebar-bottom { padding-bottom: 52px; }
 .brand { padding: 0 6px 34px; }
 .brand strong { font-size: 19px; font-weight: 700; letter-spacing: .06em; }
 .nav-caption { font-size: 10.5px; color: var(--ink-3); padding: 0 10px 12px; letter-spacing: .14em; }
-.nav-list { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 2px; }
-.nav-list::-webkit-scrollbar { width: 6px; }
-.nav-list::-webkit-scrollbar-thumb { background: #D8DFE8; border-radius: 3px; }
-.nav-list::-webkit-scrollbar-track { background: transparent; }
+.nav-list { display: flex; flex-direction: column; gap: 2px; }
 .nav-item {
   display: flex; align-items: center; gap: 12px;
   width: 100%; padding: 10px 10px; border-radius: 8px;
