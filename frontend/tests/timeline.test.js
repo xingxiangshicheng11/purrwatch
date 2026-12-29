@@ -103,19 +103,19 @@ test('事件区间裁剪到可用录像分段，缺失分段与缺口不叠加',
   assert.deepEqual(clipIntervalsToAvailable(intervals, [{ url: null, from: 0, to: 86400 }]), [])
 })
 
-test('重叠区间悬停按 进食 > 饮水 > 异常 取优先级最高', () => {
+test('重叠区间悬停按 异常 > 进食 > 饮水 取优先级最高', () => {
   const intervals = buildEventIntervals(
     [
-      { id: 'abn', type: '异常', startMs: DAY_START + 10 * 1000, endMs: DAY_START + 20 * 1000 },
       { id: 'drink', type: '饮水', startMs: DAY_START + 12 * 1000, endMs: DAY_START + 18 * 1000 },
-      { id: 'eat', type: '进食', startMs: DAY_START + 14 * 1000, endMs: DAY_START + 16 * 1000 }
+      { id: 'eat', type: '进食', startMs: DAY_START + 14 * 1000, endMs: DAY_START + 16 * 1000 },
+      { id: 'abn', type: '异常', startMs: DAY_START + 15 * 1000, endMs: DAY_START + 20 * 1000 }
     ],
     '2026-12-29',
     DAY_START,
     DAY_END
   )
-  assert.equal(topIntervalAt(intervals, 15)?.id, 'eat')
+  assert.equal(topIntervalAt(intervals, 15)?.id, 'abn')
+  assert.equal(topIntervalAt(intervals, 14)?.id, 'eat')
   assert.equal(topIntervalAt(intervals, 13)?.id, 'drink')
-  assert.equal(topIntervalAt(intervals, 19)?.id, 'abn')
   assert.equal(topIntervalAt(intervals, 25), null)
 })
