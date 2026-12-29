@@ -1,4 +1,4 @@
-# PurrWatch 演示脚本：一条命令拉起后台 + 三类模拟数据 + 摄像头 HLS 画面
+﻿# PurrWatch 演示脚本：一条命令拉起后台 + 三类模拟数据 + 摄像头 HLS 画面
 # 用法：
 #   pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1
 #   pwsh -ExecutionPolicy Bypass -File deploy\demo.ps1 -DemoSeconds 60 -KeepBackend
@@ -45,12 +45,11 @@ function Test-Port([int]$Port) {
 }
 
 function Find-MediaMtx {
-    # 找 mediamtx.exe：命令行 > 环境变量 > 仓库 tools/ > 本机 D:\cat\tools\ > PATH
+    # 找 mediamtx.exe：命令行 > 环境变量 > 仓库 tools/ > PATH
     $candidates = @()
     if ($MediaMtxExe) { $candidates += $MediaMtxExe }
     if ($env:MEDIAMTX_EXE) { $candidates += $env:MEDIAMTX_EXE }
     $candidates += (Join-Path $RepoRoot 'tools\mediamtx\mediamtx.exe')
-    $candidates += 'D:\cat\tools\mediamtx\mediamtx.exe'
     foreach ($path in $candidates) {
         if ($path -and (Test-Path -LiteralPath $path)) { return (Resolve-Path -LiteralPath $path).Path }
     }
@@ -74,7 +73,6 @@ function Find-Ffmpeg {
             ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory -Filter 'ffmpeg-*' -ErrorAction SilentlyContinue } |
             ForEach-Object { Join-Path $_.FullName 'bin\ffmpeg.exe' })
     }
-    $candidates += 'C:\ffmpeg\bin\ffmpeg.exe'
     foreach ($path in $candidates) {
         if ($path -and (Test-Path -LiteralPath $path)) { return (Resolve-Path -LiteralPath $path).Path }
     }

@@ -13,10 +13,10 @@
 
 ```powershell
 # 离线模式：不连 MQTT，输出 JSONL
-E:\miniconda3\envs\purrwatch\python.exe -m app.main --config configs\cam_bowls.yaml --dry-run --jsonl outputs\cam_bowls.jsonl
+python -m app.main --config configs\cam_bowls.yaml --dry-run --jsonl outputs\cam_bowls.jsonl
 
 # MQTT 模式：连接 pet/sensor 同一 Broker
-E:\miniconda3\envs\purrwatch\python.exe -m app.main --config configs\cam_bowls.yaml
+python -m app.main --config configs\cam_bowls.yaml
 ```
 
 - 默认采用行为 A：`feeding.enabled` 与 `anomalies.zone_intrusion.enabled` 为 false，进食/饮水/水盆倾倒/禁区事件由后台根据 `zone` + 重量融合生成；仅在无后台的纯视觉离线实验中显式开启

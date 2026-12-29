@@ -1,0 +1,21 @@
+# PurrWatch P1.1 user-level systemd unit template (独立新服务名，不替换 purrwatch-visual.service)
+# 安装位置: ~/.config/systemd/user/purrwatch-portable.service
+# 启用自启前必须先获得用户确认；启用命令见 docs/P1_1_PORTABLE_DEPLOYMENT.md
+# 临时替换 __REPO_ROOT__ 为树莓派上本仓库/部署目录绝对路径（部署脚本会生成正确路径）。
+[Unit]
+Description=PurrWatch Portable Pi Service (P1.1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__REPO_ROOT__
+Environment=PURRWATCH_ROOT=__REPO_ROOT__
+ExecStart=__REPO_ROOT__/deploy/portable/pi/purrwatch-ctl.sh run
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

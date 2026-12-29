@@ -1,0 +1,294 @@
+# PurrWatch P1.1 跨设备便携部署与运维指南
+
+本指南面向 Windows 部署端（Docker + 桌面 PyTorch AI）与树莓派端（既有虚拟环境 + NCNN 模型 + 摄像头/RTSP/心跳/LCD 可选），不引入 P1.3 异步 RTSP 实验改动，不修改组员 Backend/Frontend/Simulator 核心业务逻辑，保持行为 A、MQTT/ROI/称重融合契约及个体身份识别默认关闭。
+
+## 1. 系统架构与设备分工
+
+```text
+┌───────────────────────── Windows 电脑 ─────────────────────────┐
+│ 一键脚本 deploy/portable/windows/                               │
+│  ├─ Docker Compose（复用 deploy/docker-compose.yml）            │
+│  │   ├─ Mosquitto (1883)                                       │
+│  │   ├─ Backend FastAPI (8000) + SQLite(data/) + storage/       │
+│  │   ├─ Frontend Nginx (8080)                                  │
+│  │   └─ MediaMTX RTSP 8554 / HLS 8888                          │
+│  └─ 桌面 PyTorch AI（复用既有 Python 环境 + YOLO26n 权重）       │
+│       └─ app.main -> MQTT pet/ai/<camera>/tracking|zone|event   │
+└─────────────────────────────────────────────────────────────────┘
+             ▲ MQTT / RTSP 推流 / 心跳 HTTP            │ 浏览器 HLS/WS
+             │                                          ▼
+┌────────────┴──────────── 树莓派（或同网段设备） ──────┐   ┌──────────────┐
+│ deploy/portable/pi/purrwatch-ctl.sh                  │   │ 手机/电脑浏览器 │
+│   ├─ 摄像头采集 -> FFmpeg RTSP 推流（Progress 双指标） │   └──────────────┘
+│   ├─ scripts/portable/pi_worker.py（PiDetector/VideoSource/│
+│   │   FramebufferDisplay 可选/pipeline.run，行为 A）   │
+│   ├─ 摄像头心跳（后端未启动时等待/重试）                │
+│   └─ 复用 ~/purrwatch_pi_runtime/.venv + NCNN 640 模型  │
+└───────────────────────────────────────────────────────┘
+```
+
+- **Windows**：运行 Mosquitto/Backend/Frontend/MediaMTX（Docker Compose）、可选桌面 PyTorch AI、诊断与启停脚本。
+- **树莓派**：复用已验证 OV5647 采集/NCNN/ByteTrack/Python 运行时/模型；便携 launcher 只新增独立部署目录/服务名，不重装依赖、不改驱动/系统配置、不覆盖旧 launcher 与旧用户级 `purrwatch-visual.service`。
+- **模型**：桌面 PyTorch `best.pt` 与树莓派 NCNN FP16 640 目录均通过清单 SHA256 校验，权重不入库、不重复下载。
+- **LCD**：可选；有屏用 `/dev/fb0`（480×320 RGB565，先用 `cat /proc/fb` 确认），无屏用 `--display off`/`PURRWATCH_PI_DISPLAY=off`。
+
+## 2. 配置优先级与模板
+
+统一优先级（高 → 低）：
+
+1. **CLI 参数**（如 `-BackendPort`、`--rtsp-url`、`--display`）；
+2. **进程环境变量**（已有 `PURRWATCH_*`，如 `PURRWATCH_MQTT_HOST`、`PURRWATCH_API_BASE`、`PURRWATCH_AI_PYTHON`、`PURRWATCH_PI_*`）；
+3. **树莓派已有 `local.json`**（默认只读复用 `~/purrwatch-launcher/local.json` 或隔离副本 `deploy/portable/pi/local.json`；也兼容 `PURRWATCH_PI_LOCAL_JSON`）；
+4. **仓库根 `.env`**（已有本地配置，已在 `.gitignore` 忽略）；
+5. **已有 YAML 配置**（`ai-service/configs/*.yaml`、`deploy/portable/pi/pi_cam_bowls.yaml` 模板）；
+6. **模板默认值**。
+
+- 模板文件：
+  - `deploy/portable/deploy.env.example`：部署变量模板（复用现有 `PURRWATCH_*`，不新建冲突体系）
+  - `deploy/portable/pi/local.example.json`：树莓派连接参数模板（示例 IP 仅为占位，需替换）
+  - `deploy/portable/pi/pi_cam_bowls.yaml`：行为 A/身份关闭的 AI 配置模板
+  - `deploy/portable/model_manifest.json`：模型清单与真实 SHA256
+- 不要把真实 `.env`、`local.json`、密码、Token、本地 YAML、`storage/portable/` 提交 Git（已在 `.gitignore` 忽略）。
+- 服务端既有变量 `PURRWATCH_DB_PATH`、`PURRWATCH_STORAGE_DIR`、`PURRWATCH_MQTT_*`、`PURRWATCH_MEDIA_HLS_BASE`、`PURRWATCH_SECRET_KEY` 等完全沿用 `backend/app/config.py` 与 `.env.example`。
+
+## 3. Windows 首次安装
+
+在仓库根目录（脚本自动定位，也可设置 `PURRWATCH_ROOT`）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1
+# 如需要安装/验证桌面 PyTorch AI 依赖（PyTorch 较大，仅在缺少 AI 环境时使用）：
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1 -WithAI
+# 已有 AI 环境（如 Conda）时优先复用，不重复安装：
+$env:PURRWATCH_AI_PYTHON = "C:\path\to\existing\python.exe"
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1
+```
+
+`install.ps1` 行为：
+- 查找 Python（`-PythonExe` > `PURRWATCH_PYTHON` > `.venv` > PATH），优先复用已装 `backend/requirements.txt` 的环境；缺失时才创建 `.venv` 并安装；
+- 检查 Node/npm；已有 `frontend/node_modules` 时跳过 `npm ci/install`；
+- 检查 Docker Desktop、Docker Compose 与 Docker daemon 是否就绪（不强制结束其他进程）；
+- 检测/复用已有桌面 AI 环境（`-AiPython`/`PURRWATCH_AI_PYTHON`/当前环境），默认不重复安装 PyTorch，`-WithAI` 才安装 `requirements-heavy.txt`；
+- 调用 `scripts/portable_cli.py models verify` 校验模型 SHA256，缺失/不一致给出明确提示。
+
+## 4. 模型部署与校验
+
+模型清单：`deploy/portable/model_manifest.json`（真实文件计算）：
+
+| 逻辑名 | 文件 | 大小 | SHA256 |
+|---|---|---|---|
+| `desktop_yolo26n_cat_pt` | 桌面 PyTorch 权重（如 `best.pt` / `yolo26n_cat.pt`） | 5,451,909 | `86c02f106be86ed2eb5f153d257c0efa214fbe3935eda1af655da6b6e34bdf56` |
+| `pi_yolo26n_cat_ncnn_fp16_640` | `metadata.yaml` | 448 | `26479c15874ff872b652c86a0f89892ebe4359f09e8bcc9dda84085af9d08621` |
+| 同上 | `model.ncnn.param` | 26,392 | `a95fa2e5a90332645b2dcb1a7fa1b2782fe890b73a761e5cbff59e5f9ce5b3ff` |
+| 同上 | `model.ncnn.bin` | 4,897,748 | `eefa86fa54a1fd2a2b2d55983d0d0893e0729521eebd564ed1677d1a67da9f4c` |
+
+放置与复用规则（避免重复下载，不提交 Git）：
+- 通过环境变量指定：`PURRWATCH_DESKTOP_WEIGHTS`/`PURRWATCH_AI_WEIGHTS`、`PURRWATCH_PI_MODEL_DIR`/`PURRWATCH_NCNN_MODEL_DIR`；
+- 或放置到仓库/上级工作区常见候选位置（脚本自动搜索，不依赖个人绝对路径）：
+  - 桌面权重：`ai-service/weights/yolo26n_cat.pt`、`ai-service/weights/best.pt`、上级工作区 `runs/cat_detection/yolo26n_coco/weights/best.pt`、`weights/yolo26n_cat.pt` 等；
+  - Pi NCNN：`~/purrwatch_pi_runtime/models/yolo26n_cat_ncnn_fp16_640`、上级工作区 `deployment/raspberry_pi_runtime/models/...`、`deployment/raspberry_pi_lightweight_pipeline/models/...` 等。
+- 校验命令：
+
+```powershell
+python scripts\portable_cli.py models list
+python scripts\portable_cli.py models verify
+python scripts\portable_cli.py models verify --json storage\test\models.json
+```
+
+- 缺少模型/大小或 SHA256 不一致时退出码非 0，并显示期望/实际值；不会自动下载或修改模型文件。修改模型元数据会改变 SHA256，不在部署阶段改写模型。
+
+## 5. 树莓派首次配置
+
+### 5.1 只读检查（先执行，不覆盖旧程序/配置/模型/虚拟环境）
+
+```bash
+cat /proc/fb
+systemctl --user status purrwatch-visual.service --no-pager
+systemctl --user cat purrwatch-visual.service
+ls -la ~/purrwatch-launcher
+sed -n '1,260p' ~/purrwatch-launcher/purrwatch_service.py
+grep -n -E 'Progress|out_time_us|frame' ~/purrwatch-launcher/purrwatch_service.py || true
+ls -la ~/purrwatch_pi_runtime/.venv/bin/python
+find ~/purrwatch_pi_runtime ~/purrwatch_pi_lightweight_pipeline_eval -maxdepth 4 \
+  \( -name metadata.yaml -o -name model.ncnn.bin \) -print
+python3 - <<'PY'
+import json, pathlib
+p = pathlib.Path.home() / "purrwatch-launcher/local.json"
+print("local.json exists:", p.exists())
+if p.exists():
+    d = json.loads(p.read_text(encoding="utf-8"))
+    def redact(o, k=""):
+        if isinstance(o, dict):
+            return {kk: redact(v, kk) for kk, v in o.items()}
+        if isinstance(o, list):
+            return [redact(v, k) for v in o]
+        if any(s in k.lower() for s in ("pass", "token", "secret", "pwd", "key")):
+            return "***"
+        return o
+    print(json.dumps(redact(d), ensure_ascii=False, indent=2))
+PY
+```
+
+> 说明：当前开发机 SSH 到 `jizhi@10.205.254.4` 在 banner 阶段超时，无法直接读取实机最新 `~/purrwatch-launcher/purrwatch_service.py` 源码；正式将实机已验证 launcher 源码纳入项目前，需先执行上述只读命令并由人工 diff 核对。本项目提供的 `scripts/portable/pi_launcher.py`/`pi_worker.py` 是按已确认接口（`PiDetector/VideoSource/FramebufferDisplay/pipeline.run`、`local.json`、`Progress.update` 同时检查 `frame` 与 `out_time_us`）实现的便携版本，**待实机验收后再切换**，不替代旧版回滚基线。
+
+### 5.2 部署与启动（不重装依赖/不覆盖旧目录）
+
+建议将本仓库复制/解压到树莓派**独立目录**（例如 `~/purrwatch_portable_repo`，不要覆盖 `~/purrwatch_p1_scope_edge`、`~/purrwatch-launcher`、`~/purrwatch_pi_runtime`、`~/purrwatch_pi_lightweight_pipeline_eval`）。复用已有依赖与模型：
+
+```bash
+# 在独立仓库目录执行；复用 ~/purrwatch_pi_runtime/.venv 与已有 NCNN 640 模型
+./deploy/portable/pi/purrwatch-ctl.sh show-config
+./deploy/portable/pi/purrwatch-ctl.sh run      # 前台运行/调试（等价 systemd 使用方式）
+# 或后台运行（SSH 断开后继续）：
+./deploy/portable/pi/purrwatch-ctl.sh start
+./deploy/portable/pi/purrwatch-ctl.sh status
+./deploy/portable/pi/purrwatch-ctl.sh stop
+```
+
+常用覆盖方式（命令行 > 环境变量 > `~/purrwatch-launcher/local.json` > 根 `.env` > YAML）：
+- 连接参数：复用现有 `~/purrwatch-launcher/local.json`（脚本按常见字段读取 `camera_id/api_base/mqtt/rtsp/display/heartbeat`）；也可用环境变量 `PURRWATCH_API_BASE`、`PURRWATCH_MQTT_HOST/PORT/USERNAME/PASSWORD`、`PURRWATCH_PI_RTSP_URL`；
+- 运行时：`PURRWATCH_PI_RUNTIME_SRC=~/purrwatch_pi_runtime`（或含 `pi_runtime/tracker_standalone.py` 的目录）；
+- 模型：`PURRWATCH_PI_MODEL_DIR=~/purrwatch_pi_runtime/models/yolo26n_cat_ncnn_fp16_640`（或由模型清单自动定位/校验）；
+- 显示：`--display auto|on|off`（`PURRWATCH_PI_DISPLAY`），`--framebuffer /dev/fb0`（`PURRWATCH_PI_FRAMEBUFFER`）；默认 `/dev/fb0`；
+- 采集/推流命令：默认自动查找 `rpicam-vid`/`libcamera-vid` + `ffmpeg -progress pipe:1`；如实机已验证命令不同，用 `PURRWATCH_PI_CAMERA_CMD` / `PURRWATCH_PI_FFMPEG_CMD`（支持 `{rtsp_url}` 占位）或 `local.json` 的 `camera_command`/`ffmpeg_command` 覆盖；
+- 认证/心跳：`PURRWATCH_TOKEN` 或 `PURRWATCH_USERNAME`/`PURRWATCH_PASSWORD`（不写入日志）；Windows Backend 未启动时心跳循环等待并自动重试；MQTT/RTSP 客户端重连；FFmpeg/相机进程退出或 `frame`+`out_time_us` 无进度时自动重启（有退避）。
+
+### 5.3 防止新旧版本冲突
+
+`start`/`run` 会先做只读冲突检查：若用户级 `purrwatch-visual.service` 仍在运行，或检测到旧 `purrwatch-launcher/purrwatch_service.py`/`purrwatch_p1_scope_edge` 进程，将拒绝启动。新版本验收前**不替换旧 `purrwatch-visual.service`**、不修改旧目录；旧 launcher 完整保留作为回滚基线。`stop` 只按 pidfile 且验证 `/proc/<pid>/cmdline` 属于本 `pi_launcher.py` 才发送信号，不会误杀无关进程。
+
+### 5.4 开机自动启动与关闭自启（需先获得用户确认）
+
+独立**用户级**服务名 `purrwatch-portable.service`（不碰旧 `purrwatch-visual.service`、不装系统级服务）：
+
+```bash
+# 仅当确认后执行：路径替换为本仓库独立部署路径
+mkdir -p ~/.config/systemd/user
+sed "s|__REPO_ROOT__|$PWD|g" deploy/portable/pi/purrwatch-portable.service.in \
+  > ~/.config/systemd/user/purrwatch-portable.service
+systemctl --user daemon-reload
+systemctl --user start purrwatch-portable.service      # 手动启动
+systemctl --user status purrwatch-portable.service --no-pager
+# 开机自启（需要用户确认）：
+systemctl --user enable purrwatch-portable.service
+loginctl enable-linger "$USER"    # 用户未登录也保持用户级服务（系统配置变更，先确认）
+# 关闭自启与停止：
+systemctl --user disable --now purrwatch-portable.service
+```
+
+诊断脚本的 `systemd 服务状态` 检查会区分未安装（不适用）、运行中（通过）与异常（失败）；当前未在实机安装/启用。
+
+## 6. 一键启动与停止（Windows）
+
+```powershell
+# 启动：复用团队 deploy/docker-compose.yml，使用独立项目名/容器前缀，不删除数据
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start.ps1
+# 自定义 IP/端口（示例避开本机已占用 8000 的情况）：
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start.ps1 `
+  -ProjectName purrwatch-portable -ContainerPrefix purrwatch-portable `
+  -HostAddress 127.0.0.1 -MqttPort 18883 -BackendPort 18000 -FrontendPort 18080 -RtspPort 18554 -HlsPort 18888
+# 停止：只停止本项目容器与便携启动的桌面 AI，不执行 down -v，不删除容器/数据卷/data/storage
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\stop.ps1
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\stop.ps1 -StopAIOnly
+# 状态查询 / 一键诊断
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\status.ps1
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -JsonPath storage\test\diag.json
+```
+
+- 启动前检查 Docker Desktop/Compose/daemon；端口占用时给出占用服务/端口/处理建议并退出，不强制结束其他程序；只操作独立 Compose 项目与容器前缀，不影响其他 Docker 项目。
+- 远端 IP 配置：`-HostAddress`、`-PublicHost` 或根 `.env` 的 `PURRWATCH_HOST`/`PURRWATCH_PUBLIC_HOST`；`PURRWATCH_MEDIA_HLS_BASE` 为浏览器访问 HLS 的基址。
+- 桌面 PyTorch AI 单独启动/停止：
+
+```powershell
+# 复用已有 AI Python 环境（不设置时自动探测含 torch/ultralytics/cv2 的环境）
+$env:PURRWATCH_AI_PYTHON = "C:\path\to\ai\python.exe"
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start-ai.ps1 `
+  -Source "rtsp://127.0.0.1:8554/cam_bowls" -Device cpu
+# 离线 dry-run（不连 MQTT，输出 JSONL）：
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start-ai.ps1 `
+  -Source "path\to\video.mp4" -Device cpu -DryRun -MaxFrames 100 -Jsonl storage\test\ai.jsonl -Foreground
+```
+
+`start-ai.ps1` 通过 `scripts/portable_cli.py ai-config` 从现有模板/本地 YAML 生成 `storage/portable/windows/ai_config.yaml`（不修改模板、本地运行文件不入库），写入校验通过的模型绝对路径，保留行为 A/身份关闭配置；日志和 pidfile 写入 `storage/portable/windows/`。
+
+## 7. 一键诊断（Windows 与树莓派）
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -JsonPath storage\test\windows_diag.json
+# 树莓派（含 API 查询时设置 PURRWATCH_TOKEN 或账号/密码环境变量；不打印凭据）
+./deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http://<windows-ip>:8000 --json storage/test/pi_diag.json
+```
+
+诊断项包括：Python 版本/依赖、模型文件与 SHA256、YAML/local.json 配置有效性（行为 A/身份关闭检查）、IP 解析/网络连接、MQTT Broker（真实 MQTT CONNECT/CONNACK）、RTSP 服务（真实 RTSP OPTIONS）、HLS 播放列表、Backend `/health`、Frontend、端口监听、摄像头/AI/心跳（登录态 API，未提供 Token 时标为不适用）、systemd 用户服务、LCD（无屏/无 `/proc/fb` 标为不适用）、树莓派温度/内存/`vcgencmd get_throttled`。每项输出 `通过/警告/失败/不适用`，不会仅凭进程存在判定服务正常；输出前统一脱敏 URL 凭据、密码、Token。
+
+## 8. 更换组员电脑时的配置流程
+
+1. 克隆/检出本分支到任意路径；脚本自动通过 `PURRWATCH_ROOT` 或向上查找 `deploy/docker-compose.yml`+`backend/requirements.txt` 定位项目根目录，无需修改写死路径。
+2. 运行 `install.ps1` 检查并复用已有 Python/`.venv`/Node/Docker/AI 环境；
+3. 通过以下任一方式复用已有配置（按优先级）：
+   - 复制模板：`Copy-Item deploy\portable\deploy.env.example .env` 并填写机器相关 IP/端口/模型/AI Python 路径（`.env` 不入库）；或
+   - 命令行参数覆盖端口/IP；或
+   - 已有 YAML 配置：`PURRWATCH_AI_CONFIG=ai-service/configs/<本地配置>.yaml`（或 `start-ai.ps1 -BaseConfig ...`）；
+   - 树莓派侧复用现有 `~/purrwatch-launcher/local.json`（或复制/修改 `deploy/portable/pi/local.example.json` 为未跟踪的 `deploy/portable/pi/local.json`）。
+4. 模型优先复用已有文件：用环境变量指向原路径或放到清单候选位置；运行 `python scripts\portable_cli.py models verify` 确认 SHA256。
+5. 运行 `diagnose.ps1`/`purrwatch-ctl.sh diagnose` 根据通过/警告/失败/不适用逐项排查；确认端口冲突后调整 `-MqttPort` 等参数（不要杀无关进程）。
+6. 若从旧机器复制数据，只复制未入库的本地配置（`.env`、`local.json`、本地 YAML）与 `data/`/`storage/`（注意这是运行数据，按需迁移），不要复制 `.venv`/`node_modules`；新机器重新用 `install.ps1` 复用/安装依赖。
+
+## 9. 有 LCD 与无 LCD 运行方式
+
+- **有 LCD（实机 480×320 RGB565，确认 `/proc/fb` 为 fb0）**：
+  `./deploy/portable/pi/purrwatch-ctl.sh run --display on --framebuffer /dev/fb0`
+  或环境变量 `PURRWATCH_PI_DISPLAY=on PURRWATCH_PI_FRAMEBUFFER=/dev/fb0`；诊断检查设备存在与尺寸色深，显示失败返回明确错误。
+- **无 LCD（无屏模式）**：`--display off` 或 `PURRWATCH_PI_DISPLAY=off`，worker 不打开 framebuffer，其余采集/推流/AI/MQTT/心跳正常运行。
+- **自动模式（默认 `auto`）**：`/dev/fb0` 存在且当前用户可写时启用显示，否则记录警告并使用无屏模式；不修改 LCD 驱动或系统配置。
+
+## 10. 常见故障排查
+
+| 现象 | 排查/处理 |
+|---|---|
+| PowerShell 执行脚本被禁止 | 使用 `powershell -ExecutionPolicy Bypass -File ...`；脚本为 UTF-8 BOM，兼容 Windows PowerShell 5.1 |
+| Docker daemon 未就绪 | 启动 Docker Desktop，等待就绪后重试；脚本不会强制结束其他进程 |
+| 端口被占用 | `diagnose.ps1`/`start.ps1` 会列出占用端口；修改 `-MqttPort/-BackendPort/-FrontendPort/-RtspPort/-HlsPort` 或 `.env`，不要杀无关进程 |
+| 模型缺失/SHA256 不一致 | 设置 `PURRWATCH_DESKTOP_WEIGHTS`/`PURRWATCH_PI_MODEL_DIR` 指向真实模型，或放到候选目录；`models verify` 查看期望/实际 SHA256 |
+| 桌面 AI 找不到 torch/ultralytics | 复用已有 Conda/venv 并设置 `PURRWATCH_AI_PYTHON`，或 `install.ps1 -WithAI`；`diagnose.ps1` 查看桌面 AI 依赖项 |
+| Frontend 401/500/无法访问 | 检查 `http://<host>:<FrontendPort>/` 与 Backend `/health`；检查 CORS/HLS 基址环境变量 |
+| HLS 404/无画面 | MediaMTX 正常但暂无推流：启动树莓派摄像头/FFmpeg 推流或使用测试流；检查 `PURRWATCH_MEDIA_HLS_BASE`/HLS 端口 |
+| MQTT 连接失败 | 检查 Mosquitto 容器/端口、`PURRWATCH_MQTT_HOST/PORT/USERNAME/PASSWORD`；诊断使用真实 MQTT CONNECT 校验 |
+| 树莓派摄像头/推流失败 | 查看 `storage/portable/pi/logs/camera.log` 与 `ffmpeg.log`；确认 `rpicam-vid`/`libcamera-vid`、RTSP URL、本地 `local.json`；可通过 `PURRWATCH_PI_CAMERA_CMD`/`PURRWATCH_PI_FFMPEG_CMD` 复用已验证命令 |
+| 树莓派无进度/频繁重启 | 健康检查同时看 `frame` 与 `out_time_us`；检查 FFmpeg 日志、网络、摄像头和 `PURRWATCH_PI_PROGRESS_TIMEOUT`；保留已验证的 Progress 修复 |
+| 心跳离线/后端未启动 | 心跳线程会在 Windows Backend 不可用时等待并自动重试；确认 `api_base`、账号或 `PURRWATCH_TOKEN`、`camera_id` 与后台一致（Token/密码不打印） |
+| 旧版与新版本冲突 | 启动时冲突检查拒绝同时运行；先停止旧用户级 `purrwatch-visual.service`/旧 launcher，再启动便携版；验收前保留旧版 |
+| LCD 无显示/花屏 | `cat /proc/fb` 确认 fb0；检查 `/sys/class/graphics/fb0/virtual_size` 与 `bits_per_pixel`；无屏环境使用 `--display off` |
+| 树莓派温度/内存/降频 | `diagnose` 查看温度/内存/`vcgencmd get_throttled`；检查散热与电源适配器 |
+| PowerShell 中文乱码 | `_common.ps1` 已设置控制台 UTF-8 与 `PYTHONIOENCODING`；如仍乱码可在终端执行 `chcp 65001` |
+| 旧 `~/.purrwatch` 配置修改 | 便携启动只写 `storage/portable/`（已忽略），不改模板 YAML、不改旧 launcher/旧 local.json；确认 `.gitignore` 生效 |
+
+## 11. 安全说明与回滚方法
+
+### 11.1 安全
+
+- 密码、Token、MQTT 凭据、本地 `.env`、`local.json`、本地 YAML、模型权重、视频、数据库与 `storage/portable/` 均不入库；模板只含占位/示例值。
+- 诊断与日志统一脱敏 URL 中用户名/密码、`password/token/secret/Bearer`；本地运行时 YAML 含连接凭据时权限设为 600（POSIX）并位于已忽略的 `storage/portable/`。
+- 不改动组员 Backend/Frontend/Simulator 核心逻辑、不修改 MQTT/ROI/称重融合/身份契约、不修改摄像头/LCD 驱动/系统配置；不修改云端/远端分支。
+- 新树莓派便携服务使用独立名称 `purrwatch-portable.service` 与独立冲突检查；不覆盖旧 `~/purrwatch-launcher`、`~/purrwatch_p1_scope_edge`、`~/purrwatch_pi_runtime`、模型和旧用户级服务。
+
+### 11.2 回滚
+
+- **Windows**：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File deploy\portable\windows\stop.ps1       # 停止容器（保留容器与 data/storage）
+  powershell -ExecutionPolicy Bypass -File deploy\portable\windows\stop.ps1 -StopAIOnly
+  # 删除便携测试容器（仅指定项目，不加 -v 不删数据卷；非必须）：
+  docker compose -p purrwatch-portable -f deploy/docker-compose.yml down
+  ```
+  停止/回滚不会删除 `data/`、`storage/`、已有数据库或其他 Docker 项目；本地生成的 `storage/portable/` 可按需手动保留/清理，模板配置未被修改。
+- **树莓派**：
+  ```bash
+  ./deploy/portable/pi/purrwatch-ctl.sh stop
+  systemctl --user disable --now purrwatch-portable.service 2>/dev/null || true
+  # 旧版本保持原样，直接用原有方式启动/确认：
+  systemctl --user start purrwatch-visual.service 2>/dev/null || ~/purrwatch-launcher/start_purrwatch.sh
+  ```
+  便携版运行在独立目录/独立服务名；回滚只需停止便携服务并恢复旧版启动，不删除旧文件、不覆盖旧配置/模型/虚拟环境。若使用了独立仓库副本，可整体停用/移走该目录（保留证据）。
+- **Git**：本分支改动未 push；如需放弃开发可在本地移除分支/worktree（需用户确认），不影响 P1.2/P1.3/原始 `purrwatch` 工作区。

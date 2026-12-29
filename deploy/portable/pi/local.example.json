@@ -1,0 +1,20 @@
+{
+  "camera_id": "cam_bowls",
+  "api_base": "http://192.168.1.10:8000",
+  "mqtt": {
+    "host": "192.168.1.10",
+    "port": 1883,
+    "username": "",
+    "password": ""
+  },
+  "rtsp": {
+    "publish_url": "rtsp://192.168.1.10:8554/cam_bowls"
+  },
+  "display": {
+    "mode": "auto",
+    "device": "/dev/fb0"
+  },
+  "heartbeat": {
+    "interval": 10
+  }
+}

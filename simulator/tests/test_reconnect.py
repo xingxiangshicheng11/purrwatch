@@ -11,6 +11,7 @@
 """
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -26,7 +27,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sensor_sim
 
 BROKER_PORT = 18841
-MOSQUITTO_EXE = os.environ.get("PURRWATCH_MOSQUITTO_EXE", r"D:\Mosquitto\mosquitto.exe")
+MOSQUITTO_EXE = (
+    os.environ.get("PURRWATCH_MOSQUITTO_EXE")
+    or shutil.which("mosquitto")
+    or shutil.which("mosquitto.exe")
+    or "mosquitto"
+)
 
 
 def _port_free(port: int) -> bool:

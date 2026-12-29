@@ -23,7 +23,7 @@
 把上面 8 个文件复制到本目录即可（大小写、扩展名保持 mp4）：
 
 ```powershell
-Copy-Item D:\<素材目录>\*.mp4 D:\cat\frontend\public\media\
+Copy-Item <素材目录>\*.mp4 frontend\public\media\
 ```
 
 放好之后不用改代码，`npm run dev` 下回放页会自动用 `/media/<文件名>` 播放；

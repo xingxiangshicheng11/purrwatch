@@ -24,7 +24,7 @@ winget install --id Gyan.FFmpeg -e --silent
 `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg_*\ffmpeg-*\bin\` 找。也可以显式指定：
 
 ```powershell
-python scripts\media_pipeline.py --ffmpeg "C:\Users\er202\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffmpeg.exe" list
+python scripts\media_pipeline.py --ffmpeg "<ffmpeg.exe 完整路径>" list
 ```
 
 验证：
@@ -55,7 +55,7 @@ python scripts\media_pipeline.py record --source storage\test\pattern.mp4 --came
 python scripts\media_pipeline.py record --source storage\test\pattern.mp4 --camera-id cam_bowls --segment 30 --duration 120 --realtime
 
 # 真摄像头（RTSP）：录到 Ctrl+C 为止，每 60 秒一段
-python scripts\media_pipeline.py record --source rtsp://192.168.1.20:554/stream1 --camera-id cam_living --segment 60
+python scripts\media_pipeline.py record --source rtsp://<摄像头IP>:554/stream1 --camera-id cam_living --segment 60
 ```
 
 参数：
@@ -153,7 +153,7 @@ python scripts\media_pipeline.py cleanup --days 7 --apply    # 真删
 真跑起来建议挂计划任务（每小时一次）：
 
 ```powershell
-schtasks /create /tn "PurrWatch-录像清理" /tr "python D:\cat\purrwatch\scripts\media_pipeline.py cleanup --days 7 --apply" /sc hourly
+schtasks /create /tn "PurrWatch-录像清理" /tr "python scripts\media_pipeline.py cleanup --days 7 --apply" /sc hourly
 ```
 
 > 这条命令本机**没实测**过（涉及改系统计划任务），要用请自己确认后再执行。
