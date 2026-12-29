@@ -2769,6 +2769,10 @@ renderers.env = () => {
   </div>`;
 };
 
+function deviceActLabel(d) {
+  return d.kind === 'pet_feeder' && state.limits[d.id] ? `手动出粮 ${state.limits[d.id].per} g` : d.action;
+}
+
 function deviceRowHtml(d) {
   return `<div class="device-row ${d.online ? '' : 'off'}" data-device-id="${esc(d.id)}">
     <span class="device-ico">${d.icon}</span>
@@ -2781,7 +2785,7 @@ function deviceRowHtml(d) {
       <span data-device-meta>${d.meta}</span>
     </div>
     ${state.limits[d.id] ? `<button class="link-btn" data-action="limits" data-id="${d.id}">操作限制</button>` : ''}
-    <button class="btn btn-soft btn-sm" data-action="device-act" data-id="${d.id}" ${(!d.authorized || !d.online) ? 'style="color:var(--ink-3)"' : ''}>${d.action}</button>
+    <button class="btn btn-soft btn-sm" data-action="device-act" data-id="${d.id}" ${(!d.authorized || !d.online) ? 'style="color:var(--ink-3)"' : ''}>${deviceActLabel(d)}</button>
     <button class="switch ${d.authorized ? 'on' : ''}" data-action="auth-toggle" data-id="${d.id}" aria-label="授权 ${d.name}"></button>
     <button class="del-device" data-action="del-device" data-id="${d.id}" aria-label="移除 ${d.name}" title="移除设备">✕</button>
   </div>`;
@@ -2810,7 +2814,7 @@ function patchDeviceRow(d) {
   if (meta) meta.textContent = d.meta;
   const act = row.querySelector('[data-action="device-act"]');
   if (act) {
-    act.textContent = d.action;
+    act.textContent = deviceActLabel(d);
     act.style.color = (!d.authorized || !d.online) ? 'var(--ink-3)' : '';
   }
   const sw = row.querySelector('[data-action="auth-toggle"]');
@@ -3013,6 +3017,9 @@ const EV_LABEL = {
   abnormal_activity: '异常剧烈活动',
   cat_conflict: '疑似猫冲突'
 };
+const FEEDER_GRAMS_PER_PORTION = 15;
+const feedGrams = portions => Math.round(Number(portions || 0) * FEEDER_GRAMS_PER_PORTION * 10) / 10;
+const gramsToPortions = grams => Number(grams) / FEEDER_GRAMS_PER_PORTION;
 const DEV_UI = {
   pet_feeder: { icon: '🍚', action: '手动出粮 15 g' },
   water_fountain: { icon: '💧', action: '切换流动模式' },
@@ -3193,7 +3200,7 @@ function mapDevice(d) {
   const kv = [];
   if (st.power) kv.push('电源' + (st.power === 'on' ? '开' : '关'));
   if (st.target_temp_c !== undefined && st.target_temp_c !== null) kv.push('目标 ' + st.target_temp_c + ' °C');
-  if (st.last_feed_portions !== undefined && st.last_feed_portions !== null) kv.push('上次出粮 ' + st.last_feed_portions + ' 份');
+  if (st.last_feed_portions !== undefined && st.last_feed_portions !== null) kv.push('上次出粮 ' + feedGrams(st.last_feed_portions) + ' g');
   const isPetDevice = d.device_type === 'pet_feeder' || d.device_type === 'water_fountain';
   const on = st.power === 'on';
   return {
@@ -3228,7 +3235,10 @@ function buildCommands(cmdLists) {
   cmdLists.forEach(arr => (arr || []).forEach(c => {
     const dev = state.devices.find(d => d.id === c.device_id);
     const p = tsParts(c.issued_ts_ms);
-    const portions = c.params && c.params.portions ? ` ${c.params.portions} 份` : '';
+    const rawPortions = c.params ? Number(c.params.portions) : NaN;
+    const portions = c.command === 'feed' && Number.isFinite(rawPortions) && rawPortions > 0
+      ? ` ${feedGrams(rawPortions)} g`
+      : (c.params && c.params.portions ? ` ${c.params.portions} 份` : '');
     const msg = c.message || '';
     let note = msg;
     if (/command applied/i.test(msg)) {
@@ -3279,9 +3289,11 @@ async function loadLimits() {
       const out = await apiGet('/api/devices/' + d.id + '/limits');
       const isFeeder = d.kind === 'pet_feeder';
       const prev = state.limits[d.id] || {};
+      const rawLimit = out.single_feed_limit != null ? out.single_feed_limit : null;
+      const fallbackPer = prev.per != null ? prev.per : (isFeeder ? 15 : 100);
       state.limits[d.id] = {
         daily: out.daily_operation_limit != null ? out.daily_operation_limit : (prev.daily != null ? prev.daily : 3),
-        per: out.single_feed_limit != null ? out.single_feed_limit : (prev.per != null ? prev.per : (isFeeder ? 15 : 100)),
+        per: rawLimit != null ? (isFeeder ? feedGrams(rawLimit) : rawLimit) : fallbackPer,
         used: out.used_today ?? prev.used ?? 0,
         unit: isFeeder ? 'g' : 'mL',
         opts: isFeeder ? [5, 10, 15] : [50, 100, 150]
@@ -4504,7 +4516,12 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     const short = d.name.replace('智能', '');
     const L = state.limits[d.id];
     let command = d.on ? 'turn_off' : 'turn_on', params = {}, action = d.on ? '关闭' : d.action;
-    if (d.kind === 'pet_feeder') { command = 'feed'; params = { portions: L ? L.per : 15 }; action = `出粮 ${L ? L.per : 15} g`; }
+    if (d.kind === 'pet_feeder') {
+      const grams = L ? L.per : 15;
+      command = 'feed';
+      params = { portions: gramsToPortions(grams) };
+      action = `出粮 ${grams} g`;
+    }
     else if (d.kind === 'water_fountain') { command = 'dispense_water'; params = { amount_ml: L ? L.per : 100 }; action = `出水 ${L ? L.per : 100} mL`; }
     else if (!d.on && d.kind === 'ac') { params = { target_temp_c: 26 }; }
     setControlBusy(el, true, '处理中…');
@@ -4537,7 +4554,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     try {
       const out = await apiSend('PATCH', '/api/devices/' + d.id + '/limits', {
         daily_operation_limit: Number.isNaN(daily) ? null : daily,
-        single_feed_limit: Number.isNaN(per) ? null : per
+        single_feed_limit: Number.isNaN(per) ? null : (d.kind === 'pet_feeder' ? gramsToPortions(per) : per)
       });
       if (!Number.isNaN(daily)) L.daily = out.daily_operation_limit ?? daily;
       if (!Number.isNaN(per)) L.per = per;

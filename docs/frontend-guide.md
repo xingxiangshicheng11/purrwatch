@@ -30,7 +30,7 @@
 | 事件与告警 | `/api/alerts`、`/api/alerts/{id}/read`、`GET/PATCH /api/settings`、`GET/PUT /api/settings/roi` | 按“需要处理/需要关注”和全部/未读/已读查看告警，单条或全部标为已读并写回后端；配置环境/盆重阈值、设备离线判定、录像保留、烟雾阈值；配置当前摄像头食盆区/水盆区/禁区 ROI：在 4:3 预览图上直接拖动框体移动、拖拽 8 个手柄拉伸/缩放（不再显示 x/y/w/h 数值输入，预览下方只读显示当前框百分比），保存时转为 0–1 归一化坐标并推送 `pet/ai/{camera}/config/roi`；多摄像头历史账号可在 ROI 卡片切换摄像头 |
 | 猫档案 | `/api/cats`、`POST/PATCH/DELETE /api/cats`、`POST/GET/DELETE /api/cats/{id}/reference-images/...` | 新增/编辑/删除猫档案；一次上传多张参考图到后端 `storage/reference_images/{cat_id}/`，显示缩略图并可在缩略图右上角删除；参考图仅用于档案展示与后续扩展，第一版不做个体身份识别 |
 | 环境与盆重 | `/api/sensor-nodes`、`/api/telemetry/latest?node_id=`、`/api/telemetry/series?node_id=&hours=` | 查看温度/湿度/光照、食盆/水盆模拟称重、烟感原始 mV 等 KPI 与曲线；右上角「传感器管理」可添加/编辑 `env-* / pir-* / smoke-*` 前缀节点（如 `env-02`），节点列表与历史下拉动态更新；遥测/节点状态通过 WebSocket 实时更新，WS 断开自动退回 HTTP 轮询；模拟称重标注 `SIMULATED` |
-| 设备与授权 | `/api/devices`、`PATCH /api/devices/{id}/authorization`、`POST /api/devices/{id}/commands`、`/api/auto-rules` | 添加/移除设备；逐设备授权/取消授权；手动控制（未授权/离线会被拦截，超限返回原因）；查看指令记录；配置出粮器/饮水机操作限制；自动规则新增/编辑/删除/启用/停用 |
+| 设备与授权 | `/api/devices`、`PATCH /api/devices/{id}/authorization`、`POST /api/devices/{id}/commands`、`/api/auto-rules` | 添加/移除设备；逐设备授权/取消授权；手动控制（未授权/离线会被拦截，超限返回原因）；查看指令记录；配置出粮器/饮水机操作限制（出粮量按 5/10/15 g 选择，内部按 1 份=15 g 换算）；自动规则新增/编辑/删除/启用/停用。手动出粮成功回执后，模拟食盆重量会增加对应克数（如 15 g） |
 
 ## 3. 接入说明与边界
 

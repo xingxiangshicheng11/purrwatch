@@ -82,6 +82,7 @@ def topics_for(topic_prefix: str, node_id: str) -> dict:
         "telemetry": f"{base}/telemetry",
         "status": f"{base}/status",
         "sampling_cmd": f"{base}/cmd/sampling",
+        "weight_cmd": f"{base}/cmd/weight",
     }
 
 
@@ -116,6 +117,34 @@ def parse_sampling_command(raw: str | bytes, max_duration_s: float = MAX_FOCUS_D
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("duration_s must be a positive finite number")
     return "focus", min(duration, max_duration_s)
+
+
+def parse_weight_command(raw: str | bytes) -> tuple[float, float]:
+    """Parse a simulated bowl weight delta command; return (food_delta_g, water_delta_g)."""
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("payload is not valid UTF-8") from exc
+    try:
+        data = json.loads(raw)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("payload is not valid JSON") from exc
+    if not isinstance(data, dict):
+        raise ValueError("payload must be a JSON object")
+    deltas: list[float] = []
+    for key in ("delta_food_g", "delta_water_g"):
+        value = data.get(key, 0.0)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{key} must be a non-negative number")
+        number = float(value)
+        if not math.isfinite(number) or number < 0:
+            raise ValueError(f"{key} must be a non-negative number")
+        deltas.append(number)
+    food_delta, water_delta = deltas
+    if food_delta == 0.0 and water_delta == 0.0:
+        raise ValueError("weight delta must be positive")
+    return food_delta, water_delta
 
 
 @dataclass(frozen=True)
@@ -198,6 +227,12 @@ class TelemetryState:
         self.water_g = max(0.0, self.water_g - self.water_rate_g_per_s * dt)
         self.temp_c += self.temp_rate_c_per_s * dt
         self.humidity = min(100.0, self.humidity + self.humidity_rate_per_s * dt)
+
+    def apply_delta(self, food_delta_g: float = 0.0, water_delta_g: float = 0.0) -> None:
+        if food_delta_g:
+            self.food_g = max(0.0, self.food_g + food_delta_g)
+        if water_delta_g:
+            self.water_g = max(0.0, self.water_g + water_delta_g)
 
 
 def run_dry(
@@ -308,6 +343,9 @@ def run_mqtt(
     connected = threading.Event()
     stopped = threading.Event()
     connect_errors: list[str] = []
+    delta_lock = threading.Lock()
+    pending_food_delta = 0.0
+    pending_water_delta = 0.0
 
     client = mqtt.Client(
         mqtt.CallbackAPIVersion.VERSION2,
@@ -334,7 +372,9 @@ def run_mqtt(
             retain=True,
         )
         client.subscribe(topics["sampling_cmd"], qos=1)
+        client.subscribe(topics["weight_cmd"], qos=1)
         _log(node_id, f"connected to {host}:{port}; online; subscribed {topics['sampling_cmd']}")
+        _log(node_id, f"subscribed {topics['weight_cmd']}")
 
     def on_disconnect(client, userdata, disconnect_flags, reason_code, properties):
         connected.clear()
@@ -342,6 +382,20 @@ def run_mqtt(
             _log(node_id, f"disconnected ({reason_code}); reconnecting")
 
     def on_message(client, userdata, message):
+        nonlocal pending_food_delta, pending_water_delta
+        if message.topic == topics["weight_cmd"]:
+            try:
+                food_delta, water_delta = parse_weight_command(message.payload)
+            except ValueError as exc:
+                _log(node_id, f"ignored weight command: {exc}")
+                return
+            with delta_lock:
+                pending_food_delta += food_delta
+                pending_water_delta += water_delta
+            _log(node_id, f"weight command: food +{food_delta:.1f} g, water +{water_delta:.1f} g")
+            return
+        if message.topic != topics["sampling_cmd"]:
+            return
         try:
             command = json.loads(message.payload.decode("utf-8"))
             mode, duration_s = parse_sampling_command(message.payload, max_focus_duration_s)
@@ -418,6 +472,12 @@ def run_mqtt(
             if now >= next_telemetry:
                 if connected.is_set():
                     dt = 0.0 if last_publish is None else min(now - last_publish, 5.0)
+                    with delta_lock:
+                        food_delta = pending_food_delta
+                        water_delta = pending_water_delta
+                        pending_food_delta = 0.0
+                        pending_water_delta = 0.0
+                    state.apply_delta(food_delta, water_delta)
                     state.advance(dt)
                     payload = build_payload(
                         node_id,

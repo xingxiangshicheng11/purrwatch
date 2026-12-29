@@ -231,7 +231,7 @@
 | POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；MQTT 启用时发布控制指令并先返回 `pending`，收到回执后更新为 `success`/`failed`；MQTT 未启用时保持演示模式立即成功 |
 | GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录、执行回执与失败信息 |
 | GET | `/api/devices/{device_id}/limits` | 查询设备操作限制及今日已执行次数 `used_today`（按北京时间当天统计 `pending` 和 `success` 指令） |
-| PATCH | `/api/devices/{device_id}/limits` | 设置现有智能宠物设备操作限制，body 示例：`{"daily_operation_limit": 5, "single_feed_limit": 1}`；返回包含 `used_today`；超限指令拒绝并返回失败原因 |
+| PATCH | `/api/devices/{device_id}/limits` | 设置现有智能宠物设备操作限制，body 示例：`{"daily_operation_limit": 5, "single_feed_limit": 1}`；返回包含 `used_today`；超限指令拒绝并返回失败原因。`pet_feeder` 的 `single_feed_limit` 单位为份（1 份 = 15 g，前端按克展示并换算），`water_fountain` 单位为 mL |
 | GET | `/api/auto-rules` | 自动控制规则列表 |
 | POST | `/api/auto-rules` | 新增自动控制规则 |
 | PATCH | `/api/auto-rules/{rule_id}` | 修改规则条件或启用/停用规则 |
@@ -263,6 +263,8 @@
 - 删除设备时级联删除 `device_authorizations`、`device_limits`、`auto_rules`、`control_commands` 中关联记录，返回 204。
 
 自动控制执行约定：系统默认不自动控制设备；只有设备已获得自动控制授权且规则启用时才执行规则；取消授权后立即停止自动控制。现有智能出粮器/饮水机等设备的指令执行前必须校验操作限制（每日操作次数、单次出粮量/出水量等），超限拒绝并记录失败原因。
+
+出粮模拟约定：`pet_feeder` 的 `feed` 指令使用 `params.portions`（份，1 份 = 15 g；默认 1 份）。MQTT 启用时设备返回 `ack status=success` 后，后台向称重模拟节点发布 `pet/sensor/{PURRWATCH_SENSOR_NODE_ID}/cmd/weight`（`{"delta_food_g": portions × 15}`，默认节点 `bowls-01`），模拟盆中重量在下一次遥测中增加对应克数；失败、超时或重复回执不增加重量。
 
 自动规则防重复触发约定：同一规则默认冷却时间为 60 秒（可在规则 `condition` 中用 `cooldown_s` 覆盖），冷却期内不重复下发指令；同一设备存在 `pending` 指令时跳过自动触发，避免温度持续超限时每秒重复控制；规则条件或描述变更后会重新计时。
 

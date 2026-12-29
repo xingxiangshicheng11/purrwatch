@@ -88,7 +88,39 @@ def test_topics_for_contract():
         "telemetry": "pet/sensor/bowls-01/telemetry",
         "status": "pet/sensor/bowls-01/status",
         "sampling_cmd": "pet/sensor/bowls-01/cmd/sampling",
+        "weight_cmd": "pet/sensor/bowls-01/cmd/weight",
     }
+
+
+def test_parse_weight_command():
+    assert sim.parse_weight_command('{"delta_food_g":15}') == (15.0, 0.0)
+    assert sim.parse_weight_command(b'{"delta_food_g":5,"delta_water_g":10}') == (5.0, 10.0)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not json",
+        "[]",
+        '{"delta_food_g":-1}',
+        '{"delta_food_g":true}',
+        '{"delta_food_g":"15"}',
+        '{"delta_food_g":0}',
+        b"\xff\xfe",
+    ],
+)
+def test_parse_weight_command_rejects_invalid(raw):
+    with pytest.raises(ValueError):
+        sim.parse_weight_command(raw)
+
+
+def test_telemetry_apply_weight_delta():
+    state = sim.TelemetryState(food_g=80.0, water_g=1250.0)
+    state.apply_delta(food_delta_g=15.0)
+    assert state.food_g == 95.0
+    assert state.water_g == 1250.0
+    state.apply_delta(food_delta_g=-100.0)
+    assert state.food_g == 0.0
 
 
 def test_parse_focus_command_and_clamp():

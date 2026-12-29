@@ -105,7 +105,9 @@ def test_parse_command_rejects_bad_payload(raw, reason):
 
 
 def test_ack_status_and_message():
-    assert vd._ack_for("pet_feeder", "feed", {"portions": 1}, False, "")[0] == "success"
+    status, message = vd._ack_for("pet_feeder", "feed", {"portions": 1}, False, "")
+    assert status == "success"
+    assert "15 g" in message
     assert vd._ack_for("ac", "turn_on", {}, True, "")[0] == "failed"
     assert vd._ack_for("ac", "turn_on", {}, False, "turn_on") == ("failed", "simulated failure for turn_on")
     assert vd._ack_for("ac", "turn_off", {}, False, "")[0] == "success"
