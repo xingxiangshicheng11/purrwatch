@@ -20,7 +20,6 @@ export const consoleShell = `
           <span class="side-user-name" id="sideUserName">demo</span>
         </button>
       </div>
-      <div class="sidebar-resizer" id="sidebarResizer" title="拖动调整侧栏宽度（双击恢复默认）"></div>
     </aside>
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
@@ -33,7 +32,6 @@ export const consoleShell = `
           <h1 id="pageTitle">首页</h1>
         </div>
         <div class="topbar-right">
-          <span class="chip" id="pwModeBadge">REAL · 真实数据</span>
           <button class="icon-btn bell-btn" id="bellBtn" aria-label="事件告警">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
             <i class="badge" id="bellBadge">0</i>

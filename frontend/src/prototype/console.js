@@ -283,11 +283,11 @@ const SCENES = {
 
 const NAV = [
   { id: 'home', label: '首页', icon: 'home', title: '首页' },
-  { id: 'live', label: '监控', icon: 'live', title: '监控' },
-  { id: 'alerts', label: '事件与告警', icon: 'alert', title: '事件与告警' },
-  { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' },
   { id: 'env', label: '环境与盆重', icon: 'env', title: '环境与盆重' },
-  { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' }
+  { id: 'live', label: '监控与回放', icon: 'live', title: '监控与回放' },
+  { id: 'alerts', label: '告警', icon: 'alert', title: '告警' },
+  { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' },
+  { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' }
 ];
 
 /* 事件：字段对齐 api.md —— type / cat_id / identity / confidence / weight_change_g
@@ -306,10 +306,10 @@ const ENV_METRICS = {
     good: '阈值 18–30 °C', data: [] },
   humi: { name: '客厅湿度', unit: '%', color: '#4E86C4', band: [30, 70], min: 20, max: 85,
     good: '阈值 30–70 %', data: [] },
-  food: { name: '食盆重量（模拟）', unit: 'g', color: '#2AA37E', band: [80, 260], min: 0, max: 260,
-    good: '模拟称重 · 低粮阈值 80 g', data: [] },
-  water:{ name: '水盆重量（模拟）', unit: 'g', color: '#D89B32', band: [150, 1400], min: 1000, max: 1400,
-    good: '模拟称重 · 低水阈值 150 g', data: [] },
+  food: { name: '食盆重量', unit: 'g', color: '#2AA37E', band: [80, 260], min: 0, max: 260,
+    good: '低粮阈值 80 g', data: [] },
+  water:{ name: '水盆重量', unit: 'g', color: '#D89B32', band: [150, 1400], min: 1000, max: 1400,
+    good: '低水阈值 150 g', data: [] },
   light: { name: '客厅光照', unit: 'lux', color: '#E0A526', band: [100, 1000], min: 0, max: 2000,
     good: '参考区间 100–1000 lux', data: [] }
 };
@@ -457,7 +457,7 @@ function ruleModal(rule) {
   const devOpts = state.devices.length
     ? state.devices.map(d => `<option value="${esc(d.id)}" ${devDefault === d.id ? 'selected' : ''}>${esc(d.name)}（${esc(d.kind)}）${d.online ? '' : ' · 离线'}${d.authorized ? ' · 已授权' : ' · 未授权'}</option>`).join('')
     : '<option value="">还没有设备，请先添加设备</option>';
-  openModal(`<h3>${rule ? '编辑自动规则' : '新增自动规则'}</h3><p class="modal-sub">规则只在对应设备已授权时执行；食盆/水盆不足只会提示，不会自动补粮补水。</p>
+  openModal(`<h3>${rule ? '编辑自动规则' : '新增自动规则'}</h3>
     <div class="field"><label>执行设备</label><select id="ruleDevice">${devOpts}</select></div>
     <div class="row" style="gap:10px;align-items:flex-start">
       <div class="field" style="flex:1;min-width:0"><label>监测条件</label><select id="ruleKind">${kindOpts}</select></div>
@@ -605,9 +605,9 @@ const state = {
 };
 
 /* 默认折叠区：只留一行标题与摘要 */
-function fold(id, title, hint, inner) {
+function fold(id, title, hint, inner, extra = '') {
   return `<details class="fold" data-fold="${id}" ${state.folds[id] ? 'open' : ''}>
-    <summary><span class="fold-title">${title}</span><span class="fold-hint">${hint}</span><span class="fold-chev">›</span></summary>
+    <summary><span class="fold-title">${title}</span><span class="fold-hint">${hint}</span>${extra ? `<span class="fold-extra">${extra}</span>` : ''}<span class="fold-chev">›</span></summary>
     <div class="fold-body">${inner}</div>
   </details>`;
 }
@@ -996,11 +996,26 @@ const speedPop = (scope, cur) => `<div class="speed-pop">${SPEEDS.map(v =>
   `<button class="${v === cur ? 'on' : ''}" data-action="speed-set" data-scope="${scope}" data-val="${v}"><span>${v}</span>${v === cur ? I.check : ''}</button>`).join('')}</div>`;
 
 function toast(text, emoji = '🐾') {
+  const stack = $('#toastStack');
+  // 同一条提示只保留一个：重复触发时复用已有那条并重新计时
+  const same = [...stack.children].find(n => n.dataset.text === text);
+  if (same) { resetToastTimer(same); return; }
   const el = document.createElement('div');
   el.className = 'toast';
+  el.dataset.text = text;
   el.innerHTML = `<span class="t-emoji">${emoji}</span><span>${esc(text)}</span>`;
-  $('#toastStack').appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; el.style.transition = '.25s'; setTimeout(() => el.remove(), 260); }, 2800);
+  stack.appendChild(el);
+  resetToastTimer(el);
+}
+
+function resetToastTimer(el) {
+  if (el._toastTimer) clearTimeout(el._toastTimer);
+  el.style.opacity = '1';
+  el.style.transform = 'none';
+  el._toastTimer = setTimeout(() => {
+    el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; el.style.transition = '.25s';
+    setTimeout(() => el.remove(), 260);
+  }, 2800);
 }
 
 function openModal(html) {
@@ -1087,7 +1102,6 @@ function envWeightLatest() {
   return isMockMode() ? state.latest || null : state.envWeightLatest || null;
 }
 function envGoodText(key) {
-  if (!isMockMode() && (key === 'food' || key === 'water')) return `模拟称重（SIMULATED）· ${goodText(key)}`;
   return goodText(key);
 }
 function metricLabels(range) {
@@ -1220,11 +1234,14 @@ function catListHtml() {
   const list = Object.values(CATS).filter(c => !q || [c.name, c.breed, c.tag, c.code].some(v => String(v || '').includes(q)));
   return list.length ? list.map(c => {
     const col = c.refs >= 5 ? '#2AA37E' : c.refs >= 3 ? '#D89B32' : '#E06C7A';
-    return `<button class="cat-item ${state.selectedCat === c.id ? 'on' : ''}" data-action="select-cat" data-id="${c.id}">
-      <span class="ci-avatar">${catAvatar(c.id)}</span>
-      <span class="ci-body"><strong>${c.name}</strong></span>
-      <i class="ci-dot" style="background:${col}"></i>
-    </button>`;
+    return `<div class="cat-item ${state.selectedCat === c.id ? 'on' : ''}">
+      <button class="ci-main" data-action="select-cat" data-id="${c.id}">
+        <span class="ci-avatar">${catAvatar(c.id)}</span>
+        <span class="ci-body"><strong>${c.name}</strong></span>
+        <i class="ci-dot" style="background:${col}"></i>
+      </button>
+      <button class="ci-del" data-action="del-cat" data-id="${c.id}" title="删除「${esc(c.name)}」">删除</button>
+    </div>`;
   }).join('') : '<div class="empty" style="padding:16px 0;font-size:12px">没有匹配的猫</div>';
 }
 
@@ -1398,7 +1415,7 @@ function handleWsSensorState(data) {
 
 function sensorErrorBannerHtml() {
   if (!state.sensorError) return '';
-  return `<div class="sensor-error-banner"><strong>REAL 数据加载失败</strong><span>${esc(state.sensorError)}</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
+  return `<div class="sensor-error-banner"><strong>数据加载失败</strong><span>${esc(state.sensorError)}</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
 }
 
 function sensorSeriesReady() {
@@ -1721,8 +1738,8 @@ renderers.home = () => {
     <section class="hero">
       <div class="hero-copy">
         <div class="hero-stats">
-          <div class="hero-stat"><strong class="num">${foodNow === null ? '—' : foodNow}<small style="font-size:12px"> g</small></strong><span>食盆（模拟）</span></div>
-          <div class="hero-stat"><strong class="num">${waterNow === null ? '—' : waterNow}<small style="font-size:12px"> g</small></strong><span>水盆（模拟）</span></div>
+          <div class="hero-stat"><strong class="num">${foodNow === null ? '—' : foodNow}<small style="font-size:12px"> g</small></strong><span>食盆</span></div>
+          <div class="hero-stat"><strong class="num">${waterNow === null ? '—' : waterNow}<small style="font-size:12px"> g</small></strong><span>水盆</span></div>
         </div>
         <div class="hero-devices">
           ${['camera', 'sensor', 'device'].map(k => {
@@ -1737,7 +1754,7 @@ renderers.home = () => {
       </div>
       <div class="hero-art" id="homeCam">
         ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
-        <div class="hero-live"><i style="${CAM.online ? 'background:var(--ink-3)' : 'background:var(--rose)'}"></i> ${CAM.online ? `示意画面 · ${esc(CAM.name)}` : `离线 · ${esc(CAM.name)}`}</div>
+        <div class="hero-live"><i style="${CAM.online ? 'background:var(--ink-3)' : 'background:var(--rose)'}"></i> ${CAM.online ? '示意画面' : '离线'}</div>
         <div class="vp-tools">
           <button class="vp-tool" data-action="fullscreen" data-target="homeCam">${I.expand}<span class="fs-label">全屏</span></button>
         </div>
@@ -1781,7 +1798,6 @@ renderers.live = () => {
       <div class="row-between wrap" style="margin-bottom:14px">
         <div class="tabs" id="liveCamTabs">${tabs}</div>
         <div class="row" style="gap:10px">
-          <span class="faint" style="font-size:12px">回放可查看今天及最近 ${state.retentionDays} 天录像</span>
           <button class="btn btn-ghost btn-sm" data-action="manage-cameras">摄像头管理</button>
         </div>
       </div>
@@ -1789,29 +1805,27 @@ renderers.live = () => {
     </div>`;
   }
   const placeholder = !cams.length
-    ? { title: '还没有摄像头', desc: '请点击右上角「摄像头管理」登记 1 路摄像头；平台只负责登记配置，MediaMTX、心跳脚本与 AI YAML 需按部署说明配置。' }
+    ? { title: '还没有摄像头' }
     : !online
-      ? { title: '摄像头离线', desc: hls ? `已登记 HLS，但未收到心跳；请启动 scripts/camera_heartbeat.py 并检查 MediaMTX。最后在线 ${CAM.offlineSince}` : '后台按心跳判定离线；请先完善 HLS/RTSP 配置并启动心跳脚本。' }
+      ? { title: '摄像头离线' }
       : !hls
-        ? { title: '没有配置 HLS 地址', desc: '摄像头记录缺少 hls_url，无法播放实时画面；请检查 MediaMTX 链路。' }
+        ? { title: '摄像头离线' }
         : null;
   return `<div class="page">
     <div class="row-between wrap" style="margin-bottom:18px">
       <div class="tabs" id="liveCamTabs">${tabs}</div>
       <div class="row" style="gap:14px">
-        <span class="chip ${online ? 'chip-sage' : 'chip-rose'}"><span class="dot" style="background:${online ? 'var(--sage)' : 'var(--rose)'}"></span> ${online ? '在线' : '离线'}</span>
+        <span class="chip ${online ? 'chip-sage' : 'chip-rose'}">${online ? '在线' : '离线'}</span>
         <button class="btn btn-ghost btn-sm" data-action="manage-cameras">摄像头管理</button>
       </div>
     </div>
-    ${cams.length > 1 ? `<div class="tabs" id="liveCameraTabs" style="margin-bottom:14px">${cams.map(c => `<button class="${c.id === CAM.id ? 'active' : ''}" data-action="cam-select" data-id="${esc(c.id)}">${esc(c.name)}<i class="cam-tab-dot ${c.status === 'online' ? 'on' : ''}"></i></button>`).join('')}</div>` : ''}
 
     <div class="cam-layout">
       <section class="card card-focus cam-stage">
         <div class="cam-viewport" id="camViewport">
           ${placeholder
             ? `<div class="cam-offline">
-                <div><div class="off-ico">📵</div><strong>${esc(placeholder.title)}</strong>
-                <p>${esc(placeholder.desc)}</p></div>
+                <div><div class="off-ico">📵</div><strong>${esc(placeholder.title)}</strong></div>
               </div>`
             : `<video id="liveVideo" class="cam-live-video" playsinline autoplay muted></video>
               <div class="cam-scanline"></div>
@@ -1971,13 +1985,11 @@ const replayBody = (hideToday = false) => {
               const title = seg ? '这一段没有可用录像文件' : (noSegs ? '当天还没有可用录像文件' : '当前时刻不在录像分段内');
               const desc = seg
                 ? '分段已登记但视频文件缺失，请检查 storage/recordings 并刷新录像。'
-                : (noSegs
-                  ? '请先启动录制作业并注册分段（scripts\\media_pipeline.py record ... --register），然后点击刷新录像。'
-                  : '当天已有录像分段，可点击下方时间轴色块、可用分段按钮，或“跳到最近可用分段”。');
+                : (noSegs ? '' : '当天已有录像分段，可点击下方时间轴色块、可用分段按钮，或“跳到最近可用分段”。');
               return `${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
               <div class="replay-noseg">
                 <strong>${title}</strong>
-                <span>${desc}</span>
+                ${desc ? `<span>${desc}</span>` : ''}
                 <div class="row" style="gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap">
                   ${noSegs || seg
                     ? '<button class="btn btn-primary btn-sm" data-action="refresh-recordings">刷新录像</button>'
@@ -2420,14 +2432,12 @@ renderers.alerts = () => {
       ${thRow('humi_max', '湿度上限', '', '%', 50, 95)}
       ${thRow('food_low', '食盆低粮阈值', '', 'g', 0, 300)}
       ${thRow('water_low', '水盆低水阈值', '', 'g', 0, 500)}
-      <div class="section-head" style="margin-top:24px"><h3>录像与离线</h3></div>
-      ${thRow('offline', '设备离线判定', '设备/摄像头 MQTT 心跳超时判离线；初版没有单独的摄像头休眠开关', 's', 10, 300, 5)}
-      ${thRow('retention', '录像保留', '', '天', 1, 365)}
     </section>
 
     <section style="margin-top:26px">
-      <div class="section-head"><div><h3>烟雾阈值</h3><div class="sub">MQ-2 原始 ADC 电压，未标定、不代表烟雾浓度；≥ 此值生成 critical 告警并标 anomaly_smoke</div></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
-      ${thRow('smoke', '烟雾报警阈值（MQ-2）', '普通室内读数约 58–76 mV，阈值定得过高会长期不触发', 'mV', 200, 5000, 50)}
+      <div class="section-head"><div><h3>其它</h3></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
+      ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
+      ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
     </section>
 
     <section class="card card-focus" style="margin-top:26px">
@@ -2479,15 +2489,14 @@ renderers.cats = () => {
           <div><div class="row wrap" style="gap:8px"><h2>${c.name}</h2></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.weight == null ? '体重未记录' : c.weight + ' kg'}</p></div>
         </div>
         <div style="margin-top:18px">
-          <div class="section-head" style="margin-bottom:0"><div><h3>参考图</h3></div></div>
           ${(c.refPaths || []).length
-            ? `<div class="ref-thumbs">${(c.refPaths || []).map((path, i) => {
+            ? `<div class="section-head" style="margin-bottom:0"><div><h3>参考图</h3></div></div>
+            <div class="ref-thumbs">${(c.refPaths || []).map((path, i) => {
                 const url = state.refBlobs[path];
                 const name = String(path).split('/').pop();
                 return `<div class="ref-thumb-item" title="${esc(name)}">${url ? `<img src="${url}" alt="参考图 ${i + 1}" />` : catAvatar(c.id)}<button class="ref-del" data-action="del-ref" data-id="${c.id}" data-file="${esc(name)}" title="删除这张参考图" aria-label="删除参考图 ${i + 1}">×</button></div>`;
               }).join('')}</div>`
-            : '<div class="faint" style="font-size:12px">还没有参考图，点右上角上传</div>'}
-          <div class="faint" style="font-size:11.5px;margin-top:10px">参考图仅用于档案展示与后续扩展，第一版不做个体身份识别。</div>
+            : ''}
         </div>
       </section>
 
@@ -2509,7 +2518,7 @@ function envNoticeHtml() {
   });
   if (state.envWeightError) errs.push(`bowls-01（模拟称重）：${state.envWeightError}`);
   if (!errs.length) return '';
-  return `<div class="sensor-error-banner"><strong>REAL 数据加载失败</strong><span>${esc(errs.join('；'))}（保留上次有效数据，不是实时数据）</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
+  return `<div class="sensor-error-banner"><strong>数据加载失败</strong><span>${esc(errs.join('；'))}（保留上次有效数据，不是实时数据）</span><button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>`;
 }
 
 function envKpisHtml() {
@@ -2574,8 +2583,8 @@ renderers.env = () => {
   return `<div class="page">
     <div class="section-head">
       <div>
-        <h2>环境与盆重 <span class="chip ${mock ? 'chip-amber' : 'chip-blue'}">${mock ? 'MOCK' : 'REAL'}</span></h2>
-        ${mock ? '' : '<div class="sub">环境数据按 env-* 节点（如 env-01）；称重来自 bowls-01 模拟节点（SIMULATED），不写入真实节点字段。</div>'}
+        <h2>环境与盆重</h2>
+        ${mock ? '<div class="sub">离线演示模式，显示内置样例数据。</div>' : ''}
       </div>
       <div class="row" style="gap:10px">
         <span class="faint" id="envUpdatedAt" style="font-size:11.5px">${sensorUpdatedLabel()}</span>
@@ -2610,14 +2619,14 @@ renderers.devices = () => `<div class="page">
   </div>
 
   <div style="margin-top:26px">
-    ${fold('rules', '自动规则', `${state.rules.length ? state.rules.filter(r => r.on).length + ' 条启用' : '暂无规则'}`, `<div class="rule-head"><button class="link-btn" data-action="add-rule">＋ 新增规则</button></div>` + (state.rules.length ? state.rules.map(r => {
+    ${fold('rules', '自动规则', `${state.rules.length ? state.rules.filter(r => r.on).length + ' 条启用' : '暂无规则'}`, (state.rules.length ? state.rules.map(r => {
       const a = ruleAct(r);
       return `<div class="switch-row">
         <div><strong>${ruleCond(r)}</strong><span>${a.act} · ${a.need}</span></div>
         <div class="row" style="gap:10px;flex:0 0 auto"><button class="link-btn" data-action="edit-rule" data-id="${r.id}">编辑</button>
         <button class="switch ${r.on ? 'on' : ''}" data-action="rule-toggle" data-id="${r.id}" aria-label="${ruleCond(r)}"></button></div>
       </div>`;
-    }).join('') : '<div class="empty" style="padding:12px 0">还没有自动规则</div>') + '<p class="fold-foot">规则只在设备已授权时执行；食盆/水盆不足只会提示，不会自动补粮补水。</p>')}
+    }).join('') : '<div class="empty" style="padding:12px 0">还没有自动规则</div>'), `<button class="link-btn" data-action="add-rule">＋ 新增规则</button>`)}
     ${fold('cmds', '指令记录', `${state.commands.length} 条 · 三态`, `${state.commands.length ? state.commands.map(c => `<div class="cmd-row">
         <span class="cmd-t num">${c.time}</span>
         <span class="cmd-say">${esc(c.say)}</span>
@@ -2851,9 +2860,9 @@ function buildCare(list) {
     const c = CATS[id];
     const items = [];
     if (!c.refs) {
-      items.push({ id: id + '-ref0', title: '还没有参考图', date: '0 张 · 仅用于档案展示，第一版不做个体身份识别', done: false });
+      items.push({ id: id + '-ref0', title: '还没有参考图', date: '0 张', done: false });
     } else if (c.refs < 3) {
-      items.push({ id: id + '-ref', title: '可补充参考图', date: `当前 ${c.refs} 张 · 仅用于档案展示与后续扩展`, done: false });
+      items.push({ id: id + '-ref', title: '可补充参考图', date: `当前 ${c.refs} 张`, done: false });
     }
     if (c.weight == null) {
       items.push({ id: id + '-w', title: '还没记录体重', date: '档案里还没有体重记录', done: false });
@@ -3233,7 +3242,7 @@ async function loadBackend() {
     state.cameras = [];
     Object.keys(CATS).forEach(k => delete CATS[k]);
     Object.keys(SYSTEM).forEach(k => { SYSTEM[k].ok = null; SYSTEM[k].detail = '后端不可用'; });
-    markDataState('REAL 数据加载失败：' + (err.message || '后端数据加载失败'));
+    markDataState('数据加载失败：' + (err.message || '后端数据加载失败'));
     renderPage();
   }
 }
@@ -3273,12 +3282,6 @@ function paintUserChrome() {
 
 function renderNav() {
   const pending = unreadCount();
-  const modeBadge = $('#pwModeBadge');
-  if (modeBadge) {
-    const mock = isMockMode();
-    modeBadge.textContent = mock ? 'MOCK · 离线演示' : 'REAL · 真实数据';
-    modeBadge.className = 'chip ' + (mock ? 'chip-amber' : 'chip-sage');
-  }
   $('#navList').innerHTML = NAV.map(n => `<button class="nav-item ${state.page === n.id ? 'active' : ''}" data-action="nav" data-page="${n.id}" title="${n.label}">
     ${I[n.icon] || I.gear}
     <span>${n.label}</span>
@@ -3374,13 +3377,10 @@ function findEvent(id) {
 function cameraFormModal(cam) {
   const editing = !!cam;
   const v = cam || {};
-  openModal(`<h3>${editing ? '编辑摄像头' : '添加摄像头'}</h3><p class="modal-sub">初版每个账号只支持 1 路摄像头；配置保存在当前账号，ID 留空时由后端自动生成，名称必填。</p>
-    <div class="field"><label>摄像头 ID（字母/数字/下划线/横线）</label><input id="camId" value="${esc(v.id || '')}" ${editing ? 'disabled' : ''} placeholder="例如：cam_bowls，留空自动生成" /></div>
+  openModal(`<h3>${editing ? '编辑摄像头' : '添加摄像头'}</h3>
+    <div class="field"><label>摄像头 ID（字母/数字/下划线/横线）</label><input id="camId" value="${esc(v.id || '')}" ${editing ? 'disabled' : ''} placeholder="留空自动生成" /></div>
     <div class="field"><label>名称（必填）</label><input id="camName" value="${esc(v.name || '')}" placeholder="例如：宿舍摄像头" /></div>
     <div class="field"><label>位置</label><input id="camLocation" value="${esc(v.location || '')}" placeholder="例如：宿舍" /></div>
-    <div class="field"><label>RTSP 地址（可选）</label><input id="camRtsp" value="${esc(v.rtsp_url || '')}" placeholder="rtsp://..." /></div>
-    <div class="field"><label>HLS 地址（可选）</label><input id="camHls" value="${esc(v.hls_url || '')}" placeholder="http://127.0.0.1:8888/cam_bowls/index.m3u8" /></div>
-    <p class="field-hint">平台只登记摄像头配置，不会自动拉起流媒体或 AI。保存后还需：① 在 MediaMTX 配置同路径视频源；② 运行 scripts/camera_heartbeat.py --camera-id &lt;id&gt; 保持在线；③ 在 ai-service/configs 配置同一 camera_id 的 YAML 并启动 AI 服务。</p>
     <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-camera" data-edit="${editing ? '1' : '0'}" data-id="${esc(v.id || '')}">保存</button></div>`);
 }
 
@@ -3447,14 +3447,33 @@ const actions = {
   'manage-cameras': () => {
     if (isMockMode()) { toast('离线演示模式只读，不能管理摄像头', '📷'); return; }
     const cams = state.cameras || [];
-    openModal(`<h3>摄像头管理</h3><p class="modal-sub">初版每个账号只支持 1 路摄像头；当前账号已有 ${cams.length} 路。平台只登记配置，不自动启动 MediaMTX/AI；接入步骤见编辑表单说明。</p>
+    openModal(`<h3>摄像头管理</h3>
       <div class="device-list">${cams.length ? cams.map(c => `<div class="device-row">
         <span class="device-ico">📷</span>
-        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(c.name)}</strong><span class="chip ${c.status === 'online' ? 'chip-sage' : 'chip-rose'}">${c.status === 'online' ? '在线' : '离线'}</span></div><span>${esc(c.id)}${c.location ? ' · ' + esc(c.location) : ''}</span></div>
-        <button class="link-btn" data-action="camera-form" data-id="${esc(c.id)}">编辑</button>
-      </div>`).join('') : '<div class="empty" style="padding:20px 0">还没有摄像头，点下方添加 1 路</div>'}</div>
-      ${cams.length >= 1 ? '<p class="field-hint">已有摄像头：请直接编辑现有配置；如需更换摄像头，可修改地址和名称（ID 保持不变）。</p>' : ''}
-      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button>${cams.length ? '' : '<button class="btn btn-primary" data-action="camera-form">＋ 添加摄像头</button>'}</div>`);
+        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(c.name)}</strong><span class="chip ${c.status === 'online' ? 'chip-sage' : 'chip-rose'}">${c.status === 'online' ? '在线' : '离线'}</span></div></div>
+        <div class="row" style="gap:16px">
+          <button class="link-btn" data-action="camera-form" data-id="${esc(c.id)}">编辑</button>
+          <button class="link-btn" data-action="del-camera" data-id="${esc(c.id)}">删除</button>
+        </div>
+      </div>`).join('') : '<div class="empty" style="padding:20px 0">还没有摄像头，点下方添加</div>'}</div>
+      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button><button class="btn btn-primary" data-action="camera-form">＋ 添加摄像头</button></div>`);
+  },
+  'del-camera': el => {
+    const cam = (state.cameras || []).find(c => c.id === el.dataset.id);
+    if (!cam) return;
+    openModal(`<h3>删除摄像头「${esc(cam.name)}」</h3><p class="modal-sub">这条摄像头配置会从当前账号移除，监控页不再显示它。</p>
+      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">先留着</button><button class="btn btn-primary" data-action="confirm-del-camera" data-id="${esc(cam.id)}" style="background:#C04C5D">确认删除</button></div>`);
+  },
+  'confirm-del-camera': async el => {
+    const id = el.dataset.id;
+    const cam = (state.cameras || []).find(c => c.id === id);
+    try {
+      await apiSend('DELETE', '/api/cameras/' + encodeURIComponent(id));
+      await loadBackend();
+      closeModal();
+      renderPage();
+      toast(`已删除摄像头「${cam ? cam.name : id}」`, '🗑️');
+    } catch (e) { apiErr(e); }
   },
   'camera-form': el => {
     if (isMockMode()) { toast('离线演示模式只读，不能修改摄像头', '📷'); return; }
@@ -3469,12 +3488,16 @@ const actions = {
     const name = ($('#camName')?.value || '').trim();
     const id = editing ? (el.dataset.id || '') : ($('#camId')?.value || '').trim();
     if (!name) { toast('请填写摄像头名称', '📷'); return; }
+    const exist = editing ? (state.cameras || []).find(c => c.id === id) : null;
     const payload = {
       name,
-      location: ($('#camLocation')?.value || '').trim() || null,
-      rtsp_url: ($('#camRtsp')?.value || '').trim() || null,
-      hls_url: ($('#camHls')?.value || '').trim() || null
+      location: ($('#camLocation')?.value || '').trim() || null
     };
+    /* 编辑时保留已有的取流地址：界面上不再暴露 RTSP/HLS 填写项 */
+    if (exist) {
+      payload.rtsp_url = exist.rtsp_url || null;
+      payload.hls_url = exist.hls_url || null;
+    }
     try {
       let saved;
       if (editing) {
@@ -3493,10 +3516,10 @@ const actions = {
   'manage-sensors': () => {
     if (isMockMode()) { toast('离线演示模式只读，不能管理传感器节点', '📡'); return; }
     const nodes = state.sensors || [];
-    openModal(`<h3>传感器节点管理</h3><p class="modal-sub">当前账号已登记 ${nodes.length} 个节点；node_id 必须与固件配置一致，收到遥测后自动上线。</p>
+    openModal(`<h3>传感器节点管理</h3>
       <div class="device-list">${nodes.length ? nodes.map(n => `<div class="device-row">
         <span class="device-ico">📡</span>
-        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(n.name || n.node_id)}</strong><span class="chip ${n.online ? 'chip-sage' : 'chip-gray'}">${n.online ? '在线' : '离线'}</span></div><span>${esc(n.node_id)}${n.location ? ' · ' + esc(n.location) : ''}</span></div>
+        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(n.name || n.node_id)}</strong><span class="chip ${n.online ? 'chip-sage' : 'chip-gray'}">${n.online ? '在线' : '离线'}</span></div><span>${n.location ? esc(n.location) : ''}</span></div>
         <button class="link-btn" data-action="sensor-form" data-id="${esc(n.node_id)}">编辑</button>
       </div>`).join('') : '<div class="empty" style="padding:20px 0">还没有传感器节点，点下方添加</div>'}</div>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button><button class="btn btn-primary" data-action="sensor-form">＋ 添加节点</button></div>`);
@@ -3713,7 +3736,7 @@ const actions = {
 ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.length ? ' · 跟踪 ID ' + e.trackIds.join(' / ') : ''}</strong></div>` : ''}
         <div><span>事件片段</span><strong>${esc(e.clip || '无')}</strong></div>
       </div>
-      <p class="detail-desc">${esc(e.desc)}</p>
+      ${e.desc && e.type !== '异常' ? `<p class="detail-desc">${esc(e.desc)}</p>` : ''}
       <div class="modal-actions">
         <button class="btn btn-ghost" data-action="close-modal">关闭</button>
         ${e.clip && e.clipPath ? `<button class="btn btn-ghost" data-action="event-clip" data-id="${e.id}">播放事件片段</button>` : ''}
@@ -3863,17 +3886,26 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     }
     renderPage();
   },
-  'del-ref': async el => {
+  'del-ref': el => {
     const c = CATS[el.dataset.id];
     const name = el.dataset.file;
     if (!c || !name) return;
-    if (!window.confirm(`删除参考图「${name}」？后端文件会一起删掉。`)) return;
+    openModal(`<h3>删除这张参考图</h3>
+      <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">先留着</button><button class="btn btn-primary" data-action="confirm-del-ref" data-id="${c.id}" data-file="${esc(name)}" style="background:#C04C5D">确认删除</button></div>`);
+  },
+  'confirm-del-ref': async el => {
+    const c = CATS[el.dataset.id];
+    const name = el.dataset.file;
+    if (!c || !name) { closeModal(); return; }
+    if (el.dataset.busy === '1') return;
+    el.dataset.busy = '1';
+    el.disabled = true;
     const path = (c.refPaths || []).find(p => String(p).split('/').pop() === name) || '';
     if (isMockMode()) {
       c.refPaths = (c.refPaths || []).filter(p => p !== path);
       c.refs = c.refPaths.length;
       buildCare(Object.values(CATS));
-      renderPage();
+      closeModal(); renderPage();
       toast('已删除这张参考图（演示数据）', '🗑️');
       return;
     }
@@ -3887,9 +3919,11 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       if (path && state.refBlobs[path]) { URL.revokeObjectURL(state.refBlobs[path]); delete state.refBlobs[path]; }
       await reloadCats();
       await loadRefImages();
-      renderPage();
+      closeModal(); renderPage();
       toast(`已删除参考图「${name}」`, '🗑️');
     } catch (err) {
+      el.dataset.busy = '';
+      el.disabled = false;
       apiErr(err);
     }
   },
@@ -3905,6 +3939,9 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     const input = document.getElementById('refFiles');
     const files = input && input.files ? Array.from(input.files) : [];
     if (!files.length) { toast('请先选择至少一张图片', '🖼️'); return; }
+    if (el.dataset.busy === '1') return;
+    el.dataset.busy = '1';
+    el.disabled = true;
     const form = new FormData();
     files.forEach(f => form.append('files', f));
     try {
@@ -3921,6 +3958,8 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       renderPage();
       toast(`已上传 ${files.length} 张参考图并保存到后端`, '🖼️');
     } catch (err) {
+      el.dataset.busy = '';
+      el.disabled = false;
       apiErr(err);
     }
   },
@@ -3976,7 +4015,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     const c = CATS[el.dataset.id];
     if (!c) return;
     if (Object.keys(CATS).length <= 1) { toast('至少要留一只猫的档案', '🐾'); return; }
-    openModal(`<h3>删除「${c.name}」的档案</h3><p class="modal-sub">档案和它的参考图目录会一起移除；历史事件里仍保留「${c.name}」的记录，不做批量改写。</p>
+    openModal(`<h3>删除「${c.name}」的档案</h3>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">先留着</button><button class="btn btn-primary" data-action="confirm-del-cat" data-id="${c.id}" style="background:#C04C5D">确认删除</button></div>`);
   },
   'confirm-del-cat': async el => {
@@ -4143,7 +4182,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       ['pet_feeder', '智能出粮器', '🍚', '手动出粮 15 g'],
       ['water_fountain', '智能饮水机', '💧', '切换流动模式']
     ];
-    openModal(`<h3>添加设备</h3><p class="modal-sub">只登记设备与授权，不改变物理连接；同一类设备可以加多台。</p>
+    openModal(`<h3>添加设备</h3>
       <div class="field"><label>设备类型</label><select id="newDevType">${opts.map(o => `<option value="${o[0]}">${o[1]}</option>`).join('')}</select></div>
       <div class="field"><label>名称</label><input id="newDevName" placeholder="例如：卧室风扇" /></div>
       <div class="field"><label>位置</label><input id="newDevRoom" placeholder="例如：卧室" /></div>
@@ -4605,25 +4644,20 @@ function startReplayTick() {
   }, 1000);
 }
 
-/* 侧栏：桌面可收起 / 拖动调宽，窗口变窄自动收窄；≤900px 变抽屉 + 遮罩 */
+/* 侧栏：桌面只保留收起/展开，宽度固定；≤900px 变抽屉 + 遮罩 */
 function initSidebar() {
   const shell = document.querySelector('.app-shell');
   const sb = $('#sidebar');
   const btn = $('#sidebarToggle');
   if (!shell || !sb || !btn) return;
   const isMobile = () => window.innerWidth <= 900;
-  let savedW = Number(localStorage.getItem('pw_sidebar_w'));
-  if (!Number.isFinite(savedW) || savedW <= 0) savedW = NaN;
-  const clampW = w => Math.max(160, Math.min(320, Math.round(w)));
-  const maxW = () => Math.max(160, Math.min(320, window.innerWidth * 0.4));
-  const applyWidth = () => {
-    if (Number.isFinite(savedW)) {
-      shell.classList.add('side-resized');
-      shell.style.setProperty('--sidebar-w', clampW(Math.min(savedW, maxW())) + 'px');
-    } else {
-      shell.classList.remove('side-resized');
-      shell.style.removeProperty('--sidebar-w');
-    }
+  /* 早期版本支持拖动调宽（会存到本机），这里清掉残留宽度，回到固定宽度 */
+  localStorage.removeItem('pw_sidebar_w');
+  const resetWidth = () => {
+    shell.classList.remove('side-resized');
+    shell.style.removeProperty('--sidebar-w');
+    const rz = $('#sidebarResizer');
+    if (rz) rz.remove();
   };
   const closeMobile = () => sb.classList.remove('open');
   const syncMode = () => {
@@ -4638,7 +4672,7 @@ function initSidebar() {
       closeMobile();
       const collapsed = localStorage.getItem('pw_side') === 'collapsed';
       shell.classList.toggle('side-collapsed', collapsed);
-      applyWidth();
+      resetWidth();
       btn.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏');
     }
   };
@@ -4693,57 +4727,12 @@ function initSidebar() {
       }
       const collapsed = shell.classList.toggle('side-collapsed');
       localStorage.setItem('pw_side', collapsed ? 'collapsed' : 'open');
-      if (collapsed) {
-        shell.classList.remove('side-resized');
-        shell.style.removeProperty('--sidebar-w');
-      } else {
-        applyWidth();
-      }
+      resetWidth();
       btn.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏');
     });
   }
 
-  let resizer = $('#sidebarResizer');
-  if (!resizer) {
-    resizer = document.createElement('div');
-    resizer.id = 'sidebarResizer';
-    resizer.className = 'sidebar-resizer';
-    resizer.title = '拖动调整侧栏宽度（双击恢复默认）';
-    sb.appendChild(resizer);
-  }
-  if (!resizer.__pwBound) {
-    resizer.__pwBound = true;
-    resizer.addEventListener('pointerdown', e => {
-      if (isMobile() || shell.classList.contains('side-collapsed')) return;
-      e.preventDefault();
-      resizer.classList.add('dragging');
-      try { resizer.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
-      const startX = e.clientX;
-      const startW = sb.getBoundingClientRect().width;
-      const onMove = ev => {
-        savedW = clampW(Math.min(maxW(), startW + ev.clientX - startX));
-        shell.classList.add('side-resized');
-        shell.style.setProperty('--sidebar-w', savedW + 'px');
-      };
-      const onUp = () => {
-        resizer.classList.remove('dragging');
-        try { resizer.releasePointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
-        resizer.removeEventListener('pointermove', onMove);
-        resizer.removeEventListener('pointerup', onUp);
-        resizer.removeEventListener('pointercancel', onUp);
-        if (Number.isFinite(savedW)) localStorage.setItem('pw_sidebar_w', String(savedW));
-      };
-      resizer.addEventListener('pointermove', onMove);
-      resizer.addEventListener('pointerup', onUp);
-      resizer.addEventListener('pointercancel', onUp);
-    });
-    resizer.addEventListener('dblclick', () => {
-      savedW = NaN;
-      localStorage.removeItem('pw_sidebar_w');
-      shell.classList.remove('side-resized');
-      shell.style.removeProperty('--sidebar-w');
-    });
-  }
+  resetWidth();
   syncMode();
 }
 
@@ -4755,6 +4744,8 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-action]');
   if (el && actions[el.dataset.action]) {
     e.stopPropagation();
+    // 折叠块标题行里的按钮：不要让点击顺带把折叠块开合
+    if (el.closest('summary')) e.preventDefault();
     actions[el.dataset.action](el);
     return;
   }

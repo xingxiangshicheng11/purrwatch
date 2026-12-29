@@ -41,6 +41,12 @@ docker exec -i purrwatch-mosquitto mosquitto_sub -h 127.0.0.1 -t "pet/#" -v
 .\.venv\Scripts\python.exe simulator\sensor_sim.py --node-id bowls-01 --count 0
 ```
 
+如果只用 `bowls-01` 演示模拟称重，且温湿度由真实 `env-01` 节点提供，建议加 `--weights-only`，这样 `bowls-01` 只上报 `food_g/water_g`，不向数据库写入模拟 `temp_c/humidity`（后端也不会对 `bowls-01` 做温湿度告警）：
+
+```powershell
+.\.venv\Scripts\python.exe simulator\sensor_sim.py --node-id bowls-01 --count 0 --weights-only --food-rate 0.2 --water-rate 0.3
+```
+
 终端 3，模拟后台下发 5 秒重点采样：
 
 ```powershell
@@ -78,6 +84,7 @@ docker exec -i purrwatch-mosquitto mosquitto_pub -h 127.0.0.1 -t "pet/sensor/bow
 | `--focus-interval` | `0.2` | `focus` 上报周期（秒） |
 | `--status-interval` | `10.0` | 在线状态心跳周期（秒） |
 | `--keepalive` | `30` | MQTT keepalive（秒） |
+| `--weights-only` | 关闭 | 仅上报 `food_g/water_g`，不上报 `temp_c/humidity`（与 `--smoke-only` 互斥） |
 | `--food-g` / `--water-g` | `380.0` / `1250.0` | 模拟食盆/水盆初始重量（克） |
 | `--temp-c` / `--humidity` | `24.5` / `52.0` | 模拟初始温度（℃）/ 湿度（%） |
 | `--food-rate` / `--water-rate` | `1.5` / `2.0` | 模拟食盆/水盆每秒减少克数；设为 `0` 可保持稳定 |
