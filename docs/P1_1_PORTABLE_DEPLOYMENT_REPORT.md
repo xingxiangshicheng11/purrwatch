@@ -550,6 +550,8 @@ bash deploy/portable/pi/purrwatch-ctl.sh stop
 
 ## 12. Windows 录像依赖补充（install/diagnose）与真实摄像头测试记录（2026-12-29）
 
+> 历史基线说明：本章记录基于合并 `team/main@c895cd9` 前的 `b23fc2d`；其中 2026-12-29 的实测事实与日期保持原样。“连续自动录像/当天前端回放待组员完善、仅录制结束后登记”等属于当时历史状态，当前主干已实现（团队主干成果），见第 13 节。
+
 ### 12.1 本轮范围与边界
 
 本轮仅针对真实树莓派录像测试暴露的 Windows 缺失依赖做小范围补充，**不修改** AI 识别核心代码、树莓派 launcher/部署包（`scripts/portable/pi_*`、`deploy/portable/pi/*`、`package.py` 与既有 `.tar.gz` 均未改动/未重打包）、Backend/Frontend 业务逻辑、MQTT/ROI/行为 A/称重融合契约；**不实现新的常驻录像服务**、**不默认启动录像**；不修改 MediaMTX 配置；未 push、未创建 PR。
@@ -623,3 +625,66 @@ bash deploy/portable/pi/purrwatch-ctl.sh stop
 
 - 本次仅更新 `docs/P1_1_PORTABLE_DEPLOYMENT.md`、`docs/P1_1_PORTABLE_DEPLOYMENT_REPORT.md` 和新增 `docs/evidence/2026-12-29/p1_1_real_camera_recording_acceptance.md`。
 - 未修改任何业务/launcher/安装/诊断代码，未提交真实录像 MP4、数据库、日志、密码或 Token；未 push、未创建 PR。
+
+
+## 13. 同步 team/main@c895cd9 后的交付状态、验证区分与最终检查（2026-12-29）
+
+### 13.1 同步结果与保护范围
+
+- 以**普通 merge** 将 `team/main@c895cd9` 合入当前 `feat/ai-portable-deployment`（合并提交 `eb9c206`），保留已有提交历史，不使用 rebase 或 force push。
+- 完整保留团队主干 PR #50/#51/#52/#54/#55/#56 的功能与测试，完整保留 P1.1 跨设备部署能力；未引入 P1.3 异步 RTSP 实验或 B2.0 研究内容。
+- 未修改 `main` 或其他组员分支；未自动重新构建/重启正在运行的 Docker 服务，未替换树莓派已验证部署包，未修改旧 launcher、旧 systemd 服务、模型或虚拟环境。
+- 历史基线说明：第 1–12 节（含 2026-12-29 的 120 秒 + 30 秒真实摄像头录像、3 段 MP4/150 秒/29.79 MB、PID 6707 等）基于 `b23fc2d`，事实与日期原样保留；当时“仅录制结束后登记、无连续自动录像、无当天回放、依赖检查缺口”等属于历史状态。
+
+### 13.2 当前能力归属（团队主干成果与本 P1.1 贡献区分）
+
+| 能力 | 归属/位置 | 当前状态 |
+|---|---|---|
+| 连续自动录像 | 团队主干 #56（`scripts/media_pipeline.py --duration 0 --auto-restart --restart-delay 3`） | 已由组员实现，不重新开发；`deploy/demo.ps1` 默认自动录像可 `-SkipRecord` 关闭；P1.1 `start.ps1` 不默认启动录像 |
+| 分段增量登记 | 团队主干 #56（`--register --register-interval`、`scripts/requirements.txt`） | 已由组员实现；依赖统一为 `scripts/requirements.txt`（`httpx>=0.27`） |
+| 当天录像回放、刷新、跨午夜/相邻边界修复 | 团队主干 #50/#54/#55（`frontend/src/prototype/console.js`） | 已由组员实现；团队验证见 `docs/test_report_2026-12-29.md` |
+| 录像依赖检查 | 团队主干 #56（`scripts/requirements.txt`、`media_pipeline.py` httpx 提示、`deploy/demo.ps1` 预检）+ P1.1 `install.ps1 -WithRecording` / `diagnose.ps1 -WithRecording` | 统一复用已有依赖、不重复安装、不新建重复录像服务 |
+| P1.1 跨设备部署 | `deploy/portable/`、`scripts/portable/`、`scripts/portable_cli.py` | 保留：路径/配置定位、Windows 启停/诊断、树莓派 launcher/LCD 可选/systemd 模板、模型 SHA256、脱敏文档/证据 |
+
+### 13.3 本轮可移植性与诊断兼容调整
+
+- `deploy/portable/windows/_common.ps1` 新增 `Resolve-PurrWatchRecordingPython`：统一 `install.ps1`、`diagnose.ps1` 与 `scripts/media_pipeline.py`/`deploy/demo.ps1` 默认 `python` 的录像解释器选择（`-RecordingPython` > `PURRWATCH_RECORDING_PYTHON` > PATH `python` > `PURRWATCH_PYTHON` > 仓库解析器）。
+- `deploy/portable/windows/install.ps1`：`-WithRecording` 缺少 `httpx` 时改为按 `scripts/requirements.txt` 安装到同一录像 Python；其余复用/不重复安装逻辑保留；未新增录像服务。
+- `deploy/portable/windows/diagnose.ps1`：把解析到的实际录像 Python 通过 `--recording-python` 传入诊断。
+- `scripts/portable_cli.py` / `scripts/portable/diagnostics.py`：`diagnose` 新增 `--recording-python`；`check_recording_httpx` 在目标解释器与当前解释器不同时通过子进程检查目标解释器的 `httpx`；基础模式缺录像依赖仍仅警告，`-WithRecording`/`--require-recording` 时失败。
+- 端口兼容保持：团队 Compose 默认 Backend `8000`，P1.1 便携部署默认 `8001`；`deploy/demo.ps1` 的 `C:\ffmpeg\bin\ffprobe.exe` 仅作为可选兜底路径记录，未擅自修改组员新增代码。
+- `scripts/tests/test_portable_deploy.py` 同步更新共享解释器、`requirements.txt`、`--recording-python` 相关断言；未删除任何既有测试或组员测试。
+
+### 13.4 本轮本地全量检查实际结果（合并 team/main@c895cd9 后）
+
+| 检查 | 实际结果 |
+|---|---|
+| `pre-commit run --all-files` | **失败（组员历史遗留，未关闭/未删除检查）**：仅 `end-of-file-fixer` 对主干 #49 的 10 个 JSON（`docs/experiments/ai-video-check-2026-12-28/out/*.json`）缺少文件末尾换行报错并改写；已恢复这 10 个组员文件，未提交无关改动；其余 hooks（trailing-whitespace、check-yaml、check-json、merge-conflict、large-files、no-commit-to-branch、ruff、ruff-format、frontend eslint、frontend prettier）均通过 |
+| `pre-commit run --files <本次改动文件>` | 通过（本分支实际改动文件全部通过） |
+| `ruff check .` | All checks passed! |
+| `ruff format --check .` | 156 files already formatted |
+| Backend pytest（临时 DB/storage） | **111 passed, 1 warning**（Starlette deprecation warning） |
+| 真实 MQTT 测试 `backend/tests/test_p1_mqtt.py -v` | **1 passed, 1 warning** |
+| AI pytest（`ai-service/tests`） | **417 passed** |
+| Frontend lint / format:check / test / build | lint 通过；format:check 通过；**18 passed**；build 通过（仅 Vite chunk > 500 kB 提示） |
+| Scripts tests（`scripts/tests`） | **61 passed** |
+| Simulator tests（`simulator/tests`） | **46 passed, 13 skipped** |
+| PowerShell 脚本解析检查 | 全仓库 9 个 `.ps1` 文件全部解析通过 |
+| 提交信息检查 | 分支全部提交符合 Conventional Commits（合并提交使用 `chore(deploy): ...`） |
+| 敏感内容扫描 | 变更范围未包含模型权重、视频、数据库、密码、Token、私有配置、虚拟环境、node_modules 或本地临时部署包 |
+
+> 说明：`pre-commit run --all-files` 的失败来自主干历史遗留 JSON 文件末尾换行问题（#49 产物），本报告与 PR 中如实列出；本轮未修改/提交这些组员研究产物，也没有关闭或放宽任何检查。
+
+### 13.5 团队验证与 P1.1 实机验证区分及待复验事项
+
+- **团队主干验证（不等同于 P1.1 新环境实机验收）**：`docs/test_report_2026-12-29.md` 记录后端 111 passed、前端 18 passed、lint/format/build 通过，以及 Playwright 真实 MP4 当天回放/刷新/跨午夜/相邻边界验证、`media_pipeline.py` 测试视频增量登记与 `--auto-restart` 验证。
+- **P1.1 新环境已记录实机结果（用户提供，日期保留）**：Windows 录像依赖安装/诊断通过；真实 OV5647 RTSP 流 150 秒录制 3 段 MP4（29.79 MB），手动补登记与脚本自动登记成功，3 条记录 `ready/available`；网络断联后 launcher PID 6707 保持，摄像头/FFmpeg/AI/心跳自动恢复（publisher 重启计数 96）。以上录像实测基于合并前 `b23fc2d`。
+- **尚待实机复验（不能标记为全部通过）**：
+  1. 组员电脑真实跨设备部署；
+  2. 无 LCD 模式实机测试；
+  3. 开机自动启动实机测试；
+  4. 旧版本回滚验证；
+  5. ROI 同步实机确认；
+  6. 持续运行稳定性；
+  7. 合并后的团队主干连续自动录像、增量登记、当天回放与刷新在 P1.1 Windows + 树莓派新环境的实机复验。
+- 已知问题：长时间网络断联时 publisher 重启次数较多（实机记录重启计数 96，后续考虑重试退避优化）；`deploy/demo.ps1` 保留 `C:\ffmpeg\bin\ffprobe.exe` 可选兜底路径仅记录未改；不声称已解决全部检测框延迟问题；不包含 P1.3 低延迟实验功能；不修改既有 Backend/Frontend 核心业务逻辑，不改变 MQTT、ROI、行为 A 及称重融合契约。

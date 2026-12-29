@@ -60,6 +60,7 @@ def _build_context(args: argparse.Namespace) -> DiagnosticContext:
         timeout=args.timeout,
         require_ai=args.require_ai,
         require_recording=args.require_recording,
+        recording_python=getattr(args, "recording_python", None) or env.get("PURRWATCH_RECORDING_PYTHON") or None,
     )
 
 
@@ -104,6 +105,11 @@ def main(argv: list[str] | None = None) -> int:
         dest="require_recording",
         action="store_true",
         help="启用录像模式：FFmpeg/ffprobe/httpx 缺失或录像目录不可写时判定失败（默认仅警告）",
+    )
+    p_diag.add_argument(
+        "--recording-python",
+        default=None,
+        help="实际执行录像脚本的 Python（用于检查 httpx；默认当前解释器或 PURRWATCH_RECORDING_PYTHON）",
     )
     p_diag.add_argument("--json", dest="json_path", default="")
 

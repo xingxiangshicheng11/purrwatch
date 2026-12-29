@@ -414,6 +414,8 @@ def test_windows_recording_dependency_scripts_are_opt_in() -> None:
     assert "IsInRole" in install and "管理员" in install
     assert "PATH 刷新要求" in install and "重新打开" in install
     assert "scripts\\media_pipeline.py" in install
+    assert "requirements.txt" in install
+    assert "Resolve-PurrWatchRecordingPython" in install and "Resolve-PurrWatchRecordingPython" in diagnose
     assert "elseif (-not $WithRecording)" in install
     assert "media_pipeline" not in start and "recording" not in start.lower()
 
@@ -440,10 +442,17 @@ def test_windows_recording_dependency_scripts_are_opt_in() -> None:
         timeout=3.0,
         require_ai=False,
         require_recording=True,
+        recording_python="C:/py/record.exe",
     )
     ctx = portable_cli._build_context(args)
     assert ctx.require_recording is True
+    assert ctx.recording_python == "C:/py/record.exe"
     assert ctx.backend_port == 8001
+
+    target_missing = diagnostics.check_recording_httpx(
+        require_recording=True, python_executable="C:/nonexistent/record-python.exe"
+    )
+    assert target_missing.status == "fail" and "scripts/requirements.txt" in target_missing.fix
 
 
 def test_compose_defaults_and_precedence_preserve_team_compose(tmp_path: Path) -> None:

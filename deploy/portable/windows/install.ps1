@@ -188,34 +188,26 @@ if ($missingTools.Count -eq 0) {
     }
 }
 
-# 实际执行 scripts\media_pipeline.py 的 Python：显式参数/环境变量 > 普通终端 python（PATH）> backendPython
-$recordingPythonCandidates = @()
-if ($RecordingPython) { $recordingPythonCandidates += $RecordingPython }
-if ($env:PURRWATCH_RECORDING_PYTHON) { $recordingPythonCandidates += $env:PURRWATCH_RECORDING_PYTHON }
-$pathPy = Get-Command 'python.exe' -ErrorAction SilentlyContinue
-if (-not $pathPy) { $pathPy = Get-Command 'python' -ErrorAction SilentlyContinue }
-if ($pathPy -and $pathPy.Source) { $recordingPythonCandidates += $pathPy.Source }
-if ($env:PURRWATCH_PYTHON) { $recordingPythonCandidates += $env:PURRWATCH_PYTHON }
-$recordingPythonCandidates += $backendPython
-$recordingPython = ''
-foreach ($cand in ($recordingPythonCandidates | Where-Object { $_ } | Select-Object -Unique)) {
-    if (Test-Path -LiteralPath $cand) {
-        $recordingPython = (Resolve-Path -LiteralPath $cand).Path
-        break
-    }
-}
+# 实际执行 scripts\media_pipeline.py（以及 deploy\demo.ps1 的 `python ...`）的 Python：
+# 与 diagnose.ps1 共用 Resolve-PurrWatchRecordingPython（显式参数/环境变量 > PATH python > backendPython）
+$recordingPython = Resolve-PurrWatchRecordingPython -Root $root -Preferred $RecordingPython
 if ($recordingPython) {
     Write-Host "  实际执行录像脚本的 Python: $recordingPython"
     if (Test-PythonImports -Python $recordingPython -Modules @('httpx')) {
         Write-Ok "复用已有 httpx（录像登记依赖）：$recordingPython"
     } elseif ($WithRecording) {
         Write-Host "  缺少 httpx，安装到实际执行录像脚本的 Python 环境：$recordingPython ..."
-        & $recordingPython -m pip install httpx
+        $recRequirements = Join-Path (Join-Path $root 'scripts') 'requirements.txt'
+        if (Test-Path -LiteralPath $recRequirements) {
+            & $recordingPython -m pip install -r $recRequirements
+        } else {
+            & $recordingPython -m pip install 'httpx>=0.27'
+        }
         if ($LASTEXITCODE -ne 0 -or -not (Test-PythonImports -Python $recordingPython -Modules @('httpx'))) {
-            Write-Err "httpx 安装失败（Python: $recordingPython）；请检查 pip/网络或手动执行 `"$recordingPython`" -m pip install httpx"
+            Write-Err "httpx 安装失败（Python: $recordingPython）；请检查 pip/网络或手动执行 `"$recordingPython`" -m pip install -r scripts\requirements.txt"
             $failures += 1
         } else {
-            Write-Ok "httpx 安装完成（$recordingPython）"
+            Write-Ok "httpx 安装完成（$recordingPython；依赖来源 scripts/requirements.txt）"
         }
     } else {
         Write-Warn2 "录像脚本 Python 缺少 httpx（数据库 POST /api/recordings 登记需要）：$recordingPython；基础部署不需要录像可忽略；如需录像请运行 install.ps1 -WithRecording 或执行 `"$recordingPython`" -m pip install httpx"

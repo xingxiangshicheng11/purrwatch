@@ -24,6 +24,7 @@ param(
 $root = Get-PurrWatchRoot -StartDir $PSScriptRoot
 $python = Find-PurrWatchPython -Root $root
 if (-not $python) { Write-Err "未找到 Python；请先运行 install.ps1"; exit 1 }
+$recordingPython = Resolve-PurrWatchRecordingPython -Root $root
 $diagArgs = @(
     'diagnose', '--platform', 'windows', '--root', $root,
     '--host', $HostAddress, '--mqtt-port', "$MqttPort",
@@ -41,6 +42,7 @@ if ($Config) { $diagArgs += @('--config', $Config) }
 if ($LocalJson) { $diagArgs += @('--local-json', $LocalJson) }
 if ($RequireAI) { $diagArgs += '--require-ai' }
 if ($WithRecording) { $diagArgs += '--require-recording' }
+if ($recordingPython) { $diagArgs += @('--recording-python', $recordingPython) }
 if ($JsonPath) { $diagArgs += @('--json', $JsonPath) }
 Invoke-PurrWatchCli -Root $root -Python $python -CliArgs $diagArgs
 exit $LASTEXITCODE

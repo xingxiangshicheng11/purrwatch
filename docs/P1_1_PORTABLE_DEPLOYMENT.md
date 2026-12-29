@@ -2,6 +2,8 @@
 
 本指南面向 Windows 部署端（Docker + 桌面 PyTorch AI）与树莓派端（既有虚拟环境 + NCNN 模型 + 摄像头/RTSP/心跳/LCD 可选），不引入 P1.3 异步 RTSP 实验改动，不修改组员 Backend/Frontend/Simulator 核心业务逻辑，保持行为 A、MQTT/ROI/称重融合契约及个体身份识别默认关闭。
 
+> **文档状态说明（2026-12-29 同步 `team/main@c895cd9` 后）**：本分支已通过普通 merge 合入团队主干 #50/#51/#52/#54/#55/#56，完整保留组员新增功能与测试，同时保留 P1.1 跨设备部署能力。第 12、13 章中基于合并前 `b23fc2d` 的录像测试与限制属于历史记录（日期保持原样）；当前主干已实现连续自动录像、分段增量登记、当天录像回放与刷新、录像依赖检查，这些属于团队主干成果，不是本 P1.1 新开发。最新统一说明、Python/依赖/端口约定及组员快速部署指南见第 14 节。
+
 ## 1. 系统架构与设备分工
 
 ```text
@@ -77,8 +79,9 @@ powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1
   - 基础部署（不带 `-WithRecording`）缺少上述依赖时仅输出警告，不影响基础部署退出码；
   - `-WithRecording` 时：缺少 FFmpeg/ffprobe 才通过 `winget install --id Gyan.FFmpeg -e --scope user` 安装；若当前 PowerShell 是管理员上下文，会拒绝执行 `--scope user` 并提示改用普通（非管理员）PowerShell 或手工安装，避免管理员上下文冲突；
   - FFmpeg 安装完成后会明确提示 **PATH 刷新要求**：关闭并重新打开 PowerShell（或注销/重新登录）后再运行 `install.ps1` / `diagnose.ps1` / `scripts\media_pipeline.py`；
-  - 缺少 `httpx` 且带 `-WithRecording` 时，将 `httpx` 安装到实际执行录像脚本的 Python 环境（`-RecordingPython` > `PURRWATCH_RECORDING_PYTHON` > 普通终端 PATH 的 `python` > `PURRWATCH_PYTHON` > 本次解析的后端 Python），并打印该解释器路径；后续手动录像请使用该解释器或将其加入 PATH/激活对应 `.venv`；
+  - 缺少 `httpx` 且带 `-WithRecording` 时，按 `scripts/requirements.txt`（主干 #56 统一声明 `httpx>=0.27`）将 `httpx` 安装到实际执行录像脚本的 Python 环境；`install.ps1` 与 `diagnose.ps1` 共用 `_common.ps1` 的 `Resolve-PurrWatchRecordingPython`（`-RecordingPython` > `PURRWATCH_RECORDING_PYTHON` > 普通终端 PATH 的 `python` > `PURRWATCH_PYTHON` > 仓库 Python 解析器），并打印该解释器路径；后续手动录像请使用该解释器或将其加入 PATH/激活对应 `.venv`；
 - 调用 `scripts/portable_cli.py models verify` 校验模型 SHA256，缺失/不一致给出明确提示。
+- **“不默认启动录像”范围**：仅指 P1.1 便携 `deploy/portable/windows/start.ps1` 不启动录像；不限制团队 `deploy/demo.ps1`（主干 #54/#56 后默认自动录像，可用 `-SkipRecord` 关闭）。
 
 ## 4. 模型部署与校验
 
@@ -294,6 +297,7 @@ bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http:
 诊断项包括：Python 版本/依赖、模型文件与 SHA256、YAML/local.json 配置有效性（行为 A/身份关闭检查）、IP 解析/网络连接、MQTT Broker（真实 MQTT CONNECT/CONNACK）、RTSP 服务（真实 RTSP OPTIONS）、HLS 播放列表、Backend `/health`、Frontend、端口监听、摄像头/AI/心跳（登录态 API，未提供 Token 时标为不适用）、systemd 用户服务、LCD（无屏/无 `/proc/fb` 标为不适用）、树莓派温度/内存/`vcgencmd get_throttled`。每项输出 `通过/警告/失败/不适用`，不会仅凭进程存在判定服务正常；输出前统一脱敏 URL 凭据、密码、Token。
 - **Windows 录像依赖检查（可选）**：`录像依赖 FFmpeg/ffprobe`、`录像登记依赖 httpx`（检查当前执行诊断的 Python 环境并显示解释器路径）、`录像存储目录可写性`（`PURRWATCH_STORAGE_DIR` 或仓库 `storage/recordings`，用临时探针文件验证可写后删除）。
 - 基础部署模式（不带 `-WithRecording`/`--require-recording`）缺少上述录像依赖或目录不可写时仅标记 **警告**，不阻断基础部署；启用录像模式时上述任一项不满足标记 **失败**，诊断退出码非 0。
+- 录像依赖声明统一为 `scripts/requirements.txt`（`httpx>=0.27`）；`diagnose.ps1` 会把 `Resolve-PurrWatchRecordingPython` 解析的实际录像 Python 通过 `--recording-python` 传给 Python 诊断，检查该解释器中的 `httpx`（与 `install.ps1 -WithRecording` 及 `python scripts\media_pipeline.py`/`deploy/demo.ps1` 默认解释器一致）。
 
 ## 8. 更换组员电脑时的配置流程
 
@@ -479,7 +483,7 @@ bash deploy/portable/pi/purrwatch-ctl.sh start
 
 ## 13. Windows 手动录像测试流程（使用现有 scripts/media_pipeline.py）
 
-> 当前仅支持**手动运行现有 `scripts/media_pipeline.py record`，在录制结束后批量登记**到 `POST /api/recordings`（`--register` 已实机验证自动登记成功；已有文件可用现有 API 手动补登记）；**不支持/不声称已支持正式自动连续录像**，不实现新的常驻录像服务，**不默认启动任何录像进程**。AI 识别核心、树莓派 launcher/部署包、Backend/Frontend 业务逻辑、MQTT/ROI/行为 A 契约均未改变。
+> **历史基线说明（`b23fc2d`）**：本章 13.1–13.4 记录的是合并 `team/main@c895cd9` 之前、基于 `b23fc2d` 的手动录像测试流程与当时状态；其中“仅手动运行、录制结束才登记、不支持自动连续录像、前端仅回放昨天及更早”等是当时的历史缺口，不属于当前主干能力。合并后团队主干已实现连续自动录像、分段增量登记、当天回放与刷新（见第 14 节与 `deploy/README.md`，属团队主干成果）。P1.1 便携 `start.ps1` 仍**不默认启动录像**，该限制只针对 P1.1 便携脚本，不限制团队 `deploy/demo.ps1`（#54/#56 后默认自动录像，可用 `-SkipRecord` 关闭）。
 
 ### 13.1 前置依赖与诊断
 
@@ -521,7 +525,7 @@ $login = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8001/api/auth/log
   -ContentType 'application/json' -Body (@{ username = '<用户名>'; password = '<密码>' } | ConvertTo-Json)
 $env:PURRWATCH_TOKEN = $login.access_token
 
-# 2) 手动录制 120 秒（2 个 60 秒分段），结束后才登记到数据库；使用 install.ps1 打印的录像 Python 解释器
+# 2) 历史流程：手动录制 120 秒（2 个 60 秒分段），结束后才登记；当前主干已支持 --register-interval 增量登记（见第 14 节）
 python scripts\media_pipeline.py record `
   --source rtsp://127.0.0.1:8554/cam_bowls `
   --camera-id cam_bowls `
@@ -531,7 +535,7 @@ python scripts\media_pipeline.py record `
   --api-base http://127.0.0.1:8001
 ```
 
-- 录制结束（FFmpeg 退出）后脚本才将临时分段改名到 `storage/recordings/cam_bowls/<YYYY-MM-DD>/cam_bowls_<YYYYMMDD_HHMMSS>.mp4`，写入当天 `segments.csv`，并通过 `--register` 调 `POST /api/recordings`；录制进行中不是最终可登记状态，不提供自动重连/常驻守护。
+- **历史行为（b23fc2d）**：录制结束（FFmpeg 退出）后脚本才将临时分段改名到 `storage/recordings/cam_bowls/<YYYY-MM-DD>/cam_bowls_<YYYYMMDD_HHMMSS>.mp4`，写入当天 `segments.csv`，并通过 `--register` 调 `POST /api/recordings`；当时不提供自动重连/常驻守护。当前主干 #56 已支持 `--register-interval` 增量登记与 `--auto-restart` 持续录像，见第 14 节。
 - 若使用非 PATH 中的录像 Python 解释器，请将命令中的 `python` 替换为 `install.ps1` 打印的完整路径（或改用 `-RecordingPython` 指定）。
 - Token 仅通过环境变量 `PURRWATCH_TOKEN` 传入，脚本不打印 Token；不要把真实 Token、密码、数据库或录像提交 Git。
 
@@ -544,7 +548,7 @@ Invoke-RestMethod -Headers $h "http://127.0.0.1:8001/api/recordings?camera_id=ca
 # 期望分段 available=true、play_url=/api/recordings/{id}/file；再用浏览器/HTTP 验证文件为 video/mp4
 ```
 
-- 前端回放当前按既有口径只展示昨天及更早的录像，当天分段可先用上述 API 验证；不要为此修改 Backend/Frontend 业务逻辑。
+- **历史说明（b23fc2d）**：当时前端回放仅展示昨天及更早，当天分段先用 API 验证；当前团队主干 #50/#54/#55 已实现当天录像回放与刷新（见第 14 节）。
 
 ### 13.4 真实摄像头录像测试结果记录（2026-12-29，实机复测通过）
 
@@ -558,7 +562,153 @@ Invoke-RestMethod -Headers $h "http://127.0.0.1:8001/api/recordings?camera_id=ca
 | 合计 | 总录像时长 **150 秒**，总大小 **29.79 MB** |
 | Windows 录像依赖安装与诊断 | 已通过相关检查（`install.ps1 -WithRecording` / `diagnose.ps1 -WithRecording`） |
 | 网络断联与自动恢复 | 网络断联后 launcher PID 保持 **6707**，摄像头、FFmpeg、AI 及心跳均自动恢复；观察到 publisher 重启计数达到 **96**，后续考虑长时间断网重试退避优化（本轮未修改 launcher） |
-| 连续自动录像 | **待组员完善**，本轮不声称已支持正式自动连续录像 |
-| 当天前端回放 | **待组员完善/确认**，本轮未执行前端回放验收，不虚构回放结果 |
+| 连续自动录像 | **历史状态（b23fc2d）**：当时待组员完善；合并 `team/main@c895cd9` 后已由团队主干 #56 实现，见第 14 节（团队验证与 P1.1 新环境实机复验分开记录） |
+| 当天前端回放 | **历史状态（b23fc2d）**：当时未执行/待组员完善；合并后已由团队主干 #50/#54/#55 实现，P1.1 新环境实机复验仍待做，不虚构已验收 |
 
 - 本轮文档更新只记录用户实机验收结果，未提交任何真实录像 MP4、数据库、日志、密码或 Token；验收证据汇总见 `docs/evidence/2026-12-29/p1_1_real_camera_recording_acceptance.md`。
+- 以上实测事实与日期（2026-12-29）来自合并前 `b23fc2d` 基线，原样保留；与合并 `team/main@c895cd9` 后的团队验证结果、P1.1 新环境实机复验分开记录（见第 14.2 节及 `docs/test_report_2026-12-29.md`）。
+
+
+## 14. 同步 team/main@c895cd9 后的当前状态与组员快速部署指南（2026-12-29）
+
+### 14.1 同步结果与功能归属
+
+- 本分支通过**普通 merge** 合入 `team/main@c895cd9`（合并提交 `eb9c206`，保留已有提交历史，不使用 rebase/force push），完整保留团队主干 PR #50/#51/#52/#54/#55/#56 的功能与测试，同时保留 P1.1 已实现的跨设备部署能力。
+- 历史基线说明：第 12、13 章及历史验收记录基于合并前 `b23fc2d`；其中 2026-12-29 的真实摄像头 120 秒 + 30 秒（3 段 MP4 / 150 秒 / 29.79 MB）等实测事实与日期保持原样。当时发现的“仅录制结束才登记、无连续自动录像、无当天回放”属于 `b23fc2d` 历史状态，不是当前缺口。
+- 当前主干已有能力（**属团队主干成果，不作为本 P1.1 个人新开发功能**）：
+
+| 能力 | 团队主干来源/位置 | 说明 |
+|---|---|---|
+| 连续自动录像 | #56；`scripts/media_pipeline.py record --duration 0 --auto-restart --restart-delay 3` | 断流/进程退出后自动重启；P1.1 不重复开发 |
+| 分段增量登记 | #56；`--register --register-interval 2`、`scripts/requirements.txt`（`httpx>=0.27`） | 录制运行中每完成一段即 `POST /api/recordings` |
+| 当天录像回放与刷新、跨午夜/相邻边界 | #50/#54/#55；`frontend/src/prototype/console.js` | 监控页“今天/回放”、“看今天回放”入口、刷新录像、跨午夜裁剪、相邻分段边界修复 |
+| 录像依赖检查 | #56（`scripts/requirements.txt`、`media_pipeline.py` 明确 httpx 提示、`deploy/demo.ps1` 预检 ffmpeg/ffprobe/httpx）；P1.1 补充 `install.ps1 -WithRecording` / `diagnose.ps1 -WithRecording` | 统一依赖声明，不重复安装、不新建重复录像服务 |
+
+- P1.1 保留/补充的能力：项目路径与配置自动定位、Windows 一键安装/启动/停止/诊断、树莓派独立 launcher、LCD 可选模式、用户级 systemd 模板（未在实机启用/开机自启）、模型 SHA256 校验、可选录像依赖安装与诊断、中文部署文档与脱敏验收证据。
+- 本次未引入 P1.3 异步 RTSP 实验内容与 B2.0 研究代码；未修改 `main` 或其他组员分支。
+
+### 14.2 团队验证与 P1.1 新环境实机验证的区分
+
+- **团队主干验证（来自 `docs/test_report_2026-12-29.md`，不等同于 P1.1 新环境实机验收）**：
+  - 后端 111 passed；前端 18 passed；lint / format:check / build 通过；
+  - Playwright 使用真实 MP4 验证当天回放、刷新录像、跨午夜分段、相邻分段边界；
+  - `media_pipeline.py` 用测试视频验证分段增量登记与 `--auto-restart` 持续录像。
+- **P1.1 已记录实机结果（日期 2026-12-29 保留；录像部分基于 `b23fc2d` 基线）**：真实树莓派 OV5647 RTSP 流录制 150 秒生成 3 段 MP4、共 29.79 MB；首次手动补登记与第二次脚本自动登记成功，3 条记录 `status=ready`、`available=true`；Windows 录像依赖安装与诊断通过；网络断联后 launcher PID 保持 6707，摄像头/FFmpeg/AI/心跳自动恢复（记录 publisher 重启计数 96）。详情见 13.4 节与 `docs/evidence/2026-12-29/p1_1_real_camera_recording_acceptance.md`。
+- **尚待 P1.1 新环境实机复验事项（不能直接标记全部实机通过）**：
+  1. 组员电脑真实跨设备部署；
+  2. 无 LCD 模式实机测试；
+  3. 开机自动启动实机测试；
+  4. 旧版本回滚验证；
+  5. ROI 同步实机确认；
+  6. 持续运行稳定性；
+  7. 同步后的团队主干连续自动录像、增量登记、当天前端回放在 P1.1 Windows + 树莓派新环境的实机复验（团队主干已有独立验证记录）。
+
+### 14.3 依赖、Python 解释器与端口统一约定
+
+- **录像依赖统一声明**：`scripts/requirements.txt`（当前 `httpx>=0.27`）；FFmpeg 与 ffprobe 需同时存在。
+- **两种使用方式（按需选择，不重复安装已有依赖）**：
+  1. P1.1 推荐：`powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1 -WithRecording`（检查并复用 ffmpeg/ffprobe/httpx；缺失才安装；管理员上下文不执行 `winget --scope user`；安装 FFmpeg 后重开终端刷新 PATH）；
+  2. 直接在运行录像脚本的 Python 中执行：`python -m pip install -r scripts\requirements.txt`（适合已自备 Python 环境的组员）。
+- **Python 解释器统一**：`install.ps1` 与 `diagnose.ps1` 共用 `deploy/portable/windows/_common.ps1` 的 `Resolve-PurrWatchRecordingPython`，优先级为 `-RecordingPython` > `PURRWATCH_RECORDING_PYTHON` > PATH 中的 `python`（与 `python scripts\media_pipeline.py`、`deploy/demo.ps1` 默认执行环境一致）> `PURRWATCH_PYTHON` > 仓库 Python 解析器（`.venv`/PATH）。`diagnose.ps1 -WithRecording` 通过 `--recording-python` 将同一解释器传给 Python 诊断，检查该解释器中的 `httpx`；请使用 `install.ps1` 打印的解释器路径执行手动录像。
+- **端口兼容（保持不变）**：团队 `deploy/docker-compose.yml` 未设置环境变量时 Backend 默认 **8000**（`deploy/demo.ps1` 默认 8000）；P1.1 便携 Compose 默认 Backend **8001**（`-BackendPort`/`PURRWATCH_BACKEND_PORT`/`.env` 可覆盖）。录像登记与诊断的 `--api-base` 使用当前实际端口（P1.1 默认 `http://127.0.0.1:8001`）。
+- **“不默认启动录像”的准确范围**：仅指 P1.1 便携 `deploy/portable/windows/start.ps1` 不启动录像；不限制团队 `deploy/demo.ps1`（#54/#56 后默认自动录像，可用 `-SkipRecord` 关闭），不修改组员代码。
+- **已知遗留（仅记录、未擅自修改组员代码）**：`deploy/demo.ps1` 的 `Find-Ffprobe` 保留可选兜底路径 `C:\ffmpeg\bin\ffprobe.exe`（仅在命令行/环境变量/ffmpeg 同目录/PATH/WinGet 均未找到时尝试，不阻碍运行）；后续由组员决定是否清理。
+
+### 14.4 组员快速部署指南
+
+#### 1) 如何获取 P1.1 分支
+
+```powershell
+git fetch team --prune
+git checkout -b feat/ai-portable-deployment team/feat/ai-portable-deployment
+# 或创建独立 worktree，避免影响其他工作区：
+git worktree add ..\purrwatch_p1_1_deployment team/feat/ai-portable-deployment
+# 已在本地该分支时：
+# git checkout feat/ai-portable-deployment
+# git pull --ff-only team feat/ai-portable-deployment
+```
+
+（分支推送后远端分支名为 `team/feat/ai-portable-deployment`；若已通过 PR 合入 `team/main`，直接从最新 `team/main` 拉取即可。）
+
+#### 2) 如何运行 Windows 一键安装脚本
+
+```powershell
+cd <仓库根目录>
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1
+```
+
+#### 3) 如何选择 `-WithRecording` 和 `-WithAI`
+
+| 参数 | 作用 | 说明 |
+|---|---|---|
+| 无参数 | 基础部署依赖 | 检查/复用 Python、`.venv`、Node/npm、Docker，校验模型清单；不安装录像/AI 重依赖 |
+| `-WithAI` | 桌面 PyTorch AI 依赖 | 仅在缺少 torch/ultralytics/cv2 等时安装 `ai-service/requirements-heavy.txt`；已有 AI 环境通过 `-AiPython`/`PURRWATCH_AI_PYTHON` 复用，不重复安装 |
+| `-WithRecording` | 可选录像依赖 | 检查/复用 FFmpeg、ffprobe、httpx（`scripts/requirements.txt`）；缺失才安装到实际录像 Python；不启动录像；请在普通（非管理员）PowerShell 中运行，FFmpeg 安装后重开终端刷新 PATH |
+| `-WithAI -WithRecording` | 同时启用两组依赖 | 各自按“已有则复用、缺失才安装”处理 |
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1 -WithAI
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1 -WithRecording
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\install.ps1 -WithAI -WithRecording
+# 已有 AI 环境时：
+$env:PURRWATCH_AI_PYTHON = "C:\path\to\existing\python.exe"
+```
+
+#### 4) 如何启动、停止项目及进行故障诊断
+
+```powershell
+# 启动 Docker 服务（Mosquitto / Backend / Frontend / MediaMTX；P1.1 start.ps1 不启动录像）
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start.ps1
+# 可选：启动桌面 PyTorch AI（复用已有环境与模型）
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start-ai.ps1
+# 状态与诊断
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\status.ps1
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -WithRecording
+# 停止（保留容器与数据；兼容只停便携 AI）
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\stop.ps1
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\stop.ps1 -StopAIOnly
+```
+
+#### 5) 如何配置组员电脑 IP 与树莓派连接
+
+- Windows 主机：从 `deploy/portable/deploy.env.example` 复制为未跟踪 `.env`，或在命令行/环境变量设置 `PURRWATCH_HOST`/`PURRWATCH_PUBLIC_HOST` 为组员电脑局域网 IPv4（如 `10.x.x.x`）；按需放行 TCP 1883/8554/8888/8001/8080；默认端口保持团队 8000 / P1.1 便携 8001 的区分，录像命令使用实际端口。
+- 树莓派：默认只读复用已有 `~/purrwatch-launcher/local.json`（不覆盖、不输出密码）；或复制 `deploy/portable/pi/local.example.json` 为未跟踪的 `deploy/portable/pi/local.json`，将 `host` 改为 Windows 电脑 IP，设置 `api_port=8001`、`mqtt_port=1883`、`rtsp_port=8554`、`camera_id=cam_bowls`、`framebuffer=/dev/fb0`；可用 `PURRWATCH_PI_LOCAL_JSON`/环境变量覆盖。
+- 只读确认配置（密码脱敏）与启动：
+
+```bash
+cd ~/purrwatch_p1_1_deployment
+bash deploy/portable/pi/purrwatch-ctl.sh show-config
+bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http://<windows-ip>:8001
+bash deploy/portable/pi/purrwatch-ctl.sh start
+```
+
+- 树莓派完整上传/校验/解压/回滚步骤见第 12.3 节；旧 `~/purrwatch-launcher`、`~/purrwatch_p1_scope_edge`、旧模型/虚拟环境/旧 `purrwatch-visual.service` 保持不变。
+
+#### 6) 如何复用或获取模型权重并做 SHA256 校验
+
+- 清单与期望 SHA256：`deploy/portable/model_manifest.json`（真实值，详见第 4 节）；模型权重不入 Git、不自动下载、不修改模型文件。
+- 优先复用已有文件：桌面 PyTorch 用 `PURRWATCH_DESKTOP_WEIGHTS`/`PURRWATCH_AI_WEIGHTS` 指向已有权重，或放到 `ai-service/weights/` 等候选目录；树莓派用 `PURRWATCH_PI_MODEL_DIR`/`PURRWATCH_NCNN_MODEL_DIR` 指向已有 `yolo26n_cat_ncnn_fp16_640`，或复用 `~/purrwatch_pi_runtime/models/...`。缺失时向模型/资产负责人获取原文件，勿用来源不明副本。
+- 校验命令（缺文件或 SHA256 不一致返回非 0）：
+
+```powershell
+python scripts\portable_cli.py models list
+python scripts\portable_cli.py models verify
+python scripts\portable_cli.py models verify --json storage\test\models.json
+```
+
+#### 7) 如何完成跨设备实际验收
+
+1. Windows：`start.ps1` 成功，`diagnose.ps1` 基础服务通过；录像场景加跑 `install.ps1 -WithRecording` 与 `diagnose.ps1 -WithRecording`。
+2. 树莓派：`purrwatch-ctl.sh show-config` 脱敏配置正确，`diagnose` 通过，`start` 后 `status` 显示 `stream_healthy=true`、camera/ffmpeg/AI 存活且帧计数增长；前端实时 HLS/检测框、LCD（如有）、MQTT 与摄像头心跳正常；SSH 断开后持续运行；网络断联后自动恢复（关注 publisher 重启计数，长时间断网退避优化待后续）。
+3. 录像与回放（团队主干已有能力；P1.1 新环境实机复验待做，不应直接宣称全部实机通过）：
+   - 手动有限时长验证（端口使用实际解析值）：`python scripts\media_pipeline.py record --source rtsp://127.0.0.1:8554/cam_bowls --camera-id cam_bowls --segment 60 --duration 120 --register --register-interval 2 --api-base http://127.0.0.1:8001`；
+   - 持续录像参照主干 `deploy/README.md` 的 `--duration 0 --auto-restart --restart-delay 3 --register --register-interval 2` 命令（显式手动启动；P1.1 `start.ps1` 不默认启动录像）；
+   - 验证 `GET /api/recordings?camera_id=cam_bowls` 分段 `ready/available`，并在主干前端监控页用当天回放/“刷新录像”验证；团队验证记录见 `docs/test_report_2026-12-29.md`。
+4. 待实机复验项见 14.2 节（组员电脑跨设备部署、无 LCD 模式、开机自启、旧版回滚、ROI 同步、持续运行稳定性及主干新能力在 P1.1 新环境复验）。
+
+### 14.5 保护范围与回滚
+
+- 本次同步仅在 Windows 独立 Git 工作区进行；未自动重新构建正在运行的 Docker 服务，未替换树莓派已验证部署包，未修改旧 launcher、旧 systemd 服务、模型或虚拟环境。
+- 未引入 P1.3 异步 RTSP 实验与 B2.0 研究内容；未新建重复录像服务；未改变 MQTT、ROI、行为 A 及称重融合契约。
+- 如最新主干需要重新打包或重新部署树莓派，先列出必要性及回归计划并等待确认后再执行。

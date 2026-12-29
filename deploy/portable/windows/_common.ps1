@@ -47,6 +47,31 @@ function Find-PurrWatchPython {
     return $null
 }
 
+function Resolve-PurrWatchRecordingPython {
+    param(
+        [string]$Root,
+        [string]$Preferred = ''
+    )
+    # Keep installation, diagnostics and scripts\media_pipeline.py / deploy\demo.ps1 consistent:
+    # explicit override > PURRWATCH_RECORDING_PYTHON > PATH python (what `python script.py` runs) >
+    # PURRWATCH_PYTHON > repository Python resolver (.venv / PATH).
+    $candidates = @()
+    if ($Preferred) { $candidates += $Preferred }
+    if ($env:PURRWATCH_RECORDING_PYTHON) { $candidates += $env:PURRWATCH_RECORDING_PYTHON }
+    $cmd = Get-Command 'python.exe' -ErrorAction SilentlyContinue
+    if (-not $cmd) { $cmd = Get-Command 'python' -ErrorAction SilentlyContinue }
+    if ($cmd -and $cmd.Source) { $candidates += $cmd.Source }
+    if ($env:PURRWATCH_PYTHON) { $candidates += $env:PURRWATCH_PYTHON }
+    $fallback = Find-PurrWatchPython -Root $Root
+    if ($fallback) { $candidates += $fallback }
+    foreach ($cand in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
+        if (Test-Path -LiteralPath $cand) {
+            return (Resolve-Path -LiteralPath $cand).Path
+        }
+    }
+    return $null
+}
+
 function Test-PythonImports {
     param([string]$Python, [string[]]$Modules)
     if (-not $Python -or $Modules.Count -eq 0) { return $true }

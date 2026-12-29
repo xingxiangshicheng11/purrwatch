@@ -74,6 +74,7 @@ class DiagnosticContext:
     timeout: float = 3.0
     require_ai: bool = False
     require_recording: bool = False
+    recording_python: str | None = None
 
     def resolved_platform(self) -> str:
         if self.platform in {"windows", "pi"}:
@@ -270,18 +271,43 @@ def check_recording_tools(
     )
 
 
+def _interpreter_has_module(
+    python_path: str,
+    module: str,
+    module_present: Callable[[str], bool] | None = None,
+) -> bool:
+    """Check a module in the exact interpreter that will run the recording script."""
+    if module_present is not None:
+        try:
+            return bool(module_present(module))
+        except Exception:  # noqa: BLE001
+            return False
+    try:
+        if Path(python_path).resolve() == Path(sys.executable).resolve():
+            return _module_present(module)
+    except OSError:
+        pass
+    code = "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec(sys.argv[1]) is not None else 1)"
+    try:
+        proc = subprocess.run(
+            [python_path, "-c", code, module],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+        return proc.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def check_recording_httpx(
     *,
     require_recording: bool = False,
     module_present: Callable[[str], bool] | None = None,
     python_executable: str | None = None,
 ) -> CheckResult:
-    present_fn = module_present or _module_present
     python_path = python_executable or sys.executable
-    try:
-        present = bool(present_fn("httpx"))
-    except Exception:  # noqa: BLE001
-        present = False
+    present = _interpreter_has_module(python_path, "httpx", module_present)
     if present:
         return CheckResult(
             "录像登记依赖 httpx",
@@ -290,8 +316,9 @@ def check_recording_httpx(
             category="recording",
         )
     fix = (
-        "运行 deploy/portable/windows/install.ps1 -WithRecording（将 httpx 安装到该 Python 环境），"
-        f'或执行 "{python_path}" -m pip install httpx'
+        "运行 deploy/portable/windows/install.ps1 -WithRecording"
+        "（按 scripts/requirements.txt 将 httpx 安装到该 Python 环境），"
+        f'或执行 "{python_path}" -m pip install -r scripts/requirements.txt'
     )
     return CheckResult(
         "录像登记依赖 httpx",
@@ -1089,7 +1116,13 @@ def run_platform_diagnostics(ctx: DiagnosticContext) -> list[CheckResult]:
     results: list[CheckResult] = []
     results.extend(check_python_environment(platform_name, require_ai=ctx.require_ai))
     if platform_name == "windows":
-        results.extend(check_recording_dependencies(root, require_recording=ctx.require_recording))
+        results.extend(
+            check_recording_dependencies(
+                root,
+                require_recording=ctx.require_recording,
+                python_executable=ctx.recording_python,
+            )
+        )
     else:
         results.append(
             CheckResult(
