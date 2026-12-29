@@ -3118,13 +3118,10 @@ function findEvent(id) {
 function cameraFormModal(cam) {
   const editing = !!cam;
   const v = cam || {};
-  openModal(`<h3>${editing ? '编辑摄像头' : '添加摄像头'}</h3><p class="modal-sub">摄像头配置会保存到当前用户账号；ID 留空时由后端自动生成，名称必填。</p>
-    <div class="field"><label>摄像头 ID（字母/数字/下划线/横线）</label><input id="camId" value="${esc(v.id || '')}" ${editing ? 'disabled' : ''} placeholder="例如：cam_bowls，留空自动生成" /></div>
+  openModal(`<h3>${editing ? '编辑摄像头' : '添加摄像头'}</h3>
+    <div class="field"><label>摄像头 ID（字母/数字/下划线/横线）</label><input id="camId" value="${esc(v.id || '')}" ${editing ? 'disabled' : ''} placeholder="留空自动生成" /></div>
     <div class="field"><label>名称（必填）</label><input id="camName" value="${esc(v.name || '')}" placeholder="例如：宿舍摄像头" /></div>
     <div class="field"><label>位置</label><input id="camLocation" value="${esc(v.location || '')}" placeholder="例如：宿舍" /></div>
-    <div class="field"><label>RTSP 地址（可选）</label><input id="camRtsp" value="${esc(v.rtsp_url || '')}" placeholder="rtsp://..." /></div>
-    <div class="field"><label>HLS 地址（可选）</label><input id="camHls" value="${esc(v.hls_url || '')}" placeholder="http://127.0.0.1:8888/cam_bowls/index.m3u8" /></div>
-    <p class="field-hint">首版只验收 1 路摄像头；修改后刷新监控页生效，摄像头需要独立心跳保持在线。</p>
     <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-camera" data-edit="${editing ? '1' : '0'}" data-id="${esc(v.id || '')}">保存</button></div>`);
 }
 
@@ -3184,10 +3181,10 @@ const actions = {
   'manage-cameras': () => {
     if (isMockMode()) { toast('离线演示模式只读，不能管理摄像头', '📷'); return; }
     const cams = state.cameras || [];
-    openModal(`<h3>摄像头管理</h3><p class="modal-sub">当前账号已配置 ${cams.length} 路摄像头；首版只验收 1 路，添加后可立即在监控页切换。</p>
+    openModal(`<h3>摄像头管理</h3>
       <div class="device-list">${cams.length ? cams.map(c => `<div class="device-row">
         <span class="device-ico">📷</span>
-        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(c.name)}</strong><span class="chip ${c.status === 'online' ? 'chip-sage' : 'chip-rose'}">${c.status === 'online' ? '在线' : '离线'}</span></div><span>${esc(c.id)}${c.location ? ' · ' + esc(c.location) : ''}</span></div>
+        <div class="device-info"><div class="row" style="gap:8px"><strong>${esc(c.name)}</strong><span class="chip ${c.status === 'online' ? 'chip-sage' : 'chip-rose'}">${c.status === 'online' ? '在线' : '离线'}</span></div><span>${c.location ? esc(c.location) : ''}</span></div>
         <button class="link-btn" data-action="camera-form" data-id="${esc(c.id)}">编辑</button>
       </div>`).join('') : '<div class="empty" style="padding:20px 0">还没有摄像头，点下方添加</div>'}</div>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">关闭</button><button class="btn btn-primary" data-action="camera-form">＋ 添加摄像头</button></div>`);
@@ -3204,12 +3201,16 @@ const actions = {
     const name = ($('#camName')?.value || '').trim();
     const id = editing ? (el.dataset.id || '') : ($('#camId')?.value || '').trim();
     if (!name) { toast('请填写摄像头名称', '📷'); return; }
+    const exist = editing ? (state.cameras || []).find(c => c.id === id) : null;
     const payload = {
       name,
-      location: ($('#camLocation')?.value || '').trim() || null,
-      rtsp_url: ($('#camRtsp')?.value || '').trim() || null,
-      hls_url: ($('#camHls')?.value || '').trim() || null
+      location: ($('#camLocation')?.value || '').trim() || null
     };
+    /* 编辑时保留已有的取流地址：界面上不再暴露 RTSP/HLS 填写项 */
+    if (exist) {
+      payload.rtsp_url = exist.rtsp_url || null;
+      payload.hls_url = exist.hls_url || null;
+    }
     try {
       let saved;
       if (editing) {
