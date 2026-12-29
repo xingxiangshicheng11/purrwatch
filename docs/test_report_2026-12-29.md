@@ -64,6 +64,8 @@
 | 点击今日 seed 事件（事件时刻不在录像内） | 自动跳最近可用分段并显示提示，视频可加载 |
 | 页面异常 | 无 page error、无失败请求、无控制台错误 |
 
+补充：用仓库 `视频/` 目录 3 个真实视频实测（`2db02b7639ab1c43c6ee7d075e888abf.mp4` 20.92s 作为今日第 1 段、`7b04c47fc62641d00ee431ad0ffb424a.mp4` 14.87s 作为今日第 2 段、`b1d1fc5d94793d49a90e3e6c2f4de5e8.mp4` 9.87s 作为昨日 23:59:55 跨午夜段）：三段 `available=true`，页面不刷新刷新录像后均可起播，`readyState=4`、时长分别约 20.92/14.87/9.87s、`currentTime` 前进；跨午夜段在今日被裁剪为 `00:00–00:00:05` 一段、昨日为 `23:59–24:00` 一段；相邻分段边界点击修复为归属下一段（`segmentAt` 使用 `[from,to)`），无 page error/失败请求/控制台错误。证据：`test-results/2026-12-29-video-replay/video_replay_results.json`。
+
 ## 6. 本轮未覆盖 / 后续建议
 
 - 未在真实 MediaMTX + `deploy/demo.ps1` 全流程下重跑自动录像（脚本已更新并通过 UTF-8 PowerShell 语法解析；回放播放使用真实 mp4 + 后端录制注册接口验证）；媒体链路历史证据见 `docs/test_report_2026-12-25.md` 与 `test-results/2026-12-28-video/`。

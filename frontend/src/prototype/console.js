@@ -817,7 +817,10 @@ function dayGaps(date, camId) {
 /* 同一时间点可能有多个摄像头的分段：优先当前回放摄像头，其次任意可用分段 */
 function segmentAt(date, sec, camId) {
   const camFilter = camId && camId !== 'all' ? camId : null;
-  const segs = daySegments(date, camFilter).filter(s => sec >= s.from && sec <= s.to);
+  const all = daySegments(date, camFilter);
+  /* 相邻分段边界按 [from, to) 归属下一段，避免点在下一段开头却播回上一段 */
+  let segs = all.filter(s => sec >= s.from && sec < s.to);
+  if (!segs.length) segs = all.filter(s => sec >= s.from && sec <= s.to);
   if (!segs.length) return null;
   const wanted = camId && camId !== 'all' ? camId : CAM.id;
   /* 边界上可能同时命中两段：优先真的有录像文件的那段 */
@@ -3493,7 +3496,7 @@ const actions = {
       state.replayPlaying = true;
       state.replayType = '全部';
       state.replaySkipSnap = true;
-      const covering = availableSegments(d, 'all').find(s => ev.sec >= s.from && ev.sec <= s.to);
+      const covering = availableSegments(d, 'all').find(s => ev.sec >= s.from && ev.sec < s.to);
       if (covering) {
         state.selectedEvent = ev.id;
         state.replaySec = ev.sec;
@@ -3530,7 +3533,7 @@ const actions = {
     state.liveTab = 'replay';
     state.replayDate = d;
     state.replaySkipSnap = true;
-    const covering = availableSegments(d, 'all').find(s => e.sec >= s.from && e.sec <= s.to);
+    const covering = availableSegments(d, 'all').find(s => e.sec >= s.from && e.sec < s.to);
     if (covering) {
       state.selectedEvent = e.id;
       state.replaySec = e.sec;
@@ -3558,7 +3561,7 @@ const actions = {
     const d = e.date || state.replayDate || TODAY;
     if (d !== state.replayDate) state.replayDate = d;
     state.replaySkipSnap = true;
-    const covering = availableSegments(d, state.replayCam).find(s => e.sec >= s.from && e.sec <= s.to);
+    const covering = availableSegments(d, state.replayCam).find(s => e.sec >= s.from && e.sec < s.to);
     if (covering) {
       state.selectedEvent = e.id;
       state.replaySec = e.sec;
@@ -4439,10 +4442,10 @@ function snapReplayToEvent() {
   const usable = availableSegments(state.replayDate, cam);
   if (usable.length) {
     /* 当前播放位置已经在可用分段内：只有附近有事件时才对到事件，不把用户拉出录像 */
-    const currentSeg = usable.find(s => state.replaySec >= s.from && state.replaySec <= s.to);
+    const currentSeg = usable.find(s => state.replaySec >= s.from && state.replaySec < s.to);
     if (currentSeg) {
       if (evs.length && !momentOf(evs, state.replaySec)) {
-        const evInSeg = evs.find(e => e.sec >= currentSeg.from && e.sec <= currentSeg.to);
+        const evInSeg = evs.find(e => e.sec >= currentSeg.from && e.sec < currentSeg.to);
         if (evInSeg) {
           state.replaySec = evInSeg.sec;
           state.selectedEvent = evInSeg.id;
@@ -4451,7 +4454,7 @@ function snapReplayToEvent() {
       return;
     }
     /* 优先落到有录像覆盖的事件上，避免事件时刻没有 mp4 */
-    const eventInSeg = evs.find(e => usable.some(s => e.sec >= s.from && e.sec <= s.to));
+    const eventInSeg = evs.find(e => usable.some(s => e.sec >= s.from && e.sec < s.to));
     if (eventInSeg) {
       state.replaySec = eventInSeg.sec;
       state.selectedEvent = eventInSeg.id;
