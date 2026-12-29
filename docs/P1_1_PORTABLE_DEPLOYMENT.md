@@ -129,20 +129,77 @@ if p.exists():
 PY
 ```
 
-> 说明：当前开发机 SSH 到 `jizhi@10.205.254.4` 在 banner 阶段超时，无法直接读取实机最新 `~/purrwatch-launcher/purrwatch_service.py` 源码；正式将实机已验证 launcher 源码纳入项目前，需先执行上述只读命令并由人工 diff 核对。本项目提供的 `scripts/portable/pi_launcher.py`/`pi_worker.py` 是按已确认接口（`PiDetector/VideoSource/FramebufferDisplay/pipeline.run`、`local.json`、`Progress.update` 同时检查 `frame` 与 `out_time_us`）实现的便携版本，**待实机验收后再切换**，不替代旧版回滚基线。
+### 5.1.1 已确认的树莓派实机环境（2026-12-29 用户提供）
+
+- IP `10.205.254.4`，用户 `jizhi`，Debian 13 aarch64，可用内存约 1.5 GiB，CPU 温度 61.3°C，`throttled=0x0`；
+- LCD `/dev/fb0` (`fb_ili9486`)；`Linger=yes`；旧用户级 `purrwatch-visual.service` 为 `inactive`、`disabled`；当前无 `rpicam-vid`/`ffmpeg`/Python AI 运行进程；
+- 已有虚拟环境中 `cv2`、`ncnn`、`picamera2`、`yaml`、`paho.mqtt.client` 均可正常导入；
+- 实机 NCNN 640 模型 3 个文件 SHA256 与 `deploy/portable/model_manifest.json` **完全一致**：
+  - `model.ncnn.bin` `eefa86fa54a1fd2a2b2d55983d0d0893e0729521eebd564ed1677d1a67da9f4c`
+  - `model.ncnn.param` `a95fa2e5a90332645b2dcb1a7fa1b2782fe890b73a761e5cbff59e5f9ce5b3ff`
+  - `metadata.yaml` `26479c15874ff872b652c86a0f89892ebe4359f09e8bcc9dda84085af9d08621`
+
+> 说明：开发机当前 `ssh -o BatchMode=yes jizhi@10.205.254.4` 返回 `Permission denied (publickey,password)`，需要交互式密码；未尝试绕过认证，也未向树莓派写入任何文件。请先手动执行下文只读命令/SCP 获取旧 launcher 源码与配置结构，再由开发侧完成旧/新 launcher 对比与最终隔离部署。本项目提供的 `scripts/portable/pi_launcher.py`/`pi_worker.py` 是按已确认接口（`PiDetector/VideoSource/FramebufferDisplay/pipeline.run`、`local.json`、`Progress.update` 同时检查 `frame` 与 `out_time_us`）实现的便携版本，**待实机验收后再切换**，不替代旧版回滚基线。
+
+#### 手动只读获取旧 launcher（交互式密码，不复制凭据/状态/日志）
+
+```powershell
+# 1) 先只读列出 ~/purrwatch-launcher 中文件（排除凭据/日志/状态；输入 SSH 密码）
+ssh jizhi@10.205.254.4 "find ~/purrwatch-launcher -maxdepth 3 -type f ! -name 'local.json' ! -name '*.log' ! -name '*.pid' ! -name '*.state' ! -name '*.db' ! -name '*.sqlite*' ! -name '.env*' ! -name '*token*' ! -name '*secret*' -printf '%P\n' | sort"
+
+# 2) 仅从上面列表中挑选明确需要的 Python / Shell / 测试 / systemd 模板 / 文档文件，逐个复制到本地暂存目录
+$stage = "C:\Users\31384\AppData\Local\Temp\opencode\pi_launcher_readonly"
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+scp jizhi@10.205.254.4:~/purrwatch-launcher/purrwatch_service.py "$stage\"
+# 例：实机有 start_purrwatch.sh / stop_purrwatch.sh / status_purrwatch.sh / README.md / *.service 时逐个 scp：
+# scp jizhi@10.205.254.4:~/purrwatch-launcher/<脚本名>.sh "$stage\"
+# scp jizhi@10.205.254.4:~/purrwatch-launcher/<文档或模板名> "$stage\"
+# 禁止复制：local.json（完整）、任何密码/Token 文件、*.log、*.pid、*.state、*.db、.env*
+```
+
+路径核实只读命令（一并返回结果）：
+
+```bash
+readlink -f ~/purrwatch_pi_runtime/.venv/bin/python
+find ~/purrwatch_pi_runtime ~/purrwatch_pi_lightweight_pipeline_eval -maxdepth 5 \
+  \( -name tracker_standalone.py -o -name metadata.yaml -o -name model.ncnn.bin -o -name 'local*.yaml' \) -print
+systemctl --user cat purrwatch-visual.service
+python3 - <<'PY'
+import json, pathlib
+p = pathlib.Path.home() / "purrwatch-launcher/local.json"
+if p.exists():
+    d = json.loads(p.read_text(encoding="utf-8"))
+    def redact(o, k=""):
+        if isinstance(o, dict):
+            return {kk: redact(v, kk) for kk, v in o.items()}
+        if isinstance(o, list):
+            return [redact(v, k) for v in o]
+        if any(s in k.lower() for s in ("pass", "token", "secret", "pwd", "key")):
+            return "***"
+        return o
+    def shape(o):
+        if isinstance(o, dict):
+            return {k: shape(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [shape(v) for v in o]
+        return type(o).__name__
+    print("keys:", json.dumps(shape(d), ensure_ascii=False))
+    print("redacted:", json.dumps(redact(d), ensure_ascii=False))
+PY
+```
 
 ### 5.2 部署与启动（不重装依赖/不覆盖旧目录）
 
-建议将本仓库复制/解压到树莓派**独立目录**（例如 `~/purrwatch_portable_repo`，不要覆盖 `~/purrwatch_p1_scope_edge`、`~/purrwatch-launcher`、`~/purrwatch_pi_runtime`、`~/purrwatch_pi_lightweight_pipeline_eval`）。复用已有依赖与模型：
+建议将本仓库复制/解压到树莓派**独立目录**（例如 `~/purrwatch_p1_1_deployment`，不要覆盖 `~/purrwatch_p1_scope_edge`、`~/purrwatch-launcher`、`~/purrwatch_pi_runtime`、`~/purrwatch_pi_lightweight_pipeline_eval`）。复用已有依赖与模型：
 
 ```bash
 # 在独立仓库目录执行；复用 ~/purrwatch_pi_runtime/.venv 与已有 NCNN 640 模型
-./deploy/portable/pi/purrwatch-ctl.sh show-config
-./deploy/portable/pi/purrwatch-ctl.sh run      # 前台运行/调试（等价 systemd 使用方式）
+bash deploy/portable/pi/purrwatch-ctl.sh show-config
+bash deploy/portable/pi/purrwatch-ctl.sh run      # 前台运行/调试（等价 systemd 使用方式）
 # 或后台运行（SSH 断开后继续）：
-./deploy/portable/pi/purrwatch-ctl.sh start
-./deploy/portable/pi/purrwatch-ctl.sh status
-./deploy/portable/pi/purrwatch-ctl.sh stop
+bash deploy/portable/pi/purrwatch-ctl.sh start
+bash deploy/portable/pi/purrwatch-ctl.sh status
+bash deploy/portable/pi/purrwatch-ctl.sh stop
 ```
 
 常用覆盖方式（命令行 > 环境变量 > `~/purrwatch-launcher/local.json` > 根 `.env` > YAML）：
@@ -217,7 +274,7 @@ powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start-ai.ps1 `
 # Windows
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -JsonPath storage\test\windows_diag.json
 # 树莓派（含 API 查询时设置 PURRWATCH_TOKEN 或账号/密码环境变量；不打印凭据）
-./deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http://<windows-ip>:8000 --json storage/test/pi_diag.json
+bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http://<windows-ip>:8000 --json storage/test/pi_diag.json
 ```
 
 诊断项包括：Python 版本/依赖、模型文件与 SHA256、YAML/local.json 配置有效性（行为 A/身份关闭检查）、IP 解析/网络连接、MQTT Broker（真实 MQTT CONNECT/CONNACK）、RTSP 服务（真实 RTSP OPTIONS）、HLS 播放列表、Backend `/health`、Frontend、端口监听、摄像头/AI/心跳（登录态 API，未提供 Token 时标为不适用）、systemd 用户服务、LCD（无屏/无 `/proc/fb` 标为不适用）、树莓派温度/内存/`vcgencmd get_throttled`。每项输出 `通过/警告/失败/不适用`，不会仅凭进程存在判定服务正常；输出前统一脱敏 URL 凭据、密码、Token。
@@ -238,7 +295,7 @@ powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -J
 ## 9. 有 LCD 与无 LCD 运行方式
 
 - **有 LCD（实机 480×320 RGB565，确认 `/proc/fb` 为 fb0）**：
-  `./deploy/portable/pi/purrwatch-ctl.sh run --display on --framebuffer /dev/fb0`
+  `bash deploy/portable/pi/purrwatch-ctl.sh run --display on --framebuffer /dev/fb0`
   或环境变量 `PURRWATCH_PI_DISPLAY=on PURRWATCH_PI_FRAMEBUFFER=/dev/fb0`；诊断检查设备存在与尺寸色深，显示失败返回明确错误。
 - **无 LCD（无屏模式）**：`--display off` 或 `PURRWATCH_PI_DISPLAY=off`，worker 不打开 framebuffer，其余采集/推流/AI/MQTT/心跳正常运行。
 - **自动模式（默认 `auto`）**：`/dev/fb0` 存在且当前用户可写时启用显示，否则记录警告并使用无屏模式；不修改 LCD 驱动或系统配置。
@@ -285,7 +342,7 @@ powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -J
   停止/回滚不会删除 `data/`、`storage/`、已有数据库或其他 Docker 项目；本地生成的 `storage/portable/` 可按需手动保留/清理，模板配置未被修改。
 - **树莓派**：
   ```bash
-  ./deploy/portable/pi/purrwatch-ctl.sh stop
+  bash deploy/portable/pi/purrwatch-ctl.sh stop
   systemctl --user disable --now purrwatch-portable.service 2>/dev/null || true
   # 旧版本保持原样，直接用原有方式启动/确认：
   systemctl --user start purrwatch-visual.service 2>/dev/null || ~/purrwatch-launcher/start_purrwatch.sh

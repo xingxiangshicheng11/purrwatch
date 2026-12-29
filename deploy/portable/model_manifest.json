@@ -51,6 +51,12 @@
         "deployment/raspberry_pi_lightweight_pipeline/models/yolo26n_cat_ncnn_fp16_640",
         "deployment/raspberry_pi_lightweight_pipeline/deployment_package_b1_16_2c_6_1/models/yolo26n_cat_ncnn_fp16_640"
       ],
+      "search_dir_name": "yolo26n_cat_ncnn_fp16_640",
+      "search_dirs": [
+        "~/purrwatch_pi_runtime",
+        "~/purrwatch_pi_lightweight_pipeline_eval",
+        "~/purrwatch_p1_scope_edge"
+      ],
       "files": {
         "metadata.yaml": {
           "size": 448,

@@ -52,6 +52,30 @@ def load_manifest(root: Path, path: str | Path | None = None) -> dict[str, Any]:
     return data
 
 
+def _bounded_search_dirs(base: Path, target_name: str, max_depth: int = 3, max_entries: int = 1500) -> list[Path]:
+    """Find directories named target_name under base, skipping venv/node_modules/cache trees."""
+    found: list[Path] = []
+    skip_names = {".venv", "node_modules", ".git", "__pycache__", "storage", "outputs", "site-packages"}
+    if not base.is_dir():
+        return found
+    start_depth = len(base.parts)
+    visited = 0
+    for current, dirs, _files in os.walk(base):
+        visited += 1
+        if visited > max_entries:
+            break
+        current_path = Path(current)
+        depth = len(current_path.parts) - start_depth
+        dirs[:] = [name for name in dirs if name not in skip_names and not name.startswith(".")]
+        if current_path.name == target_name:
+            found.append(current_path)
+            dirs[:] = []
+            continue
+        if depth >= max_depth:
+            dirs[:] = []
+    return found
+
+
 def _candidate_paths(
     root: Path, entry: Mapping[str, Any], env: Mapping[str, str], override: str | Path | None
 ) -> list[Path]:
@@ -69,6 +93,11 @@ def _candidate_paths(
         candidates.append(Path(root) / relative)
         for ancestor in Path(root).resolve().parents[:4]:
             candidates.append(ancestor / relative)
+    search_name = entry.get("search_dir_name")
+    if search_name:
+        for raw in entry.get("search_dirs", []) or []:
+            base = Path(os.path.expandvars(str(raw))).expanduser()
+            candidates.extend(_bounded_search_dirs(base, str(search_name)))
     # Deduplicate preserving order; relative candidates resolve against repo root.
     resolved: list[Path] = []
     seen: set[str] = set()

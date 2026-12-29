@@ -768,6 +768,7 @@ def detect_conflicts(
     proc_root: Path = Path("/proc"),
     which=shutil.which,
     run_cmd=None,
+    framebuffer_device: str = "/dev/fb0",
 ) -> list[str]:
     """Read-only check for old purrwatch camera/LCD/services to avoid simultaneous runs."""
     conflicts: list[str] = []
@@ -780,16 +781,44 @@ def detect_conflicts(
         except Exception:  # noqa: BLE001
             pass
     if proc_root.exists():
-        needles = ("purrwatch-launcher/purrwatch_service.py", "purrwatch_p1_scope_edge")
+        needles = ("purrwatch_service.py", "purrwatch-launcher", "purrwatch_p1_scope_edge")
+        own_pid = os.getpid()
         for entry in proc_root.iterdir():
             if not entry.name.isdigit():
                 continue
+            pid = int(entry.name)
             try:
                 cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace")
             except OSError:
                 continue
-            if any(needle in cmdline for needle in needles):
-                conflicts.append(f"检测到旧版 purrwatch 进程 PID {entry.name}: {redact_text(cmdline[:120])}")
+            cwd = ""
+            try:
+                cwd = os.readlink(entry / "cwd")
+            except OSError:
+                cwd = ""
+            # Exclude our own portable launcher/worker; match old launcher path/worker name or old edge dir.
+            is_own = (
+                "pi_launcher.py" in cmdline
+                or "scripts/portable/pi_worker.py" in cmdline
+                or "portable_cli.py" in cmdline
+            )
+            if not is_own and (any(needle in cmdline for needle in needles) or "purrwatch-launcher" in cwd):
+                conflicts.append(f"检测到旧版 purrwatch 进程 PID {pid}: {redact_text(cmdline[:120])}")
+                continue
+            # Detect any other process holding the LCD framebuffer (new/old cannot share LCD).
+            if framebuffer_device and pid != own_pid:
+                fd_dir = entry / "fd"
+                try:
+                    for fd in fd_dir.iterdir():
+                        try:
+                            target = os.readlink(fd)
+                        except OSError:
+                            continue
+                        if target == framebuffer_device:
+                            conflicts.append(f"检测到进程 PID {pid} 正在占用 LCD {framebuffer_device}")
+                            break
+                except OSError:
+                    pass
     return conflicts
 
 

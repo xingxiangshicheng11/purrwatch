@@ -482,9 +482,43 @@ def test_pi_runtime_config_commands_and_conflicts(tmp_path: Path) -> None:
     (proc_root / "456").mkdir()
     (proc_root / "456" / "cmdline").write_bytes(b"python\x00scripts/portable/pi_launcher.py\x00run\x00")
     assert pi_launcher.is_our_launcher_process(456, proc_root=proc_root) is True
+    # Old launcher started with bare filename from its cwd must also be detected.
+    (proc_root / "789").mkdir()
+    (proc_root / "789" / "cmdline").write_bytes(b"python\x00purrwatch_service.py\x00")
+    conflicts2 = pi_launcher.detect_conflicts(proc_root=proc_root, which=lambda name: None)
+    assert any("789" in item for item in conflicts2)
+    # Portable worker must not be treated as the old service.
+    (proc_root / "790").mkdir()
+    (proc_root / "790" / "cmdline").write_bytes(b"python\x00scripts/portable/pi_worker.py\x00--config\x00x\x00")
+    conflicts3 = pi_launcher.detect_conflicts(proc_root=proc_root, which=lambda name: None)
+    assert not any("790" in item for item in conflicts3)
     empty_proc = tmp_path / "empty_proc"
     empty_proc.mkdir()
     assert pi_launcher.detect_conflicts(proc_root=empty_proc, which=lambda name: None) == []
+
+
+def test_model_manifest_search_dirs_bounded(tmp_path: Path) -> None:
+    manifest_dir = tmp_path / "deploy" / "portable"
+    manifest_dir.mkdir(parents=True)
+    target = tmp_path / "pi_home" / "models" / "yolo26n_cat_ncnn_fp16_640"
+    target.mkdir(parents=True)
+    data = b"x"
+    (target / "model.bin").write_bytes(data)
+    manifest = {
+        "schema": 1,
+        "models": {
+            "pi_model": {
+                "kind": "directory",
+                "candidates": [],
+                "search_dir_name": "yolo26n_cat_ncnn_fp16_640",
+                "search_dirs": [str(tmp_path / "pi_home")],
+                "files": {"model.bin": {"size": 1, "sha256": hashlib.sha256(data).hexdigest()}},
+            }
+        },
+    }
+    (manifest_dir / "model_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    result = verify_model("pi_model", root=tmp_path)
+    assert result.status == "pass" and Path(result.path) == target.resolve()
 
 
 def test_heartbeat_worker_retries_and_never_leaks_credentials(tmp_path: Path) -> None:

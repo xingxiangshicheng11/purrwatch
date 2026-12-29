@@ -11,7 +11,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=__REPO_ROOT__
 Environment=PURRWATCH_ROOT=__REPO_ROOT__
-ExecStart=__REPO_ROOT__/deploy/portable/pi/purrwatch-ctl.sh run
+ExecStart=/bin/bash __REPO_ROOT__/deploy/portable/pi/purrwatch-ctl.sh run
 KillSignal=SIGTERM
 TimeoutStopSec=30
 Restart=on-failure

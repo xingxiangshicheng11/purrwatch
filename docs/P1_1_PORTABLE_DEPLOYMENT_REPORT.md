@@ -159,8 +159,8 @@
 
 | 项目 | 命令 | 实际结果 |
 |---|---|---|
-| 新增便携部署测试 | `pytest scripts/tests/test_portable_deploy.py -q` | **19 passed**（项目根/优先级/脱敏/模型 SHA256/文件与目录模型/诊断四态/MQTT CONNECT/RTSP OPTIONS/HTTP/心跳/Compose 参数/Progress 双指标/Pi 配置与命令/冲突检查/心跳重试/worker display/桌面 AI 配置/无个人路径与 PS 解析） |
-| Scripts 全量 | `pytest scripts/tests -q` | **48 passed**（原 29 + 新增 19） |
+| 新增便携部署测试 | `pytest scripts/tests/test_portable_deploy.py -q` | **20 passed**（项目根/优先级/脱敏/模型 SHA256/文件与目录/有界 search_dirs/诊断四态/MQTT CONNECT/RTSP OPTIONS/HTTP/心跳/Compose 参数/Progress 双指标/Pi 配置与命令/冲突检查（含旧 service 裸文件名与 LCD 占用）/心跳重试/worker display/桌面 AI 配置/无个人路径与 PS 解析） |
+| Scripts 全量 | `pytest scripts/tests -q` | **49 passed**（原 29 + 新增 20） |
 | AI 全量 | `cd ai-service && pytest tests -q` | **417 passed**（9.51s） |
 | Backend 全量 | `pytest -c backend\pytest.ini backend\tests -q`（临时 DB/storage） | **111 passed, 1 warning**（10.20s） |
 | Backend 真实 MQTT 兼容 | `pytest -c backend\pytest.ini backend\tests\test_p1_mqtt.py -q` | **1 passed**（4.36s，真实本地 amqtt Broker + AI EdgeAdapter 子进程） |
@@ -264,3 +264,100 @@ PY
 2. **Frontend 组员**：确认是否清理 `frontend/src/mock/data.js` 示例 RTSP IP、`console.js` 历史路径注释；验证更换电脑后 HLS 基址/端口配置与实时监控页面；#49 JSON EOF 问题仍按既有记录处理。
 3. **Backend/组长**：确认 `deploy/docker-compose.yml` 新增环境变量默认值保持团队用法兼容；确认示例种子 IP 是否调整；确认 P1.1 分支推送/PR 时机与实机切换审批流程。
 4. **AI/树莓派**：确认实机已有 NCNN 模型 SHA256 与 `model_manifest.json` 一致、虚拟环境复用路径及 `Progress.update` 双指标修复在实机 launcher 中的实际代码；如实际采集命令不同，通过环境变量/隔离配置适配而不覆盖旧 launcher。
+
+
+## 9. 实机部署准备阶段更新（2026-12-29）
+
+### 9.1 实机环境与模型 SHA256 核对
+
+用户提供的真实树莓派环境：IP `10.205.254.4`、用户 `jizhi`、Debian 13 aarch64、可用内存约 1.5 GiB、CPU 温度 61.3°C、`throttled=0x0`；LCD `/dev/fb0` (`fb_ili9486`)；`Linger=yes`；旧用户级 `purrwatch-visual.service` 为 `inactive`/`disabled`；当前无 `rpicam-vid`、`ffmpeg`、Python AI 运行进程；已有虚拟环境 `cv2`、`ncnn`、`picamera2`、`yaml`、`paho.mqtt.client` 均正常导入。
+
+模型 SHA256 与 `deploy/portable/model_manifest.json` 比对结果（用户实机实测 vs 清单）：
+
+| 文件 | 实机 SHA256（用户提供） | `model_manifest.json` | 结果 |
+|---|---|---|---|
+| `model.ncnn.bin` | `eefa86fa54a1fd2a2b2d55983d0d0893e0729521eebd564ed1677d1a67da9f4c` | `eefa86fa54a1fd2a2b2d55983d0d0893e0729521eebd564ed1677d1a67da9f4c` | ✅ 完全一致 |
+| `model.ncnn.param` | `a95fa2e5a90332645b2dcb1a7fa1b2782fe890b73a761e5cbff59e5f9ce5b3ff` | `a95fa2e5a90332645b2dcb1a7fa1b2782fe890b73a761e5cbff59e5f9ce5b3ff` | ✅ 完全一致 |
+| `metadata.yaml` | `26479c15874ff872b652c86a0f89892ebe4359f09e8bcc9dda84085af9d08621` | `26479c15874ff872b652c86a0f89892ebe4359f09e8bcc9dda84085af9d08621` | ✅ 完全一致 |
+
+结论：P1.1 模型清单与实机 NCNN 640 模型一致，可在最终部署时复用实机模型，不需要重新下载/复制权重（直接 `PURRWATCH_PI_MODEL_DIR` 指向现目录或由清单自动搜索并通过 SHA256 校验）。
+
+### 9.2 SSH 认证状态与只读 launcher 获取缺口
+
+- 本轮实际执行 `ssh -o BatchMode=yes -o ConnectTimeout=10 jizhi@10.205.254.4 "echo OK; hostname; uname -a; ls -la ~/purrwatch-launcher"` 返回 `Permission denied (publickey,password)`：当前 OpenSSH 无免密公钥，需要交互式密码。按用户要求**未尝试绕过认证、未尝试密码猜测**。
+- 因此尚未复制 `~/purrwatch-launcher/` 源码到本地，旧/新 launcher 逐项对比（摄像头采集参数、FFmpeg 推流参数、Progress 双指标修复、MQTT 连接配置、心跳机制、LCD、断线恢复、行为 A、进程退出资源释放）**保持待办**，不虚构已完成。
+- 已提供手动执行的只读 SCP 指令（见 `docs/P1_1_PORTABLE_DEPLOYMENT.md` 5.1.1 节与本报告 9.5）：先 `ssh` 只读列出文件，再仅对列表中的 Python/Shell/测试/systemd 模板/文档逐个 `scp` 到本地暂存目录；明确排除完整 `local.json`、密码/Token 文件、`*.log`、`*.pid`、`*.state`、`*.db`、`.env*`。同时给出 `readlink`/`find`/`systemctl --user cat` 与脱敏 `local.json` 结构检查命令，用于核实运行时/模型/配置实际路径。
+- 本轮未向树莓派写入任何文件，未安装/启用新版 systemd 服务，未修改旧启动程序与旧 `purrwatch-visual.service`。
+
+### 9.3 本轮本地代码改进（基于已知实机环境）
+
+1. **模型定位增强**：`models.py` 支持清单 `search_dir_name` + `search_dirs` 有界搜索（跳过 `.venv`/`node_modules`/缓存/输出目录，最多 3 层），Pi 模型清单新增 `~/purrwatch_pi_runtime`、`~/purrwatch_pi_lightweight_pipeline_eval`、`~/purrwatch_p1_scope_edge` 搜索目录；即使实机模型实际路径与默认候选不同，也可按真实路径自动发现并做 SHA256 校验；新增测试覆盖。
+2. **旧进程/LCD 冲突检测增强**：`pi_launcher.detect_conflicts` 在原有旧服务/旧路径检查基础上，新增对裸 `purrwatch_service.py` 进程名、进程 cwd 位于 `purrwatch-launcher`、以及占用 `/dev/fb0` 的其他进程检测（排除本便携 `pi_launcher.py`/`pi_worker.py`/`portable_cli.py`）；拒绝新旧版本同时占用摄像头/LCD；新增测试覆盖。
+3. **systemd 模板兼容**：用户级模板 `ExecStart` 改为 `/bin/bash __REPO_ROOT__/deploy/portable/pi/purrwatch-ctl.sh run`，避免 Windows 打包/文件权限导致脚本不可执行；文档命令统一使用 `bash deploy/portable/pi/purrwatch-ctl.sh ...`；结合实机 `Linger=yes` 记录用户级自启前提（仍不自动安装/启用）。
+4. 更新部署指南中实机环境、模型 SHA256 比对、手动只读 SCP 指令及路径核实命令；更新自动化测试计数（便携测试 20 passed，Scripts 全量 49 passed）；Ruff check/format 通过。
+
+### 9.4 独立部署方案（计划，尚未写入树莓派）
+
+目标目录：`~/purrwatch_p1_1_deployment`（独立于旧 `~/purrwatch-launcher`、`~/purrwatch_p1_scope_edge`、`~/purrwatch_pi_runtime`、`~/purrwatch_pi_lightweight_pipeline_eval`；不覆盖任何旧目录/文件；复用 `~/purrwatch_pi_runtime/.venv` 与实机 NCNN 模型；不重装依赖；暂不写文件/暂不安装 systemd，等待用户确认）。
+
+待用户完成 9.2 只读 launcher 获取与关键路径核实、完成旧/新 launcher 对比及必要兼容修复后再执行以下计划（命令完整版见部署指南；以下仅列流程）：
+
+```powershell
+# Windows PowerShell：仅打包源码/配置模板/部署脚本（不含模型、视频、数据库、node_modules、.venv、.env、local.json、logs）
+$wt = 'E:\English file\pet visual model	eam_integration\purrwatch_p1_1_deployment'
+$pkg = Join-Path $env:TEMP 'purrwatch_p1_1_deploy.tgz'
+tar --exclude=.git --exclude=.venv --exclude=node_modules --exclude=storage --exclude=data --exclude=frontend/dist --exclude=__pycache__ -czf $pkg -C $wt .
+Get-FileHash $pkg -Algorithm SHA256
+scp $pkg jizhi@10.205.254.4:~/
+```
+
+```bash
+# 树莓派（等待用户确认后才执行）：解包到独立新目录（不覆盖旧目录）
+test ! -e ~/purrwatch_p1_1_deployment
+mkdir -p ~/purrwatch_p1_1_deployment
+tar -xzf ~/purrwatch_p1_1_deploy.tgz -C ~/purrwatch_p1_1_deployment
+cd ~/purrwatch_p1_1_deployment
+# 只读配置解析（复用旧 local.json，但不在新目录写入旧配置）与诊断
+PURRWATCH_PI_LOCAL_JSON="$HOME/purrwatch-launcher/local.json" PURRWATCH_PI_RUNTIME_SRC="$HOME/purrwatch_pi_runtime"   bash deploy/portable/pi/purrwatch-ctl.sh show-config
+PURRWATCH_PI_LOCAL_JSON="$HOME/purrwatch-launcher/local.json" PURRWATCH_PI_RUNTIME_SRC="$HOME/purrwatch_pi_runtime"   bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http://<windows-ip>:8000
+# 启动/停止/状态（最终启动参数需与旧 launcher 审计对齐；LCD 有屏/无屏通过 --display on|off 验证）
+PURRWATCH_PI_LOCAL_JSON="$HOME/purrwatch-launcher/local.json" PURRWATCH_PI_RUNTIME_SRC="$HOME/purrwatch_pi_runtime"   bash deploy/portable/pi/purrwatch-ctl.sh start
+bash deploy/portable/pi/purrwatch-ctl.sh status
+bash deploy/portable/pi/purrwatch-ctl.sh stop
+```
+
+验收要点（待执行）：推流/RTSP 与 MediaMTX 可播放、AI 推理/MQTT tracking 与 zone 发布（行为 A，无重复进食/饮水/禁区 event）、摄像头心跳与后端 offline/online 状态、LCD `/dev/fb0` 有屏显示、`--display off` 无屏运行、SSH 断开后继续运行、断流/重连恢复、旧 `purrwatch-visual.service` 仍 inactive/disabled 且可回滚启动；全部通过后再讨论是否安装/启用独立用户级 `purrwatch-portable.service`（需再次确认）。
+
+### 9.5 需要用户手动执行的只读命令（摘要）
+
+```powershell
+# 交互式输入密码，只读列出旧 launcher 文件（排除凭据/日志/状态）
+ssh jizhi@10.205.254.4 "find ~/purrwatch-launcher -maxdepth 3 -type f ! -name 'local.json' ! -name '*.log' ! -name '*.pid' ! -name '*.state' ! -name '*.db' ! -name '*.sqlite*' ! -name '.env*' ! -name '*token*' ! -name '*secret*' -printf '%P\n' | sort"
+$stage = "C:\Users\31384\AppData\Local\Temp\opencode\pi_launcher_readonly"
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+# 根据实际列表逐个复制明确需要的文件，例如：
+scp jizhi@10.205.254.4:~/purrwatch-launcher/purrwatch_service.py "$stage\"
+# scp jizhi@10.205.254.4:~/purrwatch-launcher/<start/stop/status>.sh "$stage\"
+# scp jizhi@10.205.254.4:~/purrwatch-launcher/<systemd模板或文档> "$stage\"
+```
+
+```bash
+# 树莓派只读核实运行时/模型/配置路径与 redacted local.json 结构
+readlink -f ~/purrwatch_pi_runtime/.venv/bin/python
+find ~/purrwatch_pi_runtime ~/purrwatch_pi_lightweight_pipeline_eval -maxdepth 5 \
+  \( -name tracker_standalone.py -o -name metadata.yaml -o -name model.ncnn.bin -o -name 'local*.yaml' \) -print
+systemctl --user cat purrwatch-visual.service
+python3 - <<'PY'
+import json, pathlib
+p = pathlib.Path.home() / "purrwatch-launcher/local.json"
+if p.exists():
+    d = json.loads(p.read_text(encoding="utf-8"))
+    def shape(o):
+        if isinstance(o, dict): return {k: shape(v) for k, v in o.items()}
+        if isinstance(o, list): return [shape(v) for v in o]
+        return type(o).__name__
+    print(json.dumps(shape(d), ensure_ascii=False, indent=2))
+PY
+```
+
+> 后续待用户提供上述只读输出/旧 launcher 源码后：逐项对比日志并在需要时修正 `scripts/portable/pi_launcher.py` 的采集/FFmpeg/配置映射；重新运行测试；再提交部署计划等待确认。仍不 push、不创建 PR、不修改远端分支。
