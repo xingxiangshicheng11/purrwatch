@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import time
@@ -89,7 +90,12 @@ VIDEO_CONFIG: dict[str, dict[str, Any]] = {
 }
 
 REQUIRED_HEAVY_FILES_OUTSIDE = [
-    Path(r"E:\English file\pet visual model\runs\cat_detection\yolo26n_coco\weights\best.pt"),
+    Path(
+        os.environ.get(
+            "PURRWATCH_DESKTOP_WEIGHTS",
+            str(Path(__file__).resolve().parents[1] / "weights" / "yolo26n_cat.pt"),
+        )
+    ),
 ]
 
 

@@ -21,15 +21,11 @@ PurrWatch 的猫检测跟踪与事件识别模块：读取测试视频或 RTSP �
 
 ## 环境
 
-已在本机用 Miniconda 建好隔离环境 `purrwatch`（Python 3.12）：
+可使用任意 Python 3.11+ 环境（推荐仓库根 `.venv` 或已有 Conda/虚拟环境，复用已安装依赖）：
 
 ```powershell
-# 直接指定解释器（推荐）
-E:\miniconda3\envs\purrwatch\python.exe --version
-
-# 或在 PowerShell 中激活
-& E:\miniconda3\shell\condabin\conda-hook.ps1
-conda activate purrwatch
+# 使用当前环境 Python（或替换为已有环境解释器路径）
+python --version
 ```
 
 依赖安装（新机器复现时）：
@@ -143,22 +139,22 @@ python -m pytest tests -q
 
 ByteTrack 的关联匹配依赖 `lap==0.5.14`（已固定写入 `requirements-heavy.txt`，并已安装到 `purrwatch` 环境；无需升级 torch / CUDA / Ultralytics / OpenCV）。
 
-配置文件：`configs/tracking.yaml`。字段包括 `model_path`、`device`、`classes`、`conf`、`iou`、`imgsz`、`source_video`、`output_video`、`tracker`、`show`、`save`、`line_width`、`show_fps`、`show_frame_index`；相对路径以 `ai-service/` 为基准。默认输入为单猫测试视频 `E:\English file\pet visual model\_ai_work_backup\ai-service\assets\videos\Black and white cat.mp4`（原文件未移动），输出到 `outputs/tracking/black_and_white_cat_tracked.mp4`。
+配置文件：`configs/tracking.yaml`。字段包括 `model_path`、`device`、`classes`、`conf`、`iou`、`imgsz`、`source_video`、`output_video`、`tracker`、`show`、`save`、`line_width`、`show_fps`、`show_frame_index`；相对路径以 `ai-service/` 为基准。默认输入为相对路径 `assets/videos/Black and white cat.mp4`（模板占位，本地素材不入库），输出到 `outputs/tracking/black_and_white_cat_tracked.mp4`。
 
 在 `ai-service/` 目录执行：
 
 ```powershell
 # 1) 实时窗口 + 保存视频（默认配置；窗口内按 P 暂停/继续，按 Q 退出，视频结束自动退出）
-E:\miniconda3\envs\purrwatch\python.exe -m app.tracking_main --config configs\tracking.yaml
+python -m app.tracking_main --config configs\tracking.yaml
 
 # 2) 无窗口自动运行并保存视频（适合批量/CI 验证）
-E:\miniconda3\envs\purrwatch\python.exe -m app.tracking_main --config configs\tracking.yaml --no-show
+python -m app.tracking_main --config configs\tracking.yaml --no-show
 
 # 3) 多猫视频验证（覆盖输入与输出路径）
-E:\miniconda3\envs\purrwatch\python.exe -m app.tracking_main --config configs\tracking.yaml --no-show --source "E:\English file\pet visual model\_ai_work_backup\ai-service\assets\videos\Multiple cats.mp4" --output outputs\tracking\multiple_cats_tracked.mp4
+python -m app.tracking_main --config configs\tracking.yaml --no-show --source "assets/videos/Multiple cats.mp4" --output outputs\tracking\multiple_cats_tracked.mp4
 
 # 4) CPU 推理或调试前 N 帧
-E:\miniconda3\envs\purrwatch\python.exe -m app.tracking_main --config configs\tracking.yaml --no-show --device cpu --max-frames 30
+python -m app.tracking_main --config configs\tracking.yaml --no-show --device cpu --max-frames 30
 ```
 
 常用参数：

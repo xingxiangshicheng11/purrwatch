@@ -53,6 +53,8 @@ BearPi A/B/C（E53-IA1/IS1/SF1）
 
 ## 本地部署
 
+> 跨设备便携部署（Windows 一键脚本、模型 SHA256 校验、树莓派便携 launcher、统一诊断与回滚）见 [docs/P1_1_PORTABLE_DEPLOYMENT.md](docs/P1_1_PORTABLE_DEPLOYMENT.md)。
+
 ### 1. 环境
 
 - Python 3.13（仓库当前使用 `.venv/`）
@@ -116,8 +118,8 @@ npm --prefix frontend run dev
 
 ```powershell
 # 后端全量测试（使用隔离测试库，不污染 demo 数据；示例路径）
-$env:PURRWATCH_DB_PATH = "C:\Temp\purrwatch-test.db"
-$env:PURRWATCH_STORAGE_DIR = "C:\Temp\purrwatch-storage"
+$env:PURRWATCH_DB_PATH = "$env:TEMP\purrwatch-test.db"
+$env:PURRWATCH_STORAGE_DIR = "$env:TEMP\purrwatch-storage"
 $env:PURRWATCH_MQTT_ENABLED = "false"
 .\.venv\Scripts\python.exe -m pytest -q backend\tests
 

@@ -21,6 +21,9 @@ storage/clips/
 storage/snapshots/
 storage/reference_images/
 storage/test/
+storage/portable/
+deploy/portable/pi/local.json
+deploy/portable/windows/local.env
 
 # Local env
 .env

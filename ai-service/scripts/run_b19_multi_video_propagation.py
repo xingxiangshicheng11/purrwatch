@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -110,7 +111,12 @@ def _bbox(shape: dict[str, Any]) -> list[float]:
 
 def _protected_hashes() -> dict[str, str | None]:
     paths = {
-        "weights": Path(r"E:\English file\pet visual model\runs\cat_detection\yolo26n_coco\weights\best.pt"),
+        "weights": Path(
+            os.environ.get(
+                "PURRWATCH_DESKTOP_WEIGHTS",
+                str(Path(__file__).resolve().parents[1] / "weights" / "yolo26n_cat.pt"),
+            )
+        ),
         "tracking_config": DEFAULT_CONFIG_PATH,
         "eating_final_merge_manifest": EATING_FINAL_DIR / "merge_manifest.json",
         "eating_final_audit": EATING_FINAL_DIR / "acceptance_audit.json",

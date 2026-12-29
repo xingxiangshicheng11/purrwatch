@@ -7,7 +7,7 @@
 #
 # 网页播放地址：http://127.0.0.1:8888/cam_bowls/index.m3u8
 #
-# 启动：D:\cat\tools\mediamtx\mediamtx.exe deploy\mediamtx\mediamtx.yml
+# 启动：<mediamtx可执行文件> deploy\mediamtx\mediamtx.yml（自动查找见 deploy/portable）
 # （v1.23 配置路径是位置参数，写成 -config xxx 只会打印 Usage 然后退出，8888 不会起来）
 #
 # 注意：hlsAlwaysRemux 必须有，否则没人打开网页时 MediaMTX 不会生成 HLS，
@@ -34,7 +34,7 @@ webrtc: no
 
 paths:
   # 摄像头到货后把 source 换成真实地址，例如：
-  #   source: rtsp://admin:密码@192.168.1.64:554/Streaming/Channels/101
+  #   source: rtsp://<user>:<password>@<camera-ip>:554/Streaming/Channels/101
   cam_bowls:
     source: publisher
     sourceOnDemand: no

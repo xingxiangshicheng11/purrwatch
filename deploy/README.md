@@ -2,6 +2,8 @@
 
 本说明覆盖两种运行方式：**本机裸跑（推荐用于开发/答辩演示）** 与 **Docker Compose**。命令均在仓库根目录（当前检出目录）执行；请勿使用个人机器硬编码路径。
 
+> P1.1 跨设备便携部署（Windows 一键安装/启停/诊断、模型 SHA256 清单、树莓派便携 launcher/Heartbeat/LCD 可选/用户级 systemd）见 [docs/P1_1_PORTABLE_DEPLOYMENT.md](../docs/P1_1_PORTABLE_DEPLOYMENT.md)，脚本位于 `deploy/portable/`。`deploy/docker-compose.yml` 保持原有默认值，仅新增可选环境变量覆盖端口/容器名前缀/HLS 基址。
+
 ## 0. 组件与端口
 
 | 组件 | 作用 | 端口 | 必需性 |

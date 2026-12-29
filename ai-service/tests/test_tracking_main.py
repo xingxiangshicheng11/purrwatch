@@ -121,15 +121,13 @@ def _valid_raw(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
 
 def test_actual_tracking_yaml_has_required_values() -> None:
     cfg = load_tracking_config(DEFAULT_CONFIG_PATH)
-    assert cfg.model_path == Path(r"E:\English file\pet visual model\runs\cat_detection\yolo26n_coco\weights\best.pt")
+    assert cfg.model_path == (AI_SERVICE_DIR / "weights" / "yolo26n_cat.pt").resolve()
     assert cfg.device == 0
     assert cfg.classes == (0,)
     assert cfg.conf == 0.35
     assert cfg.iou == 0.7
     assert cfg.imgsz == 640
-    assert cfg.source_video == Path(
-        r"E:\English file\pet visual model\_ai_work_backup\ai-service\assets\videos\Black and white cat.mp4"
-    )
+    assert cfg.source_video == (AI_SERVICE_DIR / "assets" / "videos" / "Black and white cat.mp4").resolve()
     assert cfg.output_video == (AI_SERVICE_DIR / "outputs" / "tracking" / "black_and_white_cat_tracked.mp4").resolve()
     assert cfg.tracker == "bytetrack.yaml"
     assert (cfg.show, cfg.save, cfg.line_width, cfg.show_fps, cfg.show_frame_index) == (True, True, 2, True, True)

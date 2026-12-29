@@ -7,7 +7,7 @@ version: 1
 camera_id: cam_living
 camera_name: "客厅活动区"
 # 真摄像头 RTSP 地址占位：网线直连静态 IP 后按实际地址修改
-source: "rtsp://192.168.10.12:554/Streaming/Channels/101"
+source: "rtsp://<user>:<password>@<camera-ip>:554/Streaming/Channels/101"
 source_type: rtsp
 realtime: true
 rtsp_transport: tcp
