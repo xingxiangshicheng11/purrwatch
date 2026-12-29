@@ -29,6 +29,14 @@ def _write_private_json(path: Path, value: dict) -> None:
     os.replace(tmp, path)
 
 
+def _ensure_app_origin(app_file: str | Path, ai_service_dir: Path) -> None:
+    """Guarantee imports resolve to the new deployment package ai-service, not old P1 scope app."""
+    resolved = Path(app_file).resolve()
+    expected_dir = (Path(ai_service_dir) / "app").resolve()
+    if expected_dir != resolved.parent and expected_dir not in resolved.parents:
+        raise RuntimeError(f"AI app 来源不是新部署包内 ai-service/app: 实际 {resolved}，期望位于 {expected_dir}")
+
+
 def _resolve_display(display_mode: str, device: str, logger):
     if display_mode == "off":
         return None
@@ -74,17 +82,21 @@ def main(argv: list[str] | None = None) -> int:
     if not args.model_dir.is_dir():
         print(f"[错误] model-dir 不存在: {args.model_dir}", file=sys.stderr)
         return 2
-    ai_service_dir = Path(__file__).resolve().parents[2] / "ai-service"
+    ai_service_dir = (Path(__file__).resolve().parents[2] / "ai-service").resolve()
+    runtime_src = args.runtime_src.resolve()
+    if str(runtime_src) not in sys.path:
+        sys.path.insert(0, str(runtime_src))
     if str(ai_service_dir) not in sys.path:
         sys.path.insert(0, str(ai_service_dir))
-    if str(args.runtime_src.resolve()) not in sys.path:
-        sys.path.insert(0, str(args.runtime_src.resolve()))
     try:
+        import app
+
+        _ensure_app_origin(app.__file__, ai_service_dir)
         from app.config import load_config
         from app.pi_main import PiDetector
         from app.pipeline import run
         from app.sources import VideoSource
-    except ImportError as exc:
+    except Exception as exc:  # noqa: BLE001
         print(
             f"[错误] 无法导入 AI/Pi 运行时 {exc}；请使用 ~/purrwatch_pi_runtime/.venv 并检查 --runtime-src",
             file=sys.stderr,

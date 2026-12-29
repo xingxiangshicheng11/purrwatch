@@ -9,7 +9,7 @@
 │ 一键脚本 deploy/portable/windows/                               │
 │  ├─ Docker Compose（复用 deploy/docker-compose.yml）            │
 │  │   ├─ Mosquitto (1883)                                       │
-│  │   ├─ Backend FastAPI (8000) + SQLite(data/) + storage/       │
+│  │   ├─ Backend FastAPI (8001，便携默认) + SQLite(data/) + storage/       │
 │  │   ├─ Frontend Nginx (8080)                                  │
 │  │   └─ MediaMTX RTSP 8554 / HLS 8888                          │
 │  └─ 桌面 PyTorch AI（复用既有 Python 环境 + YOLO26n 权重）       │
@@ -240,10 +240,11 @@ systemctl --user disable --now purrwatch-portable.service
 ```powershell
 # 启动：复用团队 deploy/docker-compose.yml，使用独立项目名/容器前缀，不删除数据
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start.ps1
-# 自定义 IP/端口（示例避开本机已占用 8000 的情况）：
+# 正式联调默认端口（与树莓派旧 local.json 对齐）：MQTT 1883 / Backend 8001 / Frontend 8080 / RTSP 8554 / HLS 8888
+powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start.ps1
+# 如需自定义 IP/端口（仅在确认端口空闲后；不要与正式端口同时占用）：
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start.ps1 `
-  -ProjectName purrwatch-portable -ContainerPrefix purrwatch-portable `
-  -HostAddress 127.0.0.1 -MqttPort 18883 -BackendPort 18000 -FrontendPort 18080 -RtspPort 18554 -HlsPort 18888
+  -HostAddress 10.205.254.104 -MqttPort 1883 -BackendPort 8001 -FrontendPort 8080 -RtspPort 8554 -HlsPort 8888
 # 停止：只停止本项目容器与便携启动的桌面 AI，不执行 down -v，不删除容器/数据卷/data/storage
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\stop.ps1
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\stop.ps1 -StopAIOnly
@@ -274,7 +275,7 @@ powershell -ExecutionPolicy Bypass -File deploy\portable\windows\start-ai.ps1 `
 # Windows
 powershell -ExecutionPolicy Bypass -File deploy\portable\windows\diagnose.ps1 -JsonPath storage\test\windows_diag.json
 # 树莓派（含 API 查询时设置 PURRWATCH_TOKEN 或账号/密码环境变量；不打印凭据）
-bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http://<windows-ip>:8000 --json storage/test/pi_diag.json
+bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http://<windows-ip>:8001 --json storage/test/pi_diag.json
 ```
 
 诊断项包括：Python 版本/依赖、模型文件与 SHA256、YAML/local.json 配置有效性（行为 A/身份关闭检查）、IP 解析/网络连接、MQTT Broker（真实 MQTT CONNECT/CONNACK）、RTSP 服务（真实 RTSP OPTIONS）、HLS 播放列表、Backend `/health`、Frontend、端口监听、摄像头/AI/心跳（登录态 API，未提供 Token 时标为不适用）、systemd 用户服务、LCD（无屏/无 `/proc/fb` 标为不适用）、树莓派温度/内存/`vcgencmd get_throttled`。每项输出 `通过/警告/失败/不适用`，不会仅凭进程存在判定服务正常；输出前统一脱敏 URL 凭据、密码、Token。
@@ -362,14 +363,14 @@ bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http:
 | 运行时/源码路径 | `~/purrwatch_pi_lightweight_pipeline_eval/src`（pi_runtime）、模型 `.../models/yolo26n_cat_ncnn_fp16_640`、旧 AI `~/purrwatch_p1_scope_edge`、venv `~/purrwatch_pi_runtime/.venv/bin/python` | 复用 `~/purrwatch_pi_runtime/.venv/bin/python`（保持虚拟环境路径，**不替换为 readlink 后的 `/usr/bin/python3.13`**）；runtime/model 自动搜索或环境变量指定；新 AI 代码来自 `~/purrwatch_p1_1_deployment/ai-service`；旧 edge 配置只读复用 | 已对齐（不覆盖旧目录/环境/模型） |
 | 配置字段/迁移 | `local.json` 字段：`host/username/password/api_port/mqtt_port/rtsp_port/camera_id/framebuffer`；0600；API 8001、MQTT 1883、RTSP 8554、`/dev/fb0` | 自动只读复用 `~/purrwatch-launcher/local.json`，完整映射上述 8 字段并派生 `api_base=http://host:api_port`、`rtsp_url=rtsp://host:rtsp_port/camera_id`、`mqtt_host=host`；`show-config` 脱敏，不打印/复制密码；POSIX 下权限过宽拒绝/告警 | 已对齐，无需重新输入配置 |
 | AI 配置文件 | `~/purrwatch_p1_scope_edge/configs/p1_cam_bowls.yaml`（只读加载后覆盖运行参数，校验 camera_id 一致） | 默认优先只读复用同一旧 edge YAML（存在时），否则使用内置便携模板；解析输出写入新目录 `storage/portable/pi/pi_runtime_config.yaml`（0600），不改旧配置；校验 camera_id 一致 | 已对齐 |
-| AI 运行参数 | 覆盖 source=RTSP、rtsp_transport=tcp、device=cpu、infer_fps=2.0、identity=false、mqtt enabled/host/port、feeding=false、全部 anomalies=false（实机临时测试口径）、output=null；PiDetector 4 线程；FramebufferDisplay | 默认 `infer_fps=2.0`、`device=cpu`、TCP、`identity.enabled=false`、MQTT enabled/host/port、`feeding.enabled=false`、`output=null`；默认 `event_profile=legacy_test` 关闭全部 anomalies（与旧实机一致），可选 `--event-profile behavior_a`（仅关 feeding/zone_intrusion，保留纯视觉异常）或 `config`；线程默认 4 | 已对齐（事件开关可选并已在报告说明） |
+| AI 运行参数 | 覆盖 source=RTSP、rtsp_transport=tcp、device=cpu、infer_fps=2.0、identity=false、mqtt enabled/host/port、feeding=false、全部 anomalies=false（实机临时测试口径）、output=null；PiDetector 4 线程；FramebufferDisplay | 默认 `infer_fps=2.0`、`device=cpu`、TCP、`identity.enabled=false`、MQTT enabled/host/port、`feeding.enabled=false`、`output=null`；**正式默认 `event_profile=behavior_a`**（feeding/zone_intrusion 关闭，保留 YAML 中 prolonged_stay/cat_conflict/abnormal_activity 等正式纯视觉异常）；`legacy_test`（全部 AI anomalies 关闭）仅作为显式调试模式通过 `--event-profile legacy_test` 选择；`config` 沿用 YAML；线程默认 4 | 已按正式行为 A 默认对齐 |
 | 摄像头采集参数 | `rpicam-vid -t 0 --width 640 --height 480 --framerate 30 --codec h264 --inline --nopreview -o -` | 默认命令参数与旧版完全一致；无 `rpicam-vid` 时回退 `libcamera-vid`；支持 `PURRWATCH_PI_CAMERA_CMD` 覆盖 | 已完全对齐 |
 | FFmpeg 推流参数 | `ffmpeg -nostdin -hide_banner -loglevel warning -nostats -progress pipe:1 -stats_period 1 -f h264 -r 30 -i pipe:0 -c:v copy -f rtsp -rtsp_transport tcp <rtsp_url>` | 默认参数与旧版完全一致（含 `-nostdin/-stats_period 1/-r 30/pipe:0/-c:v copy`），stdout 管道解析 progress，stderr 写日志文件；支持 `PURRWATCH_PI_FFMPEG_CMD` 覆盖 | 已完全对齐 |
 | Progress 健康检查 | `Progress.update` 同时跟踪 `frame` 与 `out_time_us`，仅严格递增计为进展；`stream_healthy=camera/ffmpeg 存活 && progress.age()<8s`；启动 25s 后仍无进展重启推流；UI/心跳/AI 仅在 stream_healthy 时工作 | `ffmpeg_progress.Progress` 复刻上述语义（含字符串行输入、`frame/out_time_us` 双指标、8s 超时、`age()=inf` 初始未就绪）；`PublisherProcess` 实现 25s 启动宽限、存活+进展判断与 5s 重试 | 已完全对齐并保留既有修复 |
 | 心跳机制 | 登录 `POST /api/auth/login`，仅当推流健康时调用既有 `camera_heartbeat.py --once`；token 通过环境变量传递，不写命令行；失败清 token；间隔 10s；推流不健康不发送，后端 30s 超时判离线 | 直接等价 HTTP 心跳（相同登录与 `/api/cameras/<id>/heartbeat` payload/Authorization），仅当推流健康时发送；token 存内存不写日志/命令行；失败按凭据情况清 token；间隔默认 10s；后端不可用时等待重试；仍保留团队 `scripts/camera_heartbeat.py` 在包内 | 行为对齐（不依赖子进程传 token） |
 | 断线恢复 | 推流进程退出/无进展 5s 后重启（同时停 AI 再重启）；AI 退出 5s 后重启；AI 写 `ai_progress.json`（pid/frames/monotonic，每 2s），超过 60s 新帧则重启 AI | 推流失败/无进展停止并 5s 后重启，同时停止 AI 并在推流健康后重启；AI 退出 5s 后重启；`pi_worker.py` 以 0600 原子写 `ai_progress.json`（pid/frames/monotonic，每 2s，独立于 LCD 模式），AI 超过 60s 无新帧重启；状态文件包含旧字段 | 已完全对齐 |
 | LCD 显示 | 旧版强制 `FramebufferDisplay(c["framebuffer"])`，preflight 要求 `/dev/fb0` 可写 | 默认 `auto`（实机 `/dev/fb0` 可写则启用显示）；`--display on` 强制并校验可写，`off` 无屏运行；`framebuffer` 复用 `local.json` 的 `/dev/fb0` | 兼容有屏 + 新增无屏能力 |
-| 行为 A/事件 | 实机关闭 Re-ID、feeding 与全部 anomalies（临时测试口径），仍发布 tracking/zone 并接收后台 ROI；后端融合仍生成事件，无 AI 重复 event | 默认 `legacy_test` 与旧实机一致（feeding/anomalies 全关、identity 关闭）；保留行为 A 默认模板和 `behavior_a` 选项；不修改 Backend/MQTT/ROI/称重融合 | 已对齐且可切换 |
+| 行为 A/事件 | 实机关闭 Re-ID、feeding 与全部 anomalies（临时测试口径），仍发布 tracking/zone 并接收后台 ROI；后端融合仍生成事件，无 AI 重复 event | **正式默认 `behavior_a`**：`identity.enabled=false`、`feeding.enabled=false`、`anomalies.zone_intrusion.enabled=false`，保留配置中的 prolonged_stay/cat_conflict/abnormal_activity 独立视觉异常；仍发 tracking/zone 并接收 ROI；`legacy_test` 仅显式调试选择；不修改 Backend/MQTT/ROI/称重融合 | 已对齐正式行为 A 契约 |
 | 进程退出/资源释放 | `stop_process`：terminate 后 wait 5s，超时 kill 再 wait；`stop_stream` 依次停 AI/ffmpeg/camera；systemd `KillMode=control-group`、`UMask=0077`、`Restart=on-failure`、`RestartSec=5` | `_stop_process` 相同 terminate→5s→kill；停止顺序 AI→ffmpeg/camera；PID/进度文件清理；独立用户级 `purrwatch-portable.service` 模板含 `KillMode=control-group`、`UMask=0077`、`Restart=on-failure`、`RestartSec=5`、`StartLimitIntervalSec=0`；只识别本 launcher PID/命令行，不杀无关进程 | 已对齐（新服务独立命名） |
 | 旧服务/目录保护 | 旧 `~/purrwatch-launcher`、`~/purrwatch_p1_scope_edge`、旧 `purrwatch-visual.service` 为回滚基线 | 新代码只部署到 `~/purrwatch_p1_1_deployment`；不写旧目录/旧 local.json/旧服务；启动冲突检查识别旧服务 active、旧 `purrwatch_service.py` 进程、旧 cwd、LCD `/dev/fb0` 占用，冲突拒绝启动 | 满足隔离要求 |
 
@@ -383,6 +384,9 @@ bash deploy/portable/pi/purrwatch-ctl.sh diagnose --platform pi --api-base http:
   - `mqtt_port` → MQTT 端口；
   - `framebuffer` → LCD 设备（旧 `/dev/fb0`）；
   - `username`/`password` → 仅用于后端登录/心跳，内存使用，不写入浏览器/日志/命令行，也不写入运行时 YAML（运行时 YAML 仅 MQTT 凭据如存在，0600，位于已忽略 `storage/portable/`）。
+- **正式行为 A 默认**：不传 `--event-profile` 时默认 `behavior_a`；`legacy_test` 必须在调试时显式传 `--event-profile legacy_test`（或设置 `PURRWATCH_PI_EVENT_PROFILE=legacy_test`），不会作为默认；一键脚本/systemd 模板/配置模板均遵循默认 `behavior_a`。
+- **AI 代码来源保证**：`pi_worker.py` 只导入新部署目录内 `ai-service/app`，启动时校验 `app.__file__` 位于 `~/purrwatch_p1_1_deployment/ai-service/app` 下，不会误用旧 `~/purrwatch_p1_scope_edge` 的 app 源码；旧 edge 仅只读复用 YAML 配置，模型/venv/运行时也只读复用。
+- **Windows 正式端口匹配**：便携 Compose 默认 Backend **8001**（与树莓派旧 local.json `api_port=8001` 一致）、MQTT 1883、Frontend 8080、RTSP 8554、HLS 8888；团队 `deploy/docker-compose.yml` 在环境变量未设置时仍保持原默认 8000，不影响既有用法。
 - 验证命令（只读脱敏；确认 `api_base`、`rtsp_url`、`mqtt_host`、`framebuffer`、`password=***`）：
 
 ```bash

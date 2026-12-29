@@ -86,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     p_diag.add_argument("--rtsp-host", default="")
     p_diag.add_argument("--rtsp-port", type=int, default=8554)
     p_diag.add_argument("--hls-url", default="")
-    p_diag.add_argument("--backend-port", type=int, default=8000)
+    p_diag.add_argument("--backend-port", type=int, default=8001)
     p_diag.add_argument("--frontend-port", type=int, default=8080)
     p_diag.add_argument("--hls-port", type=int, default=8888)
     p_diag.add_argument("--api-base", default="")

@@ -20,7 +20,7 @@ class ComposeSettings:
     host: str = "127.0.0.1"
     public_host: str = "127.0.0.1"
     mqtt_port: int = 1883
-    backend_port: int = 8000
+    backend_port: int = 8001  # matches existing Pi local.json api_port=8001 / P1 Windows stack
     frontend_port: int = 8080
     rtsp_port: int = 8554
     hls_port: int = 8888
@@ -91,7 +91,7 @@ def resolve_compose_settings(
         return value, source
 
     mqtt_port, mqtt_src = get_int("mqtt_port", "PURRWATCH_MQTT_PORT", 1883)
-    backend_port, backend_src = get_int("backend_port", "PURRWATCH_BACKEND_PORT", 8000)
+    backend_port, backend_src = get_int("backend_port", "PURRWATCH_BACKEND_PORT", 8001)
     frontend_port, frontend_src = get_int("frontend_port", "PURRWATCH_FRONTEND_PORT", 8080)
     rtsp_port, rtsp_src = get_int("rtsp_port", "PURRWATCH_RTSP_PORT", 8554)
     hls_port, hls_src = get_int("hls_port", "PURRWATCH_HLS_PORT", 8888)

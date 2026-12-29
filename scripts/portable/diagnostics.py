@@ -59,7 +59,7 @@ class DiagnosticContext:
     rtsp_host: str = ""
     rtsp_port: int = 8554
     hls_url: str = ""
-    backend_port: int = 8000
+    backend_port: int = 8001
     frontend_port: int = 8080
     hls_port: int = 8888
     api_base: str = ""

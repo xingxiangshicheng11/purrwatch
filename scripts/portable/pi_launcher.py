@@ -303,7 +303,7 @@ def resolve_pi_settings(
         "api_port",
         ("PURRWATCH_API_PORT", "PURRWATCH_BACKEND_PORT"),
         [("api_port",), ("backend_port",), ("api", "port")],
-        default=8000,
+        default=8001,
     )
     api_base_raw, api_base_source = pick(
         "api_base",
@@ -364,7 +364,7 @@ def resolve_pi_settings(
         "event_profile",
         ("PURRWATCH_PI_EVENT_PROFILE",),
         [("event_profile",), ("events", "profile")],
-        default="legacy_test",
+        default="behavior_a",
     )
     dry_run_raw, dry_source = pick(
         "dry_run",
@@ -453,7 +453,7 @@ def resolve_pi_settings(
     try:
         api_port = int(str(api_port_raw))
     except ValueError:
-        api_port = 8000
+        api_port = 8001
     try:
         rtsp_port = int(str(rtsp_port_raw))
     except ValueError:
@@ -478,9 +478,9 @@ def resolve_pi_settings(
             raise ValueError
     except ValueError:
         progress_timeout = 8.0
-    event_profile = str(event_profile_raw or "legacy_test")
+    event_profile = str(event_profile_raw or "behavior_a")
     if event_profile not in {"legacy_test", "behavior_a", "config"}:
-        event_profile = "legacy_test"
+        event_profile = "behavior_a"
 
     api_host = host_value or str(mqtt_host)
     if api_base_raw not in (None, ""):
@@ -553,8 +553,9 @@ def build_runtime_config(settings: PiSettings, *, out_path: Path | None = None) 
     - camera_id must match base config;
     - source = rtsp://host:rtsp_port/camera_id, TCP, infer_fps default 2.0, device cpu;
     - identity.enabled = false; mqtt enabled with host/port from local.json;
-    - feeding disabled; event profile: legacy_test (all AI anomalies off, verified real Pi profile),
-      behavior_a (feeding/zone_intrusion off, keep pure-vision anomalies from base), config (keep base);
+    - feeding disabled; event profile: behavior_a (default formal contract: feeding/zone_intrusion off,
+      keep pure-vision anomalies from config), legacy_test (explicit debug: all AI anomalies off),
+      config (keep base);
     - output jsonl/annotated/snapshot disabled (no unbounded files).
     """
     import yaml
@@ -1142,7 +1143,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--event-profile",
         choices=["legacy_test", "behavior_a", "config"],
         default=None,
-        help="legacy_test=旧实机临时配置（全部 AI 事件关闭）；behavior_a=仅关闭 feeding/zone_intrusion；config=沿用 YAML",
+        help="默认 behavior_a=仅关闭 feeding/zone_intrusion，保留正式配置的纯视觉异常；"
+        "legacy_test=显式调试模式（关闭全部 AI anomalies）；config=完全沿用 YAML",
     )
     common.add_argument("--dry-run", action="store_true", default=None)
     common.add_argument("--jsonl", default=None)
@@ -1475,6 +1477,7 @@ def _run(settings: PiSettings) -> int:
                 stdout=worker_log_handle,
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
+                cwd=str(settings.root),
             )
             worker_started_at = time.monotonic()
             restarts["worker"] += 1

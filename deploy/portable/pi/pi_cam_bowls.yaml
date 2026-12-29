@@ -2,6 +2,9 @@
 # PurrWatch 树莓派便携部署 AI 配置模板（P1.1）
 # 复用团队已有 YAML 字段与行为 A/身份默认关闭契约；不提交本地配置。
 # 运行参数（MQTT/RTSP/API/摄像头）可由 local.json/环境变量覆盖，见 docs/P1_1_PORTABLE_DEPLOYMENT.md。
+# 默认 event_profile=behavior_a：feeding=false、zone_intrusion=false、identity=false，
+# 保留正式配置中的 prolonged_stay/cat_conflict/abnormal_activity 纯视觉异常；
+# legacy_test（全部 AI anomalies 关闭）仅作为显式调试模式通过 --event-profile legacy_test 选择。
 # ============================================================
 version: 1
 

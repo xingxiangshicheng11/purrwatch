@@ -329,18 +329,29 @@ def test_diagnostics_summary_and_windows_only_reports_na_on_pi() -> None:
     assert diagnostics.check_systemd_service("x").status in {"pass", "warn", "fail", "na"}
 
 
-def test_compose_defaults_and_precedence_preserve_team_compose() -> None:
+def test_compose_defaults_and_precedence_preserve_team_compose(tmp_path: Path) -> None:
     defaults = compose.resolve_compose_settings(cli={}, env={}, dotenv={}, root=ROOT)
     assert defaults.compose_env() == {
         "PURRWATCH_COMPOSE_PROJECT": "purrwatch-portable",
         "PURRWATCH_CONTAINER_PREFIX": "purrwatch-portable",
         "PURRWATCH_MQTT_PORT": "1883",
-        "PURRWATCH_BACKEND_PORT": "8000",
+        "PURRWATCH_BACKEND_PORT": "8001",
         "PURRWATCH_FRONTEND_PORT": "8080",
         "PURRWATCH_RTSP_PORT": "8554",
         "PURRWATCH_HLS_PORT": "8888",
         "PURRWATCH_MEDIA_HLS_BASE": "http://127.0.0.1:8888",
     }
+    # Pi existing local.json uses host 10.205.254.104 and api_port 8001; formal Windows stack must match.
+    assert defaults.backend_health_url() == "http://127.0.0.1:8001/health"
+    pi_legacy = pi_launcher.resolve_pi_settings(
+        _pi_root(tmp_path / "portmatch"),
+        cli={"config_path": str(tmp_path / "portmatch" / "deploy" / "portable" / "pi" / "pi_cam_bowls.yaml")},
+        env={},
+        local_json_path=tmp_path / "missing.json",
+    )
+    assert pi_legacy.api_port == defaults.backend_port == 8001
+    assert pi_legacy.mqtt_port == defaults.mqtt_port == 1883
+    assert pi_legacy.rtsp_port == defaults.rtsp_port == 8554
     custom = compose.resolve_compose_settings(
         cli={"mqtt_port": 11883},
         env={"PURRWATCH_BACKEND_PORT": "18000", "PURRWATCH_HOST": "0.0.0.0"},
@@ -694,23 +705,27 @@ def test_pi_runtime_profiles_and_venv_python_preserved(tmp_path: Path) -> None:
     assert cfg["identity"]["enabled"] is False
     assert cfg["mqtt"]["enabled"] is True and cfg["mqtt"]["host"] == "127.0.0.1"
     assert cfg["feeding"]["enabled"] is False
-    for kind in ("zone_intrusion", "prolonged_stay", "cat_conflict", "abnormal_activity"):
-        assert cfg["anomalies"][kind]["enabled"] is False  # legacy_test profile
+    # Default formal contract is behavior_a: close feeding/zone_intrusion events, keep pure-vision anomalies.
+    assert settings.event_profile == "behavior_a"
+    assert cfg["anomalies"]["zone_intrusion"]["enabled"] is False
+    for kind in ("prolonged_stay", "cat_conflict", "abnormal_activity"):
+        assert cfg["anomalies"][kind]["enabled"] is True
     assert cfg["output"]["jsonl_path"] is None and cfg["output"]["annotated_video"] is None
     worker_cmd = pi_launcher.build_worker_command(settings, runtime)
     assert worker_cmd[0] == venv_python  # never replace with /usr/bin/python3.13
     assert worker_cmd[worker_cmd.index("--progress-file") + 1] == str(tmp_path / "runtime" / "ai_progress.json")
 
-    behavior_settings = pi_launcher.PiSettings(**{**settings.__dict__, "event_profile": "behavior_a"})
-    behavior_cfg = yaml.safe_load(
-        pi_launcher.build_runtime_config(behavior_settings, out_path=tmp_path / "behavior_a.yaml").read_text(
+    # legacy_test remains available only when explicitly selected (debug mode): all AI anomalies off.
+    legacy_settings = pi_launcher.PiSettings(**{**settings.__dict__, "event_profile": "legacy_test"})
+    legacy_cfg = yaml.safe_load(
+        pi_launcher.build_runtime_config(legacy_settings, out_path=tmp_path / "legacy_test.yaml").read_text(
             encoding="utf-8"
         )
     )
-    assert behavior_cfg["feeding"]["enabled"] is False
-    assert behavior_cfg["anomalies"]["zone_intrusion"]["enabled"] is False
-    assert behavior_cfg["anomalies"]["prolonged_stay"]["enabled"] is True
-    assert behavior_cfg["identity"]["enabled"] is False
+    assert legacy_cfg["feeding"]["enabled"] is False
+    for kind in ("zone_intrusion", "prolonged_stay", "cat_conflict", "abnormal_activity"):
+        assert legacy_cfg["anomalies"][kind]["enabled"] is False
+    assert legacy_cfg["identity"]["enabled"] is False
 
     config_profile = pi_launcher.PiSettings(**{**settings.__dict__, "event_profile": "config"})
     config_cfg = yaml.safe_load(
@@ -851,6 +866,73 @@ def test_publisher_progress_strict_health_and_restart_rule(tmp_path: Path) -> No
     assert publisher.should_restart(now=138.0) is True
     publisher.camera = SimpleNamespace(poll=lambda: 1)
     assert publisher.should_restart(now=131.0) is True and publisher.progress_healthy(now=131.0) is False
+
+
+def test_default_event_profile_is_behavior_a_regression(tmp_path: Path) -> None:
+    import yaml
+
+    root = _pi_root(tmp_path)
+    config_path = root / "deploy" / "portable" / "pi" / "pi_cam_bowls.yaml"
+    settings = pi_launcher.resolve_pi_settings(
+        root,
+        cli={"config_path": str(config_path)},
+        env={},
+        local_json_path=root / "missing.json",
+    )
+    assert settings.event_profile == "behavior_a"
+    settings.runtime_dir = tmp_path / "runtime"
+    settings.runtime_src = tmp_path / "runtime_src"
+    settings.model_dir = tmp_path / "model"
+    cfg = yaml.safe_load(
+        pi_launcher.build_runtime_config(settings, out_path=tmp_path / "behavior_a_default.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert cfg["identity"]["enabled"] is False
+    assert cfg["feeding"]["enabled"] is False
+    assert cfg["anomalies"]["zone_intrusion"]["enabled"] is False
+    for kind in ("prolonged_stay", "cat_conflict", "abnormal_activity"):
+        assert cfg["anomalies"][kind]["enabled"] is True  # formal config pure-vision anomalies kept
+    # Explicit CLI/env selection works for debug legacy_test and stays opt-in only.
+    legacy = pi_launcher.resolve_pi_settings(
+        root,
+        cli={"config_path": str(config_path), "event_profile": "legacy_test"},
+        env={},
+        local_json_path=root / "missing.json",
+    )
+    assert legacy.event_profile == "legacy_test"
+    env_legacy = pi_launcher.resolve_pi_settings(
+        root,
+        cli={"config_path": str(config_path)},
+        env={"PURRWATCH_PI_EVENT_PROFILE": "legacy_test"},
+        local_json_path=root / "missing.json",
+    )
+    assert env_legacy.event_profile == "legacy_test"
+    # One-click wrapper, systemd template and template YAML defaults must be consistent.
+    ctl = (ROOT / "deploy" / "portable" / "pi" / "purrwatch-ctl.sh").read_text(encoding="utf-8")
+    assert 'cd "$REPO_ROOT"' in ctl
+    service = (ROOT / "deploy" / "portable" / "pi" / "purrwatch-portable.service.in").read_text(encoding="utf-8")
+    assert "--event-profile legacy_test" not in service
+    assert "behavior_a" in service
+    template = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    assert template["feeding"]["enabled"] is False
+    assert template["identity"]["enabled"] is False
+    assert template["anomalies"]["zone_intrusion"]["enabled"] is False
+    assert template["anomalies"]["prolonged_stay"]["enabled"] is True
+
+
+def test_worker_guarantees_new_package_ai_app_origin(tmp_path: Path) -> None:
+    ai_service = tmp_path / "ai-service"
+    app_dir = ai_service / "app"
+    app_dir.mkdir(parents=True)
+    good = app_dir / "__init__.py"
+    good.write_text("", encoding="utf-8")
+    pi_worker._ensure_app_origin(good, ai_service)
+    old_edge_app = tmp_path / "purrwatch_p1_scope_edge" / "app" / "__init__.py"
+    old_edge_app.parent.mkdir(parents=True)
+    old_edge_app.write_text("", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="不是新部署包"):
+        pi_worker._ensure_app_origin(old_edge_app, ai_service)
 
 
 def test_stop_process_escalates_and_private_progress_json(tmp_path: Path) -> None:

@@ -10,7 +10,7 @@ param(
     [string]$HlsUrl = '',
     [string]$ApiBase = '',
     [string]$CameraId = 'cam_bowls',
-    [int]$BackendPort = 8000,
+    [int]$BackendPort = 8001,
     [int]$FrontendPort = 8080,
     [int]$HlsPort = 8888,
     [string]$Config = '',

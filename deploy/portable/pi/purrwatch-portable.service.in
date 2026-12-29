@@ -3,6 +3,7 @@
 # 启用自启前必须先获得用户确认；启用命令见 docs/P1_1_PORTABLE_DEPLOYMENT.md
 # 临时替换 __REPO_ROOT__ 为树莓派部署目录绝对路径（如 /home/jizhi/purrwatch_p1_1_deployment）。
 # 复用现有虚拟环境由 purrwatch-ctl.sh 内部默认实现（~/purrwatch_pi_runtime/.venv/bin/python），不使用系统 Python。
+# 默认事件口径为正式行为 A（event_profile=behavior_a）；legacy_test 仅显式调试使用，不在此默认启用。
 [Unit]
 Description=PurrWatch Portable Pi Service (P1.1)
 StartLimitIntervalSec=0
