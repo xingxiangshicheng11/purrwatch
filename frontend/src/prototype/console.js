@@ -1709,11 +1709,11 @@ renderers.live = () => {
     </div>`;
   }
   const placeholder = !cams.length
-    ? { title: '还没有摄像头', desc: '请点击右上角「摄像头管理」登记 1 路摄像头；平台只负责登记配置，MediaMTX、心跳脚本与 AI YAML 需按部署说明配置。' }
+    ? { title: '还没有摄像头' }
     : !online
-      ? { title: '摄像头离线', desc: hls ? `已登记 HLS，但未收到心跳；请启动 scripts/camera_heartbeat.py 并检查 MediaMTX。最后在线 ${CAM.offlineSince}` : '后台按心跳判定离线；请先完善 HLS/RTSP 配置并启动心跳脚本。' }
+      ? { title: '摄像头离线' }
       : !hls
-        ? { title: '没有配置 HLS 地址', desc: '摄像头记录缺少 hls_url，无法播放实时画面；请检查 MediaMTX 链路。' }
+        ? { title: '摄像头离线' }
         : null;
   return `<div class="page">
     <div class="row-between wrap" style="margin-bottom:18px">
@@ -1729,8 +1729,7 @@ renderers.live = () => {
         <div class="cam-viewport" id="camViewport">
           ${placeholder
             ? `<div class="cam-offline">
-                <div><div class="off-ico">📵</div><strong>${esc(placeholder.title)}</strong>
-                <p>${esc(placeholder.desc)}</p></div>
+                <div><div class="off-ico">📵</div><strong>${esc(placeholder.title)}</strong></div>
               </div>`
             : `<video id="liveVideo" class="cam-live-video" playsinline autoplay muted></video>
               <div class="cam-scanline"></div>
@@ -1890,13 +1889,11 @@ const replayBody = (hideToday = false) => {
               const title = seg ? '这一段没有可用录像文件' : (noSegs ? '当天还没有可用录像文件' : '当前时刻不在录像分段内');
               const desc = seg
                 ? '分段已登记但视频文件缺失，请检查 storage/recordings 并刷新录像。'
-                : (noSegs
-                  ? '请先启动录制作业并注册分段（scripts\\media_pipeline.py record ... --register），然后点击刷新录像。'
-                  : '当天已有录像分段，可点击下方时间轴色块、可用分段按钮，或“跳到最近可用分段”。');
+                : (noSegs ? '' : '当天已有录像分段，可点击下方时间轴色块、可用分段按钮，或“跳到最近可用分段”。');
               return `${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
               <div class="replay-noseg">
                 <strong>${title}</strong>
-                <span>${desc}</span>
+                ${desc ? `<span>${desc}</span>` : ''}
                 <div class="row" style="gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap">
                   ${noSegs || seg
                     ? '<button class="btn btn-primary btn-sm" data-action="refresh-recordings">刷新录像</button>'
@@ -2361,15 +2358,14 @@ renderers.cats = () => {
           <div><div class="row wrap" style="gap:8px"><h2>${c.name}</h2></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.weight == null ? '体重未记录' : c.weight + ' kg'}</p></div>
         </div>
         <div style="margin-top:18px">
-          <div class="section-head" style="margin-bottom:0"><div><h3>参考图</h3></div></div>
           ${(c.refPaths || []).length
-            ? `<div class="ref-thumbs">${(c.refPaths || []).map((path, i) => {
+            ? `<div class="section-head" style="margin-bottom:0"><div><h3>参考图</h3></div></div>
+            <div class="ref-thumbs">${(c.refPaths || []).map((path, i) => {
                 const url = state.refBlobs[path];
                 const name = String(path).split('/').pop();
                 return `<div class="ref-thumb-item" title="${esc(name)}">${url ? `<img src="${url}" alt="参考图 ${i + 1}" />` : catAvatar(c.id)}<button class="ref-del" data-action="del-ref" data-id="${c.id}" data-file="${esc(name)}" title="删除这张参考图" aria-label="删除参考图 ${i + 1}">×</button></div>`;
               }).join('')}</div>`
-            : '<div class="faint" style="font-size:12px">还没有参考图，点右上角上传</div>'}
-          <div class="faint" style="font-size:11.5px;margin-top:10px">参考图仅用于档案展示与后续扩展，第一版不做个体身份识别。</div>
+            : ''}
         </div>
       </section>
 
