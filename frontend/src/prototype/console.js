@@ -524,7 +524,7 @@ async function loadRoiForCurrentCamera() {
 }
 
 const API_BASE = '';
-const isMockMode = () => authToken() === 'mock-offline' || localStorage.getItem('pw_mock') === '1';
+const isMockMode = () => false;
 const CAM_TABS = () => [
   { id: 'all', name: '全部摄像头' },
   ...(state.cameras || []).map(c => ({ id: c.id, name: c.name }))
@@ -545,20 +545,10 @@ const state = {
   speedReplay: '1.0×',
   alertFilter: 'all',
   alertLevel: 'critical',
-  alertType: '全部',
   events: JSON.parse(JSON.stringify(EVENTS)),
   selectedCat: 'cat_1',
-  envMetric: 'temp',
-  envRange: 'today',
-  envSeries: [],
-  envWeightSeries: [],
   envWeightLatest: null,
   envWeightError: '',
-  envWeightSeriesError: '',
-  envSeriesRange: '',
-  envSeriesLoading: false,
-  envSeriesError: '',
-  envSeriesUpdatedAt: 0,
   devices: JSON.parse(JSON.stringify(DEVICE_DATA)),
   rules: JSON.parse(JSON.stringify(RULES)),
   commands: JSON.parse(JSON.stringify(COMMANDS)),
@@ -604,11 +594,10 @@ const state = {
   backendAt: 0,
   thresholds: Object.assign({}, THRESHOLDS),
   roi: JSON.parse(JSON.stringify(ROI)),
-  prefs: { offline: true, dnd: false },
   me: null,
   homeFeedOpen: true,
   liveTab: 'today',
-  folds: { 'env-bowl': true, cmds: true, clips: true, prefs: true, 'replay-marks': true }
+  folds: { 'env-bowl': true, cmds: true, clips: true, 'replay-marks': true }
 };
 
 /* 默认折叠区：只留一行标题与摘要 */
@@ -762,12 +751,7 @@ state.events.forEach(e => { e.date = TODAY; });
 /* ---------- 演示用历史数据（显式开启） ----------
    默认关闭，避免 REAL 模式在后端没有历史数据时静默展示编造事件/录像。
    本地演示时通过 `?demoHistory=1` 或 localStorage `pw_demo_history=1` 显式开启。 */
-const DEMO_HISTORY_ON = (() => {
-  try {
-    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('demoHistory') === '1') return true;
-    return typeof localStorage !== 'undefined' && localStorage.getItem('pw_demo_history') === '1';
-  } catch (e) { return false; }
-})();
+const DEMO_HISTORY_ON = false;
 const DEMO_EVENT_DURATION_S = { 进食: 120, 饮水: 60, 异常: 60 };
 const DEMO_HISTORY = (() => {
   const days = {};
@@ -1101,34 +1085,6 @@ function healthChip(key) {
   return `<span class="health-chip ${s.ok ? '' : 'down'}"><i></i><b>${s.name}</b><em>${s.ok ? '正常' : '异常'}</em></span>`;
 }
 
-/* ---------- 图表 ---------- */
-const METRIC_FIELD = { temp: 'temp_c', humi: 'humidity', food: 'food_g', water: 'water_g', light: 'illuminance' };
-const ENV_RANGE_HOURS = { today: 24, '7d': 168, '30d': 720 };
-const ENV_TODAY_SLOTS = 1440; /* 今日按 1 分钟分桶，便于看到当前小时内趋势 */
-/* 按时间槽取监控数据：今天 1 分钟一格，7 天 / 30 天按天，没读数的格子留 null */
-function metricSeries(metric, range, rows = state.telemetry) {
-  const field = METRIC_FIELD[metric];
-  const n = range === 'today' ? ENV_TODAY_SLOTS : range === '7d' ? 7 : 30;
-  const slots = new Array(n).fill(null);
-  const todayStart = new Date(TODAY + 'T00:00:00').getTime();
-  (rows || []).forEach(r => {
-    const v = r[field];
-    if (v === null || v === undefined) return;
-    const d = new Date(r.ts_ms);
-    if (range === 'today') {
-      const dd = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-      if (dd === TODAY) {
-        const slot = Math.min(ENV_TODAY_SLOTS - 1, d.getHours() * 60 + d.getMinutes());
-        slots[slot] = +v;
-      }
-      return;
-    }
-    const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    const diff = Math.round((todayStart - dayStart) / 86400000);
-    if (diff >= 0 && diff <= n - 1) slots[n - 1 - diff] = +v;
-  });
-  return slots;
-}
 /* 阈值说明跟着 /api/settings 走，不写死数字 */
 function goodText(key) {
   const th = state.thresholds || {};
@@ -1160,141 +1116,12 @@ function envSmokeLatest() {
   const id = smokeNodeId();
   return id ? state.sensorLatest[id] || null : null;
 }
-function envMetricSeries(metric, range) {
-  if (isMockMode()) return metricSeries(metric, range, state.telemetry);
-  const rows = metric === 'food' || metric === 'water' ? state.envWeightSeries : state.envSeries;
-  return metricSeries(metric, range, rows);
-}
 function envWeightLatest() {
   return isMockMode() ? state.latest || null : state.envWeightLatest || null;
 }
 function envGoodText(key) {
   return goodText(key);
 }
-function metricLabels(range) {
-  if (range === 'today') {
-    return Array.from({ length: ENV_TODAY_SLOTS }, (_, i) => `${pad(Math.floor(i / 60))}:${pad(i % 60)}`);
-  }
-  const n = range === '7d' ? 7 : 30;
-  return Array.from({ length: n }, (_, i) => {
-    const d = shiftDate(TODAY, -(n - 1 - i));
-    return range === '7d' ? `周${'日一二三四五六'[new Date(d + 'T00:00:00').getDay()]}` : mdLabel(d);
-  });
-}
-
-function lineChart(metric, range) {
-  const mock = isMockMode();
-  if (!mock && state.envSeriesLoading && state.envSeriesRange !== range) {
-    return '<div class="empty" style="padding:44px 0">加载历史数据中...</div>';
-  }
-  const weightMetric = metric === 'food' || metric === 'water';
-  const values = envMetricSeries(metric, range);
-  const real = values.filter(v => v !== null);
-  if (real.length < 2) {
-    const msg = real.length
-      ? (mock ? '这个区间只有 1 个读数，画不出趋势' : '这个区间只有 1 个时间点有读数，至少需要 2 个时间点才能画趋势')
-      : (mock
-          ? '这一时段还没有遥测数据'
-          : weightMetric
-            ? '模拟称重节点在这一时段暂无数据'
-            : '环境监测节点在这一时段暂无温湿度数据');
-    return `<div class="empty" style="padding:44px 0">${msg}</div>`;
-  }
-  return '<div class="chart-wrap" style="position:relative"><div id="envChart" style="width:100%;height:280px"></div></div>';
-}
-
-let envChart = null;
-function renderEnvChart() {
-  const el = document.getElementById('envChart');
-  if (!el) return;
-  if (envChart && envChart.getDom() !== el) {
-    envChart.dispose();
-    envChart = null;
-  }
-  if (!envChart) envChart = echarts.init(el);
-  const metric = state.envMetric;
-  const m = ENV_METRICS[metric];
-  const values = envMetricSeries(metric, state.envRange);
-  const labels = metricLabels(state.envRange);
-  const th = state.thresholds || {};
-  const lowHigh = {
-    temp: [th.temp_min, th.temp_max],
-    humi: [th.humi_min, th.humi_max],
-    food: [0, th.food_low],
-    water: [0, th.water_low]
-  }[metric] || m.band;
-  const decimals = metric === 'temp' ? 1 : 0;
-  envChart.setOption(
-    {
-      animationDuration: 320,
-      grid: { left: 48, right: 20, top: 24, bottom: 34 },
-      tooltip: {
-        trigger: 'axis',
-        valueFormatter: (v) => (v === null || v === undefined ? '无读数' : `${Number(v).toFixed(decimals)} ${m.unit}`)
-      },
-      xAxis: {
-        type: 'category',
-        boundaryGap: false,
-        data: labels,
-        axisLine: { lineStyle: { color: '#D6E2EE' } },
-        axisTick: { show: false },
-        axisLabel: { color: '#92A5B8', fontSize: 11, interval: values.length === ENV_TODAY_SLOTS ? 179 : 'auto' }
-      },
-      yAxis: {
-        type: 'value',
-        scale: true,
-        splitLine: { lineStyle: { color: '#E7EFF6' } },
-        axisLabel: { color: '#92A5B8', fontSize: 11 }
-      },
-      series: [
-        {
-          name: m.name,
-          type: 'line',
-          smooth: true,
-          connectNulls: true,
-          showSymbol: values.filter(v => v !== null).length < 10,
-          symbolSize: 6,
-          data: values,
-          lineStyle: { width: 2.6, color: m.color },
-          itemStyle: { color: m.color },
-          areaStyle: {
-            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: m.color + '44' },
-              { offset: 1, color: m.color + '00' }
-            ])
-          },
-          markArea:
-            metric === 'temp' || metric === 'humi'
-              ? {
-                  silent: true,
-                  itemStyle: { color: m.color + '12' },
-                  data: [[{ yAxis: lowHigh[0] }, { yAxis: lowHigh[1] }]]
-                }
-              : undefined,
-          markLine:
-            metric === 'food' || metric === 'water'
-              ? {
-                  silent: true,
-                  symbol: 'none',
-                  lineStyle: { type: 'dashed', color: '#D89B32' },
-                  label: { formatter: `低${metric === 'food' ? '粮' : '水'}阈值 ${lowHigh[1]} ${m.unit}`, color: '#B37A1E', fontSize: 11 },
-                  data: [{ yAxis: lowHigh[1] }]
-                }
-              : undefined
-        }
-      ]
-    },
-    true
-  );
-  envChart.resize();
-}
-
-function sparkline(vals, color, w = 76, h = 26) {
-  const min = Math.min(...vals), max = Math.max(...vals);
-  const pts = vals.map((v, i) => `${(i * w / (vals.length - 1)).toFixed(1)},${(h - 3 - (v - min) / (max - min || 1) * (h - 6)).toFixed(1)}`).join(' ');
-  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-}
-
 /* ---------- 页面渲染 ---------- */
 function catListHtml() {
   const q = (state.catQuery || '').trim();
@@ -1321,8 +1148,6 @@ let wsConnected = false;
 let sensorDomTimer = null;
 let sensorSeriesController = null;
 let sensorSeriesSeq = 0;
-let envSeriesController = null;
-let envSeriesSeq = 0;
 let sensorChart = null;
 
 function sensorNodeStatusText(card) {
@@ -1411,7 +1236,6 @@ function scheduleSensorDomUpdate() {
   sensorDomTimer = setTimeout(() => {
     sensorDomTimer = null;
     updateSensorDom();
-    if (state.page === 'env') renderEnvChart();
     if (state.page === 'env') renderSensorChart();
   }, 200);
 }
@@ -1428,7 +1252,6 @@ function handleWsTelemetry(data) {
   if (nodeId === 'bowls-01') {
     state.envWeightLatest = data;
     state.envWeightError = '';
-    state.envWeightSeries = appendTelemetrySeries(state.envWeightSeries, data);
   } else {
     const known =
       (state.sensorNodes || []).some((n) => n.node_id === nodeId) ||
@@ -1450,7 +1273,6 @@ function handleWsTelemetry(data) {
       if (Number.isFinite(ts) && (!node.last_seen_ts_ms || ts > node.last_seen_ts_ms)) node.last_seen_ts_ms = ts;
       if (data.sampling_mode) node.sampling_mode = data.sampling_mode;
     }
-    if (nodeId === envNodeId()) state.envSeries = appendTelemetrySeries(state.envSeries, data);
     if (state.sensorSeriesNode === nodeId) state.sensorSeries = appendTelemetrySeries(state.sensorSeries, data);
   }
   if (nodeId === 'bowls-01' && (!state.latest || state.latest.node_id === 'bowls-01')) {
@@ -1665,76 +1487,6 @@ function ensureEnvData() {
   if (isMockMode() || !authToken()) return;
   ensureSensorPoller();
   if (sensorPoller && !sensorPoller.isInFlight()) sensorPoller.refresh();
-  loadEnvSeries();
-}
-
-async function loadEnvSeries() {
-  if (!authToken() || isMockMode()) {
-    state.envSeries = [];
-    state.envWeightSeries = [];
-    state.envSeriesRange = '';
-    state.envSeriesError = '';
-    state.envWeightSeriesError = '';
-    state.envSeriesLoading = false;
-    return;
-  }
-  const range = state.envRange;
-  const hours = ENV_RANGE_HOURS[range] || 24;
-  const same = state.envSeriesRange === range;
-  if (!same) {
-    state.envSeries = [];
-    state.envWeightSeries = [];
-    state.envSeriesRange = '';
-  }
-  if (envSeriesController) envSeriesController.abort();
-  const controller = new AbortController();
-  envSeriesController = controller;
-  const seq = ++envSeriesSeq;
-  state.envSeriesLoading = true;
-  state.envSeriesError = '';
-  state.envWeightSeriesError = '';
-  if (state.page === 'env') { updateEnvDom(); renderEnvChart(); }
-  try {
-    const envId = envNodeId();
-    const [envResult, weightResult] = await Promise.allSettled([
-      envId
-        ? apiGet(`/api/telemetry/series?node_id=${encodeURIComponent(envId)}&hours=${encodeURIComponent(hours)}`, {
-            signal: controller.signal
-          })
-        : Promise.resolve([]),
-      apiGet(`/api/telemetry/series?node_id=bowls-01&hours=${encodeURIComponent(hours)}`, {
-        signal: controller.signal
-      })
-    ]);
-    if (seq !== envSeriesSeq) return;
-    if (envResult.status === 'fulfilled') {
-      state.envSeries = Array.isArray(envResult.value) ? envResult.value : [];
-      state.envSeriesError = '';
-    } else if (envResult.reason?.name !== 'AbortError') {
-      state.envSeriesError = envResult.reason?.message || '历史数据加载失败，请稍后重试';
-    }
-    if (weightResult.status === 'fulfilled') {
-      state.envWeightSeries = Array.isArray(weightResult.value) ? weightResult.value : [];
-      state.envWeightSeriesError = '';
-    } else if (weightResult.reason?.name !== 'AbortError') {
-      if (weightResult.reason?.status === 404) {
-        state.envWeightSeries = [];
-        state.envWeightSeriesError = '';
-      } else {
-        state.envWeightSeriesError = weightResult.reason?.message || '模拟称重历史加载失败';
-      }
-    }
-    state.envSeriesRange = range;
-    state.envSeriesUpdatedAt = Date.now();
-  } catch (err) {
-    if (err?.name === 'AbortError' || seq !== envSeriesSeq) return;
-    state.envSeriesError = err?.message || '历史数据加载失败，请稍后重试';
-  } finally {
-    if (seq === envSeriesSeq) {
-      state.envSeriesLoading = false;
-      if (state.page === 'env') { updateEnvDom(); renderEnvChart(); }
-    }
-  }
 }
 
 function renderSensorChart() {
@@ -2646,7 +2398,7 @@ function catStackHtml(c, items) {
             const name = String(path).split('/').pop();
             const failed = !!state.refErrors[path];
             const placeholder = failed
-              ? '<span class="faint" style="font-size:10px;text-align:center;line-height:1.3">加载失败</span>'
+              ? `<button type="button" class="link-btn" data-action="retry-ref" data-path="${esc(path)}" style="font-size:10px;line-height:1.3;text-align:center">加载失败，点击重试</button>`
               : '<span class="faint" style="font-size:10px;text-align:center;line-height:1.3">加载中…</span>';
             return `<div class="ref-thumb-item" title="${esc(name)}">${url ? `<img src="${url}" alt="参考图 ${i + 1}" />` : placeholder}<button class="ref-del" data-action="del-ref" data-id="${c.id}" data-file="${esc(name)}" title="删除这张参考图" aria-label="删除参考图 ${i + 1}">×</button></div>`;
           }).join('')}</div>`
@@ -3120,11 +2872,11 @@ function applyCats(list) {
       rawAge: c.age,
       breed: c.breed || '品种未记录',
       age: c.age ? c.age + ' 岁' : '年龄未记录',
-      gender: c.gender || prev.gender || '未记录',
+      gender: c.gender || '未记录',
       weight: c.weight_kg,
       refPaths,
       refs: refPaths.length,
-      tag: c.tag || prev.tag || '',
+      tag: c.tag || '',
       status: prev.status || '',
       mood: prev.mood || '',
       food: prev.food || '', water: prev.water || '',
@@ -3351,6 +3103,7 @@ async function loadRefImages() {
         const res = await fetch(API_BASE + '/api/cats/' + encodeURIComponent(c.rawId || c.code.replace('cat_', '')) + '/reference-images/' + encodeURIComponent(filename), {
           headers: { Authorization: 'Bearer ' + authToken() }
         });
+        if (res.status === 401) { handleUnauthorized(); return; }
         if (!res.ok) { state.refErrors[path] = true; continue; }
         const blob = await res.blob();
         state.refBlobs[path] = URL.createObjectURL(blob);
@@ -3394,14 +3147,8 @@ function loadMockData() {
   state.commands = buildCommands([MOCK.commands || []]);
   state.latest = MOCK.latestTelemetry || null;
   state.telemetry = Array.isArray(MOCK.telemetrySeries) ? MOCK.telemetrySeries : [];
-  state.envSeries = [];
-  state.envWeightSeries = [];
   state.envWeightLatest = null;
   state.envWeightError = '';
-  state.envWeightSeriesError = '';
-  state.envSeriesRange = '';
-  state.envSeriesLoading = false;
-  state.envSeriesError = '';
   state.recordings = Array.isArray(MOCK.recordings) ? MOCK.recordings : [];
   state.activities = [];
   state.sensors = [];
@@ -3647,13 +3394,8 @@ async function loadBackend() {
     state.rules = [];
     state.commands = [];
     state.telemetry = [];
-    state.envSeries = [];
-    state.envWeightSeries = [];
     state.envWeightLatest = null;
     state.envWeightError = '';
-    state.envWeightSeriesError = '';
-    state.envSeriesRange = '';
-    state.envSeriesError = '';
     state.recordings = [];
     state.cameras = [];
     Object.keys(CATS).forEach(k => delete CATS[k]);
@@ -3732,14 +3474,8 @@ function renderPage() {
     console.error('[console] render ' + state.page, err);
   }
   renderNav();
-  bindChartHover();
   bindRoiDrag();
   bindFolds();
-  if (state.page === 'env') renderEnvChart();
-  else if (envChart) {
-    envChart.dispose();
-    envChart = null;
-  }
   if (state.page === 'env') renderSensorChart();
   else if (sensorChart) {
     sensorChart.dispose();
@@ -3761,22 +3497,6 @@ function renderPage() {
     startReplayTick();
     bindReplayTimeline();
   }
-}
-
-function bindChartHover() {
-  const wrap = $('.chart-wrap');
-  if (!wrap) return;
-  const tip = $('.chart-tooltip', wrap);
-  wrap.querySelectorAll('.chart-hit').forEach(hit => {
-    hit.addEventListener('mouseenter', () => {
-      const x = +hit.dataset.x, y = +hit.dataset.y;
-      tip.hidden = false;
-      tip.textContent = `${hit.dataset.label} · ${hit.dataset.val}${ENV_METRICS[state.envMetric].unit}`;
-      tip.style.left = `${x / 860 * 100}%`;
-      tip.style.top = `${y / 280 * 100}%`;
-    });
-    hit.addEventListener('mouseleave', () => { tip.hidden = true; });
-  });
 }
 
 /* ---------- 交互分发 ---------- */
@@ -3853,7 +3573,6 @@ const actions = {
     if (state.page !== 'env') renderPage();
     const pollTask = sensorPoller ? sensorPoller.refresh() : loadSensors({ manual: true });
     const tasks = [pollTask, loadSensorSeries()];
-    if (state.page === 'env') tasks.push(loadEnvSeries());
     try {
       await Promise.all(tasks);
     } finally {
@@ -4301,6 +4020,13 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       apiErr(err);
     }
   },
+  'retry-ref': el => {
+    const path = el.dataset.path || '';
+    if (!path) return;
+    delete state.refErrors[path];
+    renderPage();
+    loadRefImages();
+  },
   'del-ref': el => {
     const c = CATS[el.dataset.id];
     const name = el.dataset.file;
@@ -4329,6 +4055,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
         method: 'DELETE',
         headers: { Authorization: 'Bearer ' + authToken() }
       });
+      if (res.status === 401) { handleUnauthorized(); throw new Error('登录已失效，请重新登录'); }
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error((data && (data.detail || data.message)) || 'HTTP ' + res.status);
       if (path && state.refBlobs[path]) { URL.revokeObjectURL(state.refBlobs[path]); delete state.refBlobs[path]; }
@@ -4364,6 +4091,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
         headers: { Authorization: 'Bearer ' + authToken() },
         body: form
       });
+      if (res.status === 401) { handleUnauthorized(); throw new Error('登录已失效，请重新登录'); }
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error((data && (data.detail || data.message)) || 'HTTP ' + res.status);
       await reloadCats();
@@ -5335,7 +5063,6 @@ window.addEventListener('hashchange', () => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 window.addEventListener('resize', () => {
-  if (envChart) envChart.resize();
   if (window.__pwSyncSidebar) window.__pwSyncSidebar();
   /* 容器尺寸变了，检测叠层要重新按视频内容矩形对齐（全屏、侧栏拖拽都走这里） */
   if (state.page === 'live' && document.getElementById('detLayer')) {
@@ -5535,8 +5262,6 @@ export function teardownConsole() {
   wsConnected = false;
   clearTimeout(sensorDomTimer); sensorDomTimer = null;
   if (sensorSeriesController) { sensorSeriesController.abort(); sensorSeriesController = null; }
-  envSeriesSeq++;
-  if (envSeriesController) { envSeriesController.abort(); envSeriesController = null; }
   clearTimeout(wsRetry); clearTimeout(wsTimer); clearTimeout(eventsRefreshTimer); clearTimeout(devicesRefreshTimer);
   eventsRefreshTimer = null; devicesRefreshTimer = null;
   clearInterval(detTimer); clearInterval(detTick); clearInterval(replayTimer);
@@ -5546,5 +5271,4 @@ export function teardownConsole() {
   wsRetry = null; wsTimer = null;
   if (wsConn) { try { wsConn.onclose = null; wsConn.close(); } catch (e) { /* 忽略 */ } wsConn = null; }
   if (sensorChart) { sensorChart.dispose(); sensorChart = null; }
-  if (envChart) { envChart.dispose(); envChart = null; }
 }
