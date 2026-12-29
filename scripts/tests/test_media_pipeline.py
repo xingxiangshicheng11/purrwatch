@@ -175,3 +175,36 @@ def test_storage_usage_counts_only_video(tmp_path):
     assert usage["recordings_mb"] == 1.0
     assert usage["clips_files"] == 1
     assert usage["clips_mb"] == 0.5
+
+
+def test_incremental_segment_move_splits_day_and_sidecar(tmp_path):
+    base_ms = int(datetime(2026, 12, 24, 23, 59, 58).timestamp() * 1000)
+    run_dir = mp.day_dir(tmp_path, "cam", base_ms)
+    run_dir.mkdir(parents=True)
+    done: list[dict] = []
+    seen: set[Path] = set()
+    for idx, (start_s, end_s) in enumerate([(0.0, 4.0), (4.0, 8.0)]):
+        name = f".tmp_seg_{base_ms}_{idx:03d}.mp4"
+        (run_dir / name).write_bytes(b"x" * 4096)
+        out = mp._move_recorded_segment(
+            tmp_path,
+            "cam",
+            base_ms,
+            4,
+            {"name": name, "start_s": start_s, "end_s": end_s},
+            run_dir,
+            seen,
+        )
+        assert out is not None
+        done.append(out)
+    # 第一条从 12-24 23:59:58 开始 → 12-24；第二条从 12-25 00:00:02 开始 → 12-25
+    assert done[0]["file_path"].startswith("storage/recordings/cam/2026-12-24/")
+    assert done[1]["file_path"].startswith("storage/recordings/cam/2026-12-25/")
+    day24_sidecar = tmp_path / "recordings" / "cam" / "2026-12-24" / "segments.csv"
+    day25_sidecar = tmp_path / "recordings" / "cam" / "2026-12-25" / "segments.csv"
+    assert day24_sidecar.is_file() and day25_sidecar.is_file()
+    lines24 = day24_sidecar.read_text(encoding="utf-8").splitlines()
+    lines25 = day25_sidecar.read_text(encoding="utf-8").splitlines()
+    assert lines24[0].startswith("#run,") and len(lines24) == 2
+    assert lines25[0].startswith("#run,") and len(lines25) == 2
+    assert not any(p.name.startswith(f".tmp_seg_{base_ms}_") for p in run_dir.iterdir())
