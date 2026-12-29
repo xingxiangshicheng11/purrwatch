@@ -15,10 +15,10 @@ export const consoleShell = `
       <nav class="nav-list" id="navList" aria-label="主导航"></nav>
 
       <div class="sidebar-bottom">
-        <div class="side-user" id="sideUser">
+        <button class="side-user" id="sideUser" type="button" aria-haspopup="true" aria-expanded="false" title="账号">
           <img class="side-avatar" id="sideAvatar" src="" alt="用户头像" />
           <span class="side-user-name" id="sideUserName">demo</span>
-        </div>
+        </button>
       </div>
       <div class="sidebar-resizer" id="sidebarResizer" title="拖动调整侧栏宽度（双击恢复默认）"></div>
     </aside>
@@ -38,11 +38,28 @@ export const consoleShell = `
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
             <i class="badge" id="bellBadge">0</i>
           </button>
-          <button class="avatar-btn" id="avatarBtn" title="个人中心">
-            <img src="" alt="猫咪头像" id="topAvatar" />
-          </button>
+          <div class="user-wrap">
+            <button class="avatar-btn" id="avatarBtn" title="账号" aria-haspopup="true" aria-expanded="false">
+              <img src="" alt="猫咪头像" id="topAvatar" />
+            </button>
+            <div class="user-menu" id="userMenu" hidden>
+              <div class="user-menu-head">
+                <img class="user-menu-avatar" id="menuAvatar" src="" alt="" />
+                <div class="user-menu-id">
+                  <strong id="menuName">demo</strong>
+                </div>
+              </div>
+              <button class="user-menu-item" id="menuAvatarPick" type="button">更换头像</button>
+              <button class="user-menu-item" id="menuRename" type="button">修改用户名</button>
+              <button class="user-menu-item is-danger" id="menuLogout" type="button">退出登录</button>
+              <form class="user-menu-rename" id="menuRenameForm" hidden>
+                <input id="menuRenameInput" type="text" maxlength="16" placeholder="新用户名" autocomplete="off" />
+                <button class="user-menu-save" type="submit">保存</button>
+              </form>
+            </div>
+          </div>
           <span class="pw-user" id="pwUser"></span>
-          <button class="pw-logout" id="pwLogout" type="button">退出登录</button>
+          <input type="file" id="avatarFile" accept="image/*" hidden />
         </div>
       </header>
 

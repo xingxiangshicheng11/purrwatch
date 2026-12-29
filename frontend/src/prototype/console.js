@@ -286,9 +286,7 @@ const NAV = [
   { id: 'alerts', label: '事件与告警', icon: 'alert', title: '事件与告警' },
   { id: 'cats', label: '猫档案', icon: 'cat', title: '猫档案' },
   { id: 'env', label: '环境与盆重', icon: 'env', title: '环境与盆重' },
-  { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' },
-  { id: 'settings', label: '阈值与 ROI', icon: 'gear', title: '阈值与 ROI' },
-  { id: 'profile', label: '个人中心', icon: 'user', title: '个人中心' }
+  { id: 'devices', label: '设备与授权', icon: 'device', title: '设备与授权' }
 ];
 
 /* 事件：字段对齐 api.md —— type / cat_id / identity / confidence / weight_change_g
@@ -517,6 +515,7 @@ const state = {
   speedMenu: null,
   speedReplay: '1.0×',
   alertFilter: 'all',
+  alertLevel: 'critical',
   alertType: '全部',
   events: JSON.parse(JSON.stringify(EVENTS)),
   selectedCat: 'cat_1',
@@ -574,7 +573,7 @@ const state = {
   backendAt: 0,
   thresholds: Object.assign({}, THRESHOLDS),
   roi: JSON.parse(JSON.stringify(ROI)),
-  prefs: { eat: true, water: true, identity: true, offline: true, dnd: false },
+  prefs: { offline: true, dnd: false },
   me: null,
   homeFeedOpen: true,
   liveTab: 'today',
@@ -941,10 +940,10 @@ function lineChart(metric, range) {
     const msg = real.length
       ? (mock ? '这个区间只有 1 个读数，画不出趋势' : '这个区间只有 1 个时间点有读数，至少需要 2 个时间点才能画趋势')
       : (mock
-          ? '后端还没有这一时段的遥测数据（/api/telemetry/series 返回空）'
+          ? '这一时段还没有遥测数据'
           : weightMetric
-            ? 'bowls-01 模拟称重节点在这一时段暂无数据（SIMULATED）'
-            : 'env-01 在这一时段暂无温湿度数据（/api/telemetry/series 返回空）');
+            ? '称重节点在这一时段暂无读数'
+            : '环境传感器在这一时段暂无温湿度数据');
     return `<div class="empty" style="padding:44px 0">${msg}</div>`;
   }
   return '<div class="chart-wrap" style="position:relative"><div id="envChart" style="width:100%;height:280px"></div></div>';
@@ -1048,43 +1047,12 @@ function catListHtml() {
   const list = Object.values(CATS).filter(c => !q || [c.name, c.breed, c.tag, c.code].some(v => String(v || '').includes(q)));
   return list.length ? list.map(c => {
     const col = c.refs >= 5 ? '#2AA37E' : c.refs >= 3 ? '#D89B32' : '#E06C7A';
-    const rel = c.refs >= 5 ? '档案完整' : c.refs >= 3 ? '参考图一般' : '参考图不足';
     return `<button class="cat-item ${state.selectedCat === c.id ? 'on' : ''}" data-action="select-cat" data-id="${c.id}">
       <span class="ci-avatar">${catAvatar(c.id)}</span>
-      <span class="ci-body"><strong>${c.name}</strong><em>${c.refs} 张 · ${rel}</em></span>
+      <span class="ci-body"><strong>${c.name}</strong></span>
       <i class="ci-dot" style="background:${col}"></i>
     </button>`;
   }).join('') : '<div class="empty" style="padding:16px 0;font-size:12px">没有匹配的猫</div>';
-}
-
-function momentBody(date, evs, sec, compact = false) {
-  const near = momentOf(evs, sec);
-  const gaps = dayGaps(date);
-  const t = fmtSec(sec).slice(0, 5);
-  const inGap = gaps.find(g => sec >= toSec(g.start) && sec < toSec(g.end));
-  const headChip = inGap ? '<span class="chip chip-rose">录像缺口</span>'
-    : near ? `<span class="chip ${MARK_TYPES[near.type]}">${near.type}</span>`
-    : '<span class="chip chip-gray">无事件</span>';
-  const detail = compact ? '' : inGap
-    ? `<div class="moment-empty"><strong>这一段没有录像</strong><p>${inGap.start}–${inGap.end} ${inGap.reason}，画面跳过，事件仍然留在下面的列表里。</p></div>`
-    : near
-      ? `<article class="moment-now">
-          <div class="row wrap" style="gap:8px;align-items:center"><strong class="num">${near.time}</strong>
-            <span class="chip ${MARK_TYPES[near.type]}">${near.type}</span>
-            <span class="chip chip-gray">${near.cat ? esc(catDisplayName(near.cat) || '猫') : (near.type === '异常' ? '异常事件' : '猫 · 身份不确定')}</span></div>
-          <p class="muted" style="margin:6px 0 0;font-size:12.5px;line-height:1.6">${esc(near.desc)}</p>
-          <div class="ev-meta" style="margin-top:8px"><span>重量 ${near.weight}</span><span>置信度 ${Math.round(near.conf * 100)}%</span>${near.clip ? `<button class="link-btn" data-action="event-clip" data-id="${near.id}">▶ ${esc(near.clip)}</button>` : '<span>无片段</span>'}</div>
-        </article>`
-      : (compact ? '' : `<div class="moment-empty"><strong>${t} 没有记录到事件</strong><p>画面继续往下走，出现异常时这里会自动换掉。</p></div>`);  return `<div class="section-head"><div><h3>此刻 ${t}</h3></div>${headChip}</div>
-    ${detail}
-    <div class="moment-list">
-      ${evs.slice().sort((a, b) => a.sec - b.sec).map(e => `<button class="moment-item ${near && near.id === e.id ? 'on' : ''}" data-action="event-jump" data-id="${e.id}">
-        <span class="mi-time num">${e.time}</span>
-        <i class="dot" style="background:${TYPE_COLOR[e.type]}"></i>
-        <span class="mi-title">${e.type === '异常' ? esc(e.title) : '疑似' + e.type}</span>
-        ${compact ? '' : '<span class="mi-cat">猫 · 未归因</span>'}
-      </button>`).join('')}
-    </div>`;
 }
 
 const renderers = {};
@@ -1166,7 +1134,7 @@ function sensorCardsHtml() {
 
 function sensorUpdatedLabel() {
   const time = state.sensorUpdatedAt ? fmtTs(state.sensorUpdatedAt) : '—';
-  return `最近刷新：${time} · 数据通道：${wsConnected ? 'WebSocket 实时推送' : 'HTTP 轮询兜底'}`;
+  return `最近刷新：${time}`;
 }
 
 function appendTelemetrySeries(rows, data, limit = 5000) {
@@ -1263,17 +1231,8 @@ function sensorSeriesReady() {
   return state.sensorSeriesNode === state.sensorSelected && String(state.sensorSeriesHours) === String(state.sensorHours);
 }
 
-function sensorHistoryMetaHtml() {
-  const def = getNodeDef(state.sensorSelected);
-  const latest = state.sensorLatest[state.sensorSelected] || null;
-  const updated = state.sensorSeriesUpdatedAt ? fmtTs(state.sensorSeriesUpdatedAt) : '—';
-  return `${esc(def.name)}（${esc(state.sensorSelected)}）· 最近 ${esc(state.sensorHours)} 小时 · 最近采样：${esc(fmtTs(latest?.ts_ms))} · 页面最近成功刷新：${esc(updated)}`;
-}
-
 function updateSensorDom() {
   if (state.page !== 'env') return;
-  const meta = document.getElementById('sensorHistoryMeta');
-  if (meta) meta.innerHTML = sensorHistoryMetaHtml();
   const refreshBtn = document.getElementById('sensorRefreshBtn');
   if (refreshBtn) {
     refreshBtn.disabled = state.sensorRefreshing;
@@ -1553,7 +1512,7 @@ function sensorHistoryHtml() {
       : '<div class="empty" style="padding:36px 0">所选时间范围暂无历史数据。</div>';
   return `<section class="card" id="sensorHistoryCard" style="margin-top:16px">
     <div class="section-head" style="margin-bottom:10px">
-      <div><h2 style="font-size:16px">环境监测设备历史数据</h2><div class="sub">按 node_id 独立查询 /api/telemetry/series，不混合其他节点字段</div></div>
+      <div><h2 style="font-size:16px">环境监测设备历史数据</h2></div>
       <div class="row" style="gap:10px">
         <label class="faint" for="sensorNode">设备</label>
         <select id="sensorNode">${nodeOptions}</select>
@@ -1561,7 +1520,6 @@ function sensorHistoryHtml() {
         <select id="sensorHours">${hourOptions}</select>
       </div>
     </div>
-    <div class="faint" id="sensorHistoryMeta" style="margin-bottom:10px">${sensorHistoryMetaHtml()}</div>
     ${state.sensorSeriesError ? `<div class="sensor-note danger">历史查询失败：${esc(state.sensorSeriesError)} <button class="btn btn-ghost btn-sm" data-action="sensor-refresh">重试</button></div>` : ''}
     ${chartHtml}
   </section>`;
@@ -1569,18 +1527,12 @@ function sensorHistoryHtml() {
 
 renderers.home = () => {
   const feed = state.events.slice().sort((a, b) => b.sec - a.sec).slice(0, 5);
-  const pending = unreadCount();
-  const sysKeys = Object.keys(SYSTEM);
-  const badCnt = sysKeys.filter(k => SYSTEM[k].ok === false).length;
-  const naCnt = sysKeys.filter(k => SYSTEM[k].ok === null).length;
-  const allOk = badCnt === 0;
   const latest = state.latest || null;
   const foodNow = latest && latest.food_g != null ? Math.round(latest.food_g) : null;
   const waterNow = latest && latest.water_g != null ? Math.round(latest.water_g) : null;
   return `<div class="page">
     <section class="hero">
       <div class="hero-copy">
-        <div class="hero-status-line"><span class="status-dot" style="${allOk ? '' : 'background:var(--rose)'}"></span>${allOk ? '可查项全部正常' : badCnt + ' 项需要检查'}${naCnt ? ` · ${naCnt} 项未配置` : ''} · ${Object.keys(CATS).length} 只猫 · ${CAM.count ? CAM.count + ' 路摄像头' : '无摄像头'} · ${state.devices.filter(d => d.authorized).length}/${state.devices.length} 个设备已授权</div>
         <div class="hero-stats">
           <div class="hero-stat"><strong class="num">${foodNow === null ? '—' : foodNow}<small style="font-size:12px"> g</small></strong><span>食盆（模拟）</span></div>
           <div class="hero-stat"><strong class="num">${waterNow === null ? '—' : waterNow}<small style="font-size:12px"> g</small></strong><span>水盆（模拟）</span></div>
@@ -1598,15 +1550,15 @@ renderers.home = () => {
       </div>
       <div class="hero-art" id="homeCam">
         ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
-        <div class="hero-live"><i style="${CAM.online ? '' : 'background:var(--rose)'}"></i> ${CAM.online ? 'LIVE' : '离线'} · ${CAM.name}</div>
+        <div class="hero-live"><i style="${CAM.online ? 'background:var(--ink-3)' : 'background:var(--rose)'}"></i> ${CAM.online ? `示意画面 · ${esc(CAM.name)}` : `离线 · ${esc(CAM.name)}`}</div>
         <div class="vp-tools">
           <button class="vp-tool" data-action="fullscreen" data-target="homeCam">${I.expand}<span class="fs-label">全屏</span></button>
         </div>
       </div>
     </section>
 
-    <div style="margin-top:24px">
-      <section>
+    <div style="margin-top:24px;display:block">
+      <section style="max-width:900px">
         <div class="section-head"><div><h2>今日事件</h2></div>
           <div class="row" style="gap:18px">
             <button class="link-btn" data-action="toggle-home-feed">${state.homeFeedOpen ? '收起' : `展开 ${feed.length} 条`} ${state.homeFeedOpen ? '⌃' : '⌄'}</button>
@@ -1618,22 +1570,8 @@ renderers.home = () => {
           ${feed.length ? feed.map(e => `<button class="tl-item ${e.type === '进食' ? 'blue' : e.type === '饮水' ? 'blue' : 'rose'}" style="background:none;text-align:left;width:100%;padding:0 0 20px" data-action="open-event" data-id="${e.id}">
             <div class="tl-time num">${e.time} · ${e.type}${e.identity === '不确定' ? ' · 身份不确定' : ''}</div>
             <div class="tl-title" style="display:flex;gap:10px;align-items:center">${esc(e.desc.split('；')[0])}</div>
-            <div class="tl-desc">${e.cat ? esc(catDisplayName(e.cat) || '猫') : '猫 · 身份不确定'} · 重量 ${e.weight} · 置信度 ${Math.round(e.conf * 100)}%</div>
-          </button>`).join('') : '<div class="empty">后端暂无事件记录（/api/events 返回 0 条）</div>'}
+          </button>`).join('') : '<div class="empty">暂无事件记录</div>'}
         </div></div>` : ''}
-      </section>
-
-      <section class="card card-focus">
-        <div class="section-head" style="margin-bottom:14px"><div><h2>系统健康</h2><div class="sub">摄像头、传感器节点、智能设备在线情况</div></div><span class="chip ${allOk ? 'chip-sage' : 'chip-rose'}">${allOk ? '可查项正常' : badCnt + ' 项异常'}</span></div>
-        ${sysKeys.map(k => `<div class="row-between" style="padding:9px 0;border-bottom:1px solid var(--line)">
-          <div class="row" style="gap:8px"><span class="dot" style="background:${SYSTEM[k].ok === true ? 'var(--sage)' : SYSTEM[k].ok === false ? 'var(--rose)' : 'var(--line-2, #D6DEE8)'}"></span><strong style="font-size:12.5px">${SYSTEM[k].name}</strong></div>
-          <span class="faint" style="font-size:11.5px">${SYSTEM[k].ok === null ? `<span class="chip chip-gray" style="margin-right:6px">未接入</span>${SYSTEM[k].detail}` : SYSTEM[k].detail}</span>
-        </div>`).join('')}
-        <div class="row" style="margin-top:16px;gap:14px">
-          <button class="btn btn-primary" style="flex:1" data-action="nav" data-page="live">${I.cam} 看实时画面</button>
-          <button class="btn btn-ghost" data-action="nav" data-page="alerts">处理事件</button>
-        </div>
-        ${pending ? `<button class="peace-note" data-action="nav" data-page="alerts">还有 ${pending} 条事件未读，收在「事件与告警」 ${I.arrow}</button>` : ''}
       </section>
     </div>
   </div>`;
@@ -1649,7 +1587,9 @@ renderers.live = () => {
   const tab = state.liveTab === 'replay' ? 'replay' : 'today';
   const tabs = `<button class="${tab === 'today' ? 'active' : ''}" data-action="live-tab" data-tab="today">今天</button><button class="${tab === 'replay' ? 'active' : ''}" data-action="live-tab" data-tab="replay">回放</button>`;
   if (tab === 'replay') {
-    snapReplayToEvent();
+    /* 时间轴上点过位置后不要再被「吸附到最近事件」拉走 */
+    if (state.replaySkipSnap) state.replaySkipSnap = false;
+    else snapReplayToEvent();
     return `<div class="page">
       <div class="row-between wrap" style="margin-bottom:14px">
         <div class="tabs" id="liveCamTabs">${tabs}</div>
@@ -1664,7 +1604,7 @@ renderers.live = () => {
   const placeholder = !cams.length
     ? { title: '还没有摄像头', desc: '后台还没有配置摄像头，请先在设备/后台登记 RTSP 与 HLS 地址，刷新后这里会显示画面。' }
     : !online
-      ? { title: '摄像头离线', desc: `最后在线 ${CAM.offlineSince} · 后台按心跳判定离线，恢复后自动续播` }
+      ? { title: '摄像头离线', desc: `最后在线 ${CAM.offlineSince}` }
       : !hls
         ? { title: '没有配置 HLS 地址', desc: '摄像头记录缺少 hls_url，无法播放实时画面；请检查 MediaMTX 链路。' }
         : null;
@@ -1673,7 +1613,6 @@ renderers.live = () => {
       <div class="tabs" id="liveCamTabs">${tabs}</div>
       <div class="row" style="gap:14px">
         <span class="chip ${online ? 'chip-sage' : 'chip-rose'}"><span class="dot" style="background:${online ? 'var(--sage)' : 'var(--rose)'}"></span> ${online ? '在线' : '离线'}</span>
-        ${hls ? `<span class="faint" style="font-size:12px">HLS ${esc(hls)}</span>` : ''}
         <button class="btn btn-ghost btn-sm" data-action="manage-cameras">摄像头管理</button>
       </div>
     </div>
@@ -1707,7 +1646,7 @@ renderers.live = () => {
         <div class="cam-controls">
           <div class="cam-ctrl-group">
             <button class="ctrl-btn" data-action="go-replay" title="回放">${I.replay}</button>
-            <span class="faint" style="font-size:12px;margin-left:4px" id="aiStateHint">${placeholder ? '没有视频流时保留占位提示，不白屏' : 'hls.js 播放 MediaMTX 实时流，检测框跟随 /api/cameras/{id}/tracking'}</span>
+            <span class="faint" style="font-size:12px;margin-left:4px" id="aiStateHint">${placeholder ? '' : '直播画面与实时检测框'}</span>
           </div>
           <button class="link-btn" data-action="go-replay">回放看细节 ${I.arrow}</button>
         </div>
@@ -1715,7 +1654,7 @@ renderers.live = () => {
 
       <div class="cam-side">
         <section>
-          <div class="section-head"><div><h3>AI 实时播报</h3><div class="sub">${online ? s.state : '摄像头离线，事件流暂停'}</div></div><span class="chip ${online ? 'chip-sage' : 'chip-gray'}">${online ? '识别中' : '已暂停'}</span></div>
+          <div class="section-head"><div><h3>AI 实时播报</h3><div class="sub">${online ? s.state : ''}</div></div><span class="chip ${online ? 'chip-sage' : 'chip-gray'}">${online ? '识别中' : '已暂停'}</span></div>
           <div class="scroll-y" style="max-height:300px">
           ${feed.map(e => `<div class="ai-feed-item"><span class="t num">${e.time}</span><p>${esc(e.title || e.type)} · ${Math.round(e.conf * 100)}%
             ${e.identity === '不确定' ? '<br><span class="faint" style="font-size:11px">身份不确定，仅记录整体重量</span>' : ''}</p></div>`).join('') || '<div class="empty" style="padding:12px 0">暂无事件</div>'}
@@ -1778,7 +1717,6 @@ const replayBody = (hideToday = false) => {
   const camFilter = state.replayCam === 'all' ? null : state.replayCam;
   const evs = dayEvents(date, state.replayCam);
   const gaps = dayGaps(date, camFilter);
-  const segments = daySegments(date, camFilter);
   const filtered = evs.filter(e => state.replayType === '全部' || e.type === state.replayType);
   const pct = state.replaySec / 86400 * 100;
   /* 原来「历史记录」页的统计，挪到回放页；按当前回放日期与真实记录算 */
@@ -1829,7 +1767,7 @@ const replayBody = (hideToday = false) => {
       </div>
     </div>
 
-    <div class="replay-layout">
+    <div class="replay-layout solo">
       <div class="stack" style="gap:18px">
         <section class="card card-focus" style="padding:16px">
           <div class="replay-player" id="replayStage">
@@ -1844,7 +1782,7 @@ const replayBody = (hideToday = false) => {
               return `${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
               <div class="replay-noseg">
                 <strong>${seg ? '这一段没有可用录像文件' : '当前时刻不在任何录像分段内'}</strong>
-                <span>${seg ? '分段记录存在，但 storage/recordings 下没有对应 mp4（available=false）' : '/api/recordings 里这一天的分段没有覆盖到该时间点'}</span>
+                <span>${seg ? '这一段有录像记录，但视频文件缺失' : '这一天的录像没有覆盖到这个时间点'}</span>
               </div>`;
             })()}
             <div class="cam-overlay-top"><div class="cam-live" style="background:rgba(20,36,54,.64)">回放 · ${mdLabel(date)}</div><div class="cam-timecode" id="replayClock">${fmtSec(state.replaySec).slice(0, 5)}</div></div>
@@ -1872,6 +1810,7 @@ const replayBody = (hideToday = false) => {
             </div>
             <button class="btn btn-ghost btn-sm" data-action="fullscreen" data-target="replayStage">${I.expand}<span class="fs-label">全屏</span></button>
           </div>
+          ${replayTimeline()}
         </section>
 
         ${hideToday ? '' : `<section>
@@ -1893,42 +1832,9 @@ const replayBody = (hideToday = false) => {
           </div>
           ${gaps.length
             ? `<div class="row wrap" style="gap:14px;margin-top:8px;font-size:11.5px;color:#C04C5D">${gaps.map(g => `<span>${g.start}–${g.end} ${g.reason}</span>`).join('')}</div>`
-            : `<div class="faint" style="margin-top:8px;font-size:11.5px">${daySegments(date).length ? '这一天没有录像缺口，分段完整。' : '这一天没有任何录像分段（/api/recordings 里没有该日期的文件），时间轴上不显示缺口块。'}</div>`}
+            : `<div class="faint" style="margin-top:8px;font-size:11.5px">${daySegments(date).length ? '这一天没有录像缺口，分段完整。' : '这一天没有任何录像分段，时间轴上不显示缺口块。'}</div>`}
         </section>`}
       </div>
-
-      <section class="moment-side">
-        <div id="momentBody">${momentBody(date, evs, state.replaySec, hideToday)}</div>
-        ${`<div class="seg-panel" style="margin-top:16px">
-          <div class="section-head" style="margin-bottom:8px"><div><h3>录像分段</h3><div class="sub">${segments.length} 段 · 点一段跳到该段开头</div></div></div>
-          ${segments.length ? segments.map(seg => {
-            const short = (seg.to - seg.from) < 180;
-            const t1 = short ? fmtSec(seg.from) : fmtSec(seg.from).slice(0, 5);
-            const t2 = short ? fmtSec(seg.to) : fmtSec(seg.to).slice(0, 5);
-            return `<button class="seg-row ${seg.ok ? '' : 'off'}" data-action="seg-jump" data-from="${seg.from}" style="display:flex;width:100%;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;margin-bottom:6px;text-align:left;cursor:pointer">
-            <span class="num" style="font-size:12px">${t1}–${t2}</span>
-            <span class="faint" style="font-size:11.5px;flex:1">${esc(seg.video || seg.cam)}${seg.ai ? ` · ${esc(seg.ai)}` : ''}</span>
-            <span class="chip ${seg.ok ? 'chip-sage' : 'chip-gray'}">${seg.ok ? '可播放' : '文件缺失'}</span>
-          </button>`;
-          }).join('') : '<div class="empty" style="padding:12px 0;font-size:12px">这一天没有录像分段</div>'}
-        </div>`}
-        ${(() => {
-          const demo = demoDay(date);
-          if (!demo || !demo.clips) return '';
-          return `<div class="seg-panel" style="margin-top:16px">
-            <div class="section-head" style="margin-bottom:8px"><div><h3>本地素材 AI 识别实测</h3><div class="sub">1–7.mp4 与 eat.mp4 用 ai-service 同口径（YOLO 猫检测 + ByteTrack + 盆区锚点）逐段跑出来的结果，点分段就能对着画面核</div></div></div>
-            <div class="scroll-y" style="max-height:340px">
-            ${demo.clips.map((c, i) => `<div class="row-between" style="gap:10px;padding:8px 0;border-bottom:1px solid var(--line)">
-              <div style="min-width:0">
-                <strong style="font-size:12px">${esc(c.name)}</strong>
-                <div class="faint" style="font-size:11px;line-height:1.5">${esc(c.note)} · ${esc(c.detail)}</div>
-              </div>
-              <span class="chip ${c.verdict.includes('没有猫') ? 'chip-gray' : c.verdict.includes('盆区') ? 'chip-sage' : 'chip-amber'}" style="flex:0 0 auto">${esc(c.verdict)}</span>
-            </div>`).join('')}
-            </div>
-          </div>`;
-        })()}
-      </section>
     </div>
 
     ${hideToday ? '' : `<section class="replay-stats">
@@ -1992,132 +1898,351 @@ const replayBody = (hideToday = false) => {
     </section>`}
   `;
 };
+/* ---------- 回放页「全天概览」时间轴 ----------
+   复刻 WorkBuddy 的 purrwatch-timeline-mockup：色块=录像分段状态，播放头=当前时刻，
+   点任意位置跳转，滚轮以光标为锚缩放刻度，按住拖拽平移视图。 */
+const TL_DAY = 86400;
+const TL_CATS = {
+  none: { label: '没有猫', swatch: 'cat-none' },
+  present: { label: '只是有猫', swatch: 'cat-present' },
+  drink: { label: '猫在喝水', swatch: 'cat-drink' },
+  eat: { label: '猫在进食', swatch: 'cat-eat' },
+  missing: { label: '录像缺失', swatch: 'cat-missing' }
+};
+const TL_ZOOMS = [
+  { span: TL_DAY, label: '全天' },
+  { span: 14400, label: '4 小时' },
+  { span: 3600, label: '1 小时' },
+  { span: 1800, label: '30 分钟' }
+];
+const TL_TICKS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200];
+
+let tlSegs = [];
+let tlDrag = null;
+
+const replayTimeline = () => `<div class="tl-panel" id="tlPanel">
+      <div class="tl-panel-head">
+        <div class="tl-panel-title">全天概览</div>
+        <div class="tl-zoom" id="tlZoom">${TL_ZOOMS.map(z => `<button data-span="${z.span}">${z.label}</button>`).join('')}</div>
+      </div>
+      <div class="tl-row">
+        <div class="tl-hover" id="tlHover"></div>
+        <div class="tl-bubble" id="tlBubble">${fmtSec(state.replaySec)}</div>
+        <div class="tl-track" id="tlTrack">
+          <div class="tl-cells" id="tlCells"></div>
+          <div class="tl-head-line" id="tlHeadLine"></div>
+          <div class="tl-guide" id="tlGuide"></div>
+        </div>
+      </div>
+      <div class="tl-ruler" id="tlRuler"></div>
+      <div class="tl-legend">${Object.keys(TL_CATS).map(k => `<span class="tl-lg"><i class="tl-sw ${TL_CATS[k].swatch}"></i>${TL_CATS[k].label}</span>`).join('')}</div>
+    </div>`;
+
+const tlCatOf = seg => {
+  if (!seg.url) return 'missing';
+  const ai = seg.ai || '';
+  if (ai.includes('没有猫')) return 'none';
+  if (ai.includes('食盆')) return 'eat';
+  if (ai.includes('水盆')) return 'drink';
+  return 'present';
+};
+
+function tlView() {
+  const span = Math.max(300, Math.min(TL_DAY, Number(state.tlSpan) || 3600));
+  const start = Math.max(0, Math.min(TL_DAY - span, Number.isFinite(state.tlStart) ? state.tlStart : 0));
+  state.tlSpan = span;
+  state.tlStart = start;
+  return { start, span };
+}
+
+/* 播放头 / 气泡：播放推进时只动这两个节点，不整页重绘，避免视频被重新加载 */
+function tlSyncHead() {
+  const track = document.getElementById('tlTrack');
+  const head = document.getElementById('tlHeadLine');
+  const bubble = document.getElementById('tlBubble');
+  if (!track || !head) return;
+  const { start, span } = tlView();
+  head.style.left = `${((state.replaySec - start) / span) * 100}%`;
+  const w = track.clientWidth;
+  if (bubble) {
+    bubble.textContent = fmtSec(state.replaySec);
+    if (w) {
+      const px = ((state.replaySec - start) / span) * w;
+      bubble.style.left = `${Math.max(44, Math.min(w - 44, px))}px`;
+    }
+  }
+  const guide = document.getElementById('tlGuide');
+  if (guide && tlDrag) guide.style.display = 'block';
+}
+
+function tlPaintRuler() {
+  const ruler = document.getElementById('tlRuler');
+  const track = document.getElementById('tlTrack');
+  if (!ruler || !track) return;
+  const { start, span } = tlView();
+  const end = start + span;
+  const width = ruler.clientWidth || track.clientWidth || 600;
+  const pxPerSec = width / span;
+  const step = TL_TICKS.find(s => s * pxPerSec >= 92) || TL_TICKS[TL_TICKS.length - 1];
+  const withSec = step < 60;
+  let html = '';
+  for (let t = Math.ceil(start / step) * step; t <= end + 0.001; t += step) {
+    const pos = ((t - start) / span) * 100;
+    const align = pos < 3 ? 'left:0;transform:none;' : pos > 97 ? 'left:auto;right:0;transform:none;' : '';
+    html += `<div class="tl-tick" style="left:${pos}%"><span style="${align}">${withSec ? fmtSec(t) : fmtSec(t).slice(0, 5)}</span></div>`;
+  }
+  ruler.innerHTML = html;
+}
+
+function tlPaintCells() {
+  const cells = document.getElementById('tlCells');
+  const track = document.getElementById('tlTrack');
+  if (!cells || !track) return;
+  const { start, span } = tlView();
+  const end = start + span;
+  let html = '';
+  tlSegs.forEach(s => {
+    const a = Math.max(s.from, start);
+    const b = Math.min(s.to, end);
+    if (b <= a) return;
+    const left = ((a - start) / span) * 100;
+    const width = ((b - a) / span) * 100;
+    html += `<div class="tl-cell ${TL_CATS[s.cat].swatch}" style="left:${left}%;width:${width}%"></div>`;
+  });
+  cells.innerHTML = html;
+  const zoom = document.getElementById('tlZoom');
+  if (zoom) [...zoom.children].forEach(b => b.classList.toggle('active', Math.abs(Number(b.dataset.span) - span) < 1));
+  tlPaintRuler();
+  tlSyncHead();
+}
+
+/* 悬停卡：显示光标所在分段的类别、时刻、片段区间与备注 */
+function tlShowHover(clientX) {
+  const track = document.getElementById('tlTrack');
+  const card = document.getElementById('tlHover');
+  const guide = document.getElementById('tlGuide');
+  if (!track || !card) return;
+  const r = track.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+  const { start, span } = tlView();
+  const t = start + ratio * span;
+  const seg = tlSegs.find(s => t >= s.from && t < s.to);
+  const cat = seg ? seg.cat : 'none';
+  const meta = TL_CATS[cat];
+  card.className = `tl-hover cat-${cat}`;
+  card.style.display = 'block';
+  const half = (card.offsetWidth || 252) / 2;
+  card.style.left = `${Math.max(half + 6, Math.min(r.width - half - 6, clientX - r.left))}px`;
+  const range = seg ? `片段 ${fmtSec(seg.from)} – ${fmtSec(seg.to)} · ${Math.round(seg.to - seg.from)} 秒` : `没有录像分段`;
+  const note = seg ? (seg.note || seg.ai || '') : '';
+  card.innerHTML = `<div class="tl-hover-top"><i class="tl-sw ${meta.swatch}"></i><b>${meta.label}</b><span class="num">${fmtSec(t)}</span></div>
+    <div class="tl-hover-sub">${range}${note ? ` · ${esc(note)}` : ''}</div>`;
+  if (guide) {
+    guide.style.display = 'block';
+    guide.style.left = `${ratio * 100}%`;
+  }
+  const row = track.parentElement;
+  if (row) row.classList.add('hovering');
+}
+
+function tlHideHover() {
+  const card = document.getElementById('tlHover');
+  const guide = document.getElementById('tlGuide');
+  if (card) card.style.display = 'none';
+  if (guide) guide.style.display = 'none';
+  const row = document.querySelector('.tl-row');
+  if (row) row.classList.remove('hovering');
+}
+
+function tlSeek(t) {
+  state.replaySec = Math.max(0, Math.min(TL_DAY - 1, Math.round(t)));
+  state.replayPlaying = false;
+  state.replaySkipSnap = true;
+  state.selectedEvent = null;
+  renderPage();
+}
+
+function bindReplayTimeline() {
+  const panel = document.getElementById('tlPanel');
+  const track = document.getElementById('tlTrack');
+  if (!panel || !track) return;
+  tlSegs = daySegments(state.replayDate, state.replayCam).map(s => ({ ...s, cat: tlCatOf(s) }));
+  tlDrag = null;
+  /* 换了日期就把视图重新以播放位置为中心、1 小时刻度；同一天内保留用户缩放过的时间窗 */
+  if (state.tlDate !== state.replayDate) {
+    state.tlDate = state.replayDate;
+    state.tlSpan = 3600;
+    state.tlStart = Math.max(0, Math.min(TL_DAY - 3600, state.replaySec - 1800));
+  }
+  tlPaintCells();
+
+  track.addEventListener('pointerdown', e => {
+    track.setPointerCapture(e.pointerId);
+    const { start, span } = tlView();
+    tlDrag = { x: e.clientX, start, span, moved: false };
+    e.preventDefault();
+  });
+  track.addEventListener('pointermove', e => {
+    if (tlDrag && Math.abs(e.clientX - tlDrag.x) > 4) {
+      tlDrag.moved = true;
+      const dx = (e.clientX - tlDrag.x) / (track.clientWidth || 1);
+      state.tlStart = Math.max(0, Math.min(TL_DAY - tlDrag.span, tlDrag.start - dx * tlDrag.span));
+      tlPaintCells();
+      tlHideHover();
+      return;
+    }
+    tlShowHover(e.clientX);
+  });
+  track.addEventListener('pointerleave', () => { if (!tlDrag) tlHideHover(); });
+  track.addEventListener('pointerup', e => {
+    if (tlDrag && !tlDrag.moved) {
+      const r = track.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      const { start, span } = tlView();
+      tlDrag = null;
+      tlHideHover();
+      tlSeek(start + ratio * span);
+      return;
+    }
+    tlDrag = null;
+    tlHideHover();
+  });
+
+  /* 滚轮缩放：以光标所在时刻为锚点，刻度变细时色块按比例展开 */
+  panel.addEventListener('wheel', e => {
+    e.preventDefault();
+    const r = track.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const { start, span } = tlView();
+    const factor = Math.max(0.72, Math.min(1.35, Math.exp(Math.max(-160, Math.min(160, e.deltaY)) * 0.0022)));
+    const nextSpan = Math.max(300, Math.min(TL_DAY, span * factor));
+    const anchor = start + ratio * span;
+    state.tlSpan = nextSpan;
+    state.tlStart = Math.max(0, Math.min(TL_DAY - nextSpan, anchor - ratio * nextSpan));
+    tlPaintCells();
+  }, { passive: false });
+
+  const zoom = document.getElementById('tlZoom');
+  if (zoom) {
+    zoom.addEventListener('click', e => {
+      const b = e.target.closest('button[data-span]');
+      if (!b) return;
+      const span = Number(b.dataset.span);
+      const center = state.replaySec;
+      state.tlSpan = span;
+      state.tlStart = Math.max(0, Math.min(TL_DAY - span, center - span / 2));
+      tlPaintCells();
+    });
+  }
+}
+
 renderers.alerts = () => {
-  const date = state.alertDate;
+  // 只有「需要处理 / 需要关注」两档算告警；info（提示与记录）不计入
+  const LEVELS = [
+    { key: 'critical', label: '需要处理', tone: 'rose' },
+    { key: 'warning', label: '需要关注', tone: 'amber' }
+  ];
   const alertItems = (state.alerts || [])
     .slice()
     .sort((a, b) => b.created_ts_ms - a.created_ts_ms)
+    .filter(a => LEVELS.some(l => l.key === a.level))
     .map(a => ({ ...mapAlert(a), refId: a.event_id && state.events.some(e => e.id === a.event_id) ? a.event_id : 'alert-' + a.id }));
   const pending = alertItems.filter(a => !a.read).length;
-  const alertReadFilter = state.alertFilter === 'all' ? 'all' : state.alertFilter;
-  const alertList = alertItems.filter(a => alertReadFilter === 'all' || (alertReadFilter === 'pending' ? !a.read : a.read));
-  const readFilters = [['all', '全部'], ['pending', '未读'], ['read', '已读']];
-  const evTypes = ['全部', '进食', '饮水', '异常'];
-  const dayEvs = dayEvents(date).filter(e => e.source !== 'alert');
-  const evList = dayEvs.filter(e => state.alertType === '全部' || e.type === state.alertType).sort((a, b) => b.sec - a.sec);
-  const prefs = [
-    ['eat', '进食记录', '进食事件记录在下方事件列表与回放'],
-    ['water', '饮水记录', '饮水事件记录在下方事件列表与回放'],
-    ['identity', '身份不确定事件', '单独标出，不强行归到某只猫'],
-    ['offline', '摄像头 / 设备离线', 'MQTT 心跳超时触发（阈值在「阈值与 ROI」改）'],
-    ['dnd', '免打扰时段 23:00–07:00', '非紧急事件静默记录，仍可在列表查看']
+  const countOf = key => alertItems.filter(a => a.level === key).length;
+  /* 分类必选：当前选中哪一类，下面的列表就只出这一类，读/未读只看这一类内部的计数 */
+  const alertLevel = LEVELS.some(l => l.key === state.alertLevel) ? state.alertLevel : 'critical';
+  const inLevel = alertItems.filter(a => a.level === alertLevel);
+  const levelPending = inLevel.filter(a => !a.read).length;
+  const alertFilter = state.alertFilter || 'all';
+  const alertList = inLevel.filter(a => {
+    if (alertFilter === 'pending') return !a.read;
+    if (alertFilter === 'read') return a.read;
+    return true;
+  });
+  const statusTabs = [
+    ['all', '全部', inLevel.length],
+    ['pending', '未读', levelPending],
+    ['read', '已读', inLevel.length - levelPending]
   ];
+  const levelTabs = LEVELS.map(l => ({ key: l.key, label: l.label, n: countOf(l.key), tone: l.tone }));
+  const toneOf = lv => (LEVELS.find(l => l.key === lv) || {}).tone || 'rose';
   return `<div class="page">
-    <div class="alert-summary"><strong class="num">${pending}</strong> 条未读告警 · 共 ${alertItems.length} 条告警 · ${dayLabel(date)}（${mdLabel(date)}）共 ${dayEvs.length} 条事件</div>
+    <div class="alert-summary"><strong class="num">${pending}</strong> 条未读告警 · 共 ${alertItems.length} 条告警</div>
 
     <section style="margin-top:18px">
-      <div class="section-head"><div><h2>告警</h2><div class="sub">来自 GET /api/alerts；点「标为已读」会写回后端</div></div>
-        <div class="row" style="gap:10px">
-          <div class="seg">${readFilters.map(([k, v]) => `<button class="${state.alertFilter === k ? 'active' : ''}" data-action="alert-filter" data-filter="${k}">${v}${k === 'pending' && pending ? ` ${pending}` : ''}</button>`).join('')}</div>
-          <button class="link-btn" data-action="mark-all">全部标为已读</button>
-        </div>
+      <div class="section-head"><div><h2>告警</h2></div>
+        <button class="link-btn" data-action="mark-all">全部标为已读</button>
       </div>
-      <div class="alert-list">${alertList.map(a => `<article class="alert-card ${a.read ? 'done' : 'unread'} level-${a.level === 'critical' ? 'high' : a.level === 'warning' ? 'mid' : 'low'}">
-        <div class="alert-head">
-          <span class="alert-ico">${a.level === 'critical' ? '🚨' : a.level === 'warning' ? '⚠️' : '🔔'}</span>
-          <h3>${esc(a.title || '告警')}</h3>
-          <span class="chip ${a.level === 'critical' ? 'chip-rose' : a.level === 'warning' ? 'chip-amber' : 'chip-gray'}">${a.level === 'critical' ? '严重' : a.level === 'warning' ? '需关注' : '提示'}</span>
-          <span class="alert-time num">${a.time}${a.read ? '' : ' · 未读'}</span>
-          <div class="alert-actions">
-            ${!a.read ? `<button class="btn btn-soft btn-sm" data-action="alert-read" data-id="${esc(a.refId)}" data-alert-id="${a.alertId}">标为已读</button>` : ''}
-            <button class="btn btn-soft btn-sm" data-action="event-detail" data-id="${esc(a.refId)}">详情</button>
-            ${a.eventId ? `<button class="btn btn-soft btn-sm" data-action="open-event" data-id="${esc(a.eventId)}">回放 ${I.arrow}</button>` : ''}
-          </div>
-        </div>
-        ${a.desc ? `<p class="muted" style="margin:6px 0 0 34px;font-size:12.5px">${esc(a.desc)}</p>` : ''}
-      </article>`).join('') || '<div class="empty">当前筛选下没有告警</div>'}</div>
+      <div class="al-filter-row">
+        <div class="seg">${levelTabs.map(l => `<button class="${alertLevel === l.key ? 'active' : ''}" data-action="alert-level" data-level="${l.key}"><i class="tab-dot ${l.tone}"></i>${l.label} ${l.n}</button>`).join('')}</div>
+        <div class="seg al-seg-right">${statusTabs.map(([k, label, n]) => `<button class="${alertFilter === k ? 'active' : ''}" data-action="alert-filter" data-filter="${k}">${label} ${n}</button>`).join('')}</div>
+      </div>
+      ${alertList.length
+        ? `<div class="al-list">${alertList.map(a => `<div class="al-row ${a.read ? 'is-read' : 'is-unread'}">
+          <span class="al-dot ${toneOf(a.level)}"></span>
+          <div class="al-title">${esc(a.title || '告警')}</div>
+          <span class="al-state${a.read ? ' is-read' : ''}" title="${a.read ? '已读' : '未读'}"></span>
+          <button class="al-detail" data-action="event-detail" data-id="${esc(a.refId)}">详情 ${I.arrow}</button>
+        </div>`).join('')}</div>`
+        : `<div class="empty">没有${alertLevel === 'critical' ? '需要处理' : '需要关注'}的告警${alertFilter === 'pending' ? '（未读）' : alertFilter === 'read' ? '（已读）' : ''}</div>`}
     </section>
 
     <section style="margin-top:24px">
-      <div class="section-head">
-        <div><h2>事件</h2><div class="sub">来自 GET /api/events；按进食 / 饮水 / 异常筛选，点开可看详情与回放</div></div>
-        <div class="pill-tabs">${evTypes.map(t => `<button class="${state.alertType === t ? 'active' : ''}" data-action="alert-type" data-type="${t}">${t}</button>`).join('')}</div>
-      </div>
-      <div class="filter-bar">
-        <div class="faint" style="font-size:12px">${dayLabel(date)}（${mdLabel(date)}）共 ${evList.length} 条事件</div>
-        <div class="filter-right">
-          <label class="date-mini"><input type="date" id="alertDate" value="${date}" min="${shiftDate(TODAY, -(state.retentionDays - 1))}" max="${TODAY}" /><span class="faint">选择日期</span></label>
-        </div>
-      </div>
-      <div class="alert-list">${evList.map(e => `<article class="alert-card ${e.read ? 'done' : 'unread'} level-${e.type === '异常' ? 'high' : e.type === '进食' ? 'low' : 'mid'}">
-        <div class="alert-head">
-          <span class="alert-ico">${e.type === '进食' ? '🍚' : e.type === '饮水' ? '💧' : '⚠️'}</span>
-          <h3>${esc(e.title || e.type)}</h3>
-          ${e.identity === '不确定' ? '<span class="chip chip-amber">身份不确定</span>' : ''}
-          ${e.shared ? '<span class="chip chip-blue">共用容器 · 仅整体重量</span>' : ''}
-          <span class="alert-time num">${e.time}${e.type === '异常' && !e.read ? ' · 未读' : ''}</span>
-          <span class="chip ${MARK_TYPES[e.type]}">${e.type}</span>
-          <div class="alert-actions">
-            <button class="btn btn-soft btn-sm" data-action="event-detail" data-id="${e.id}">详情</button>
-            <button class="btn btn-soft btn-sm" data-action="open-event" data-id="${e.id}">回放 ${I.arrow}</button>
-          </div>
-        </div>
-        <p class="muted" style="margin:6px 0 0 34px;font-size:12.5px">${esc(e.desc)}</p>
-      </article>`).join('') || `<div class="empty">${dayLabel(date)}没有「${state.alertType}」事件</div>`}</div>
+      <div class="section-head"><div><h2>环境与盆重阈值</h2></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
+      ${thRow('temp_min', '温度下限', '', '°C', 5, 30)}
+      ${thRow('temp_max', '温度上限', '', '°C', 20, 40)}
+      ${thRow('humi_min', '湿度下限', '', '%', 10, 60)}
+      ${thRow('humi_max', '湿度上限', '', '%', 50, 95)}
+      ${thRow('food_low', '食盆低粮阈值', '', 'g', 0, 300)}
+      ${thRow('water_low', '水盆低水阈值', '', 'g', 0, 500)}
+      <div class="section-head" style="margin-top:24px"><h3>录像与离线</h3></div>
+      ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
+      ${thRow('retention', '录像保留', '', '天', 1, 365)}
     </section>
 
-    <div style="margin-top:18px">
-      ${fold('prefs', '提醒项', '本机偏好 · 后端暂未存这一组开关', `${prefs.map(([k, title, desc]) => `<div class="switch-row"><div><strong>${title}</strong><span>${desc}</span></div><button class="switch ${state.prefs[k] ? 'on' : ''}" data-action="pref" data-key="${k}" aria-label="${title}"></button></div>`).join('')}
-      <p class="fold-foot">这组开关只作用于本机页面显示（存在浏览器里）；要跨设备生效需要后端在 /api/settings 里加 reminder_prefs 字段。页面打开时通过 WebSocket /ws/events 接收新事件与告警提示；烟雾传感器已纳入第一版（critical 告警 + 回放标 anomaly_smoke），漏水传感器与主机断电提醒首版不实现，只保留扩展接口。</p>`)}
-    </div>
+    <section style="margin-top:26px">
+      <div class="section-head"><div><h3>烟雾阈值</h3><div class="sub">MQ-2 原始 ADC 电压，未标定、不代表烟雾浓度；≥ 此值生成 critical 告警并标 anomaly_smoke</div></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
+      ${thRow('smoke', '烟雾报警阈值（MQ-2）', '普通室内读数约 58–76 mV，阈值定得过高会长期不触发', 'mV', 200, 5000, 50)}
+    </section>
   </div>`;
 };
 
 renderers.cats = () => {
   const c = CATS[state.selectedCat];
-  const nameCount = Object.keys(CATS).length;
   if (!c) {
-    return `<div class="page"><div class="section-head"><div><h2>猫档案</h2><div class="sub">来自 /api/cats</div></div><button class="btn btn-primary btn-sm" data-action="add-cat">${I.plus} 添加一只猫</button></div>
+    return `<div class="page"><div class="section-head"><div><h2>猫档案</h2></div><button class="btn btn-primary btn-sm" data-action="add-cat">${I.plus} 添加一只猫</button></div>
       <div class="empty" style="padding:48px 0">还没有猫档案，点右上角添加一只猫</div></div>`;
   }
   const items = state.care[state.selectedCat] || [];
-  const rel = c.refs >= 5 ? ['档案完整', 'chip-sage'] : c.refs >= 3 ? ['参考图一般', 'chip-amber'] : ['参考图不足', 'chip-rose'];
   return `<div class="page">
-    <div class="section-head"><div><h2>猫档案</h2><div class="sub">${nameCount} 只 · 参考图数量用于档案管理，第一版不做个体身份识别</div></div><span class="chip chip-gray">猫多了用左边搜</span></div>
+    <div class="section-head"><div><h2>猫档案</h2></div></div>
     <div class="cats-layout">
       <aside class="cat-side">
         <div class="cat-search">
           <input id="catSearch" type="text" placeholder="搜名字 / 品种 / 编号" value="${esc(state.catQuery || '')}" />
-          <span class="faint">${nameCount} 只</span>
         </div>
         <div class="cat-list" id="catList">${catListHtml()}</div>
         <button class="btn btn-ghost btn-sm" data-action="add-cat">${I.plus} 添加一只猫</button>
       </aside>
       <div class="cat-stack">
-      <section class="card card-focus">
+      <section class="card card-focus cat-card">
+        <div class="cat-card-actions">
+          <button class="link-btn" data-action="edit-cat" data-id="${c.id}">编辑档案</button>
+          <button class="link-btn" data-action="upload-ref" data-id="${c.id}">上传参考图</button>
+        </div>
         <div class="profile-hero">
           <span class="cat-avatar">${catAvatar(c.id)}</span>
-          <div><div class="row wrap" style="gap:8px"><h2>${c.name}</h2><span class="chip ${rel[1]}">${rel[0]}</span><button class="link-btn" data-action="edit-cat" data-id="${c.id}">编辑档案</button><button class="link-btn" data-action="upload-ref" data-id="${c.id}">上传参考图</button></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.weight == null ? '体重未记录' : c.weight + ' kg'} · ${c.gender}</p><p class="faint" style="margin:4px 0 0;font-size:12px">档案编号 ${c.code} · 参考图存储于后端 reference_images 目录</p></div>
+          <div><div class="row wrap" style="gap:8px"><h2>${c.name}</h2></div><p class="muted" style="margin:4px 0 0;font-size:13px">${c.breed} · ${c.age} · ${c.weight == null ? '体重未记录' : c.weight + ' kg'}</p></div>
         </div>
-        <div class="fact-grid" style="grid-template-columns:repeat(auto-fit,minmax(96px,1fr))">
-          <div class="fact"><span>参考图</span><strong class="num">${c.refs} 张</strong></div>
-          <div class="fact"><span>体重</span><strong class="num">${c.weight == null ? '—' : c.weight + ' kg'}</strong></div>
-          <div class="fact"><span>档案编号</span><strong class="num">${esc(c.code || '—')}</strong></div>
-          <div class="fact"><span>参考图状态</span><strong>${c.refs >= 5 ? '完整' : c.refs >= 3 ? '一般' : '偏少'}</strong></div>
-        </div>
-        <div style="margin-top:14px">
-          ${fold('refs-' + c.id, '参考图', `${c.refs} 张 · 仅用于档案展示与后续扩展`,
-            `<div class="row-between" style="margin-bottom:8px"><span class="faint" style="font-size:12px">参考图用于档案展示和后续扩展；第一版不做个体身份识别，上传后不参与当前识别链路</span><button class="link-btn" data-action="upload-ref" data-id="${c.id}">${I.plus} 上传参考图</button></div>
-            ${c.refs === 0 ? '<div class="empty" style="padding:16px 0">还没有参考图，点右上角上传（支持多张图片）</div>'
-              : (c.refPaths || []).map((path, i) => {
-                  const url = state.refBlobs[path];
-                  const name = String(path).split('/').pop();
-                  return `<div class="ref-row">
-                  <span class="ref-thumb">${url ? `<img class="ref-thumb-img" src="${url}" alt="参考图 ${i + 1}" />` : catAvatar(c.id)}</span>
-                  <div class="ref-info"><strong>参考图 ${i + 1}${url ? '' : '（加载中）'}</strong><span>${esc(name)} · ${c.code}</span></div>
-                  <span class="chip ${url ? 'chip-sage' : 'chip-gray'}">${url ? '可显示' : '已入库'}</span>
-                </div>`;
-                }).join('')}`)}
+        <div style="margin-top:18px">
+          <div class="section-head" style="margin-bottom:0"><div><h3>参考图</h3></div></div>
+          ${(c.refPaths || []).length
+            ? `<div class="ref-thumbs">${(c.refPaths || []).map((path, i) => {
+                const url = state.refBlobs[path];
+                const name = String(path).split('/').pop();
+                return `<div class="ref-thumb-item" title="${esc(name)}">${url ? `<img src="${url}" alt="参考图 ${i + 1}" />` : catAvatar(c.id)}<button class="ref-del" data-action="del-ref" data-id="${c.id}" data-file="${esc(name)}" title="删除这张参考图" aria-label="删除参考图 ${i + 1}">×</button></div>`;
+              }).join('')}</div>`
+            : ''}
         </div>
       </section>
 
@@ -2204,7 +2329,7 @@ renderers.env = () => {
     <div class="section-head">
       <div>
         <h2>环境与盆重 <span class="chip ${mock ? 'chip-amber' : 'chip-blue'}">${mock ? 'MOCK' : 'REAL'}</span></h2>
-        <div class="sub">${mock ? '离线演示模式，显示内置样例数据。' : '温湿度按 node_id=env-01；称重来自 bowls-01 模拟节点（SIMULATED），不写入真实三节点字段。'}</div>
+        ${mock ? '<div class="sub">离线演示模式，显示内置样例数据。</div>' : ''}
       </div>
       <div class="row" style="gap:10px">
         <span class="faint" id="envUpdatedAt" style="font-size:11.5px">${sensorUpdatedLabel()}</span>
@@ -2218,8 +2343,8 @@ renderers.env = () => {
 };
 
 renderers.devices = () => `<div class="page">
-  <div class="section-head lv-fold"><div><h2>设备与授权</h2><div class="sub">${state.devices.length} 个可接入设备 · 未授权的设备只能看状态，不能下发控制</div></div>
-    <div class="row" style="gap:10px"><span class="chip chip-gray">授权范围可随时收回</span><button class="btn btn-primary btn-sm" data-action="add-device">${I.plus} 添加设备</button></div></div>
+  <div class="section-head lv-fold"><div><h2>设备与授权</h2></div>
+    <div class="row" style="gap:10px"><button class="btn btn-primary btn-sm" data-action="add-device">${I.plus} 添加设备</button></div></div>
   <div class="device-list">
     ${state.devices.map(d => `<div class="device-row ${d.online ? '' : 'off'}">
       <span class="device-ico">${d.icon}</span>
@@ -2237,7 +2362,6 @@ renderers.devices = () => `<div class="page">
       <button class="del-device" data-action="del-device" data-id="${d.id}" aria-label="移除 ${d.name}" title="移除设备">✕</button>
     </div>`).join('') || '<div class="empty">还没有接入设备，点右上角添加</div>'}
   </div>
-  <p class="faint" style="font-size:11.5px;margin:10px 0 0">开关是「授权」而不是电源：授权后系统才能下发控制与执行自动规则，收回授权即只读。移除设备只影响这份授权清单，不影响物理设备本身。</p>
 
   <div style="margin-top:26px">
     ${fold('rules', '自动规则', `${state.rules.length ? state.rules.filter(r => r.on).length + ' 条启用' : '暂无规则'}`, `<div class="rule-head"><button class="link-btn" data-action="add-rule">＋ 新增规则</button></div>` + (state.rules.length ? state.rules.map(r => {
@@ -2247,138 +2371,28 @@ renderers.devices = () => `<div class="page">
         <div class="row" style="gap:10px;flex:0 0 auto"><button class="link-btn" data-action="edit-rule" data-id="${r.id}">编辑</button>
         <button class="switch ${r.on ? 'on' : ''}" data-action="rule-toggle" data-id="${r.id}" aria-label="${ruleCond(r)}"></button></div>
       </div>`;
-    }).join('') : '<div class="empty" style="padding:12px 0">后端还没有自动规则（/api/auto-rules 返回空）</div>') + '<p class="fold-foot">规则只在设备已授权时执行；食盆/水盆不足只会提示，不会自动补粮补水。</p>')}
+    }).join('') : '<div class="empty" style="padding:12px 0">还没有自动规则</div>') + '<p class="fold-foot">规则只在设备已授权时执行；食盆/水盆不足只会提示，不会自动补粮补水。</p>')}
     ${fold('cmds', '指令记录', `${state.commands.length} 条 · 三态`, `${state.commands.length ? state.commands.map(c => `<div class="cmd-row">
         <span class="cmd-t num">${c.time}</span>
         <span class="cmd-say">${esc(c.say)}</span>
         <span class="cmd-note faint">${c.note}</span>
         <span class="cmd-state ${c.state}">${CMD_LABEL[c.state]}</span>
-      </div>`).join('') : '<div class="empty" style="padding:12px 0">还没有下发过指令（/api/devices/{id}/commands 返回空）</div>'}`)}
+      </div>`).join('') : '<div class="empty" style="padding:12px 0">还没有下发过指令</div>'}`)}
   </div>
 </div>`;
 
-renderers.settings = () => {
-  const t = state.thresholds;
-  const row = (key, title, desc, unit, min, max, step = 1) => `<div class="th-row">
-    <div><strong>${title}</strong><span>${desc}</span></div>
-    <div class="th-inline"><input class="num-input th-input" data-key="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${t[key]}" /><span class="faint" style="font-size:11.5px">${unit}</span></div>
+/* 阈值输入行：事件与告警页使用，读 state.thresholds */
+const thRow = (key, title, desc, unit, min, max, step = 1) => `<div class="th-row">
+    <div><strong>${title}</strong>${desc ? `<span>${desc}</span>` : ''}</div>
+    <div class="th-inline"><input class="num-input th-input" data-key="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${state.thresholds[key]}" /><span class="faint" style="font-size:11.5px">${unit}</span></div>
   </div>`;
-  const roiBoxes = [['feeder', '食盆区域'], ['water', '水盆区域']];
-  return `<div class="page">
-    <div class="section-head"><div><h2>阈值与 ROI</h2><div class="sub">改完点保存，写入 GET/PUT /api/settings，页面按新阈值重算提示</div></div><button class="btn btn-primary btn-sm" data-action="save-thresholds">${I.check} 保存</button></div>
 
-    <div class="grid-2" style="grid-template-columns:1.15fr 1fr">
-      <section>
-        <div class="section-head"><h3>环境与盆重阈值</h3></div>
-        ${row('temp_min', '温度下限', '低于此值提示偏冷，不自动开取暖', '°C', 5, 30)}
-        ${row('temp_max', '温度上限', '超过并持续 10 分钟触发空调规则', '°C', 20, 40)}
-        ${row('humi_min', '湿度下限', '低于此值触发加湿器规则', '%', 10, 60)}
-        ${row('humi_max', '湿度上限', '高于此值触发除湿机规则', '%', 50, 95)}
-        ${row('food_low', '食盆低粮阈值', '只提示，不自动补粮', 'g', 0, 300)}
-        ${row('water_low', '水盆低水阈值', '只提示，不自动补水', 'g', 0, 500)}
-        <div class="section-head" style="margin-top:24px"><h3>录像与离线</h3></div>
-        ${row('offline', '设备离线判定', '设备/摄像头 MQTT 心跳超时多久算离线', 's', 10, 300, 5)}
-        ${row('retention', '录像保留', '本地循环覆盖；调大后回放能选的日期更早，磁盘占用同比增加', '天', 1, 365)}
-        ${row('bitrate', '码率上限', '首版 1 路建议 ≤2 Mbps', 'Mbps', 0.5, 8, 0.5)}
-        <div class="section-head" style="margin-top:24px"><h3>烟感</h3></div>
-        ${row('smoke', '烟感报警阈值（MQ-2）', '电压 ≥ 此值判为烟雾异常：生成 critical 告警，并在回放标 anomaly_smoke', 'mV', 200, 5000, 50)}
-      </section>
 
-      <section class="card card-focus">
-        <div class="section-head" style="margin-bottom:14px"><div><h3>ROI 配置</h3><div class="sub">预览按摄像头原图 640×480（4:3）铺；0–1 归一化坐标与 AI 用的同一口径，保存后 PUT /api/settings/roi 并推送 pet/ai/{camera}/config/roi</div></div><button class="btn btn-ghost btn-sm" data-action="save-roi">${I.check} 保存 ROI</button></div>
-        <div class="roi-preview" id="roiPreview">
-          ${sceneArt('living', 'cat_1', { pose: 'sit', cx: 330, cy: 186, cs: 1.05 })}
-          ${roiBoxes.map(([k, label]) => `<span class="roi-box" data-roi="${k}" style="left:${state.roi[k].x}%;top:${state.roi[k].y}%;width:${state.roi[k].w}%;height:${state.roi[k].h}%"><span>${label}</span></span>`).join('')}
-          ${(state.roi.forbid || []).map((b, idx) => `<span class="roi-box forbid" data-roi="forbid-${idx}" style="left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%"><span>禁区 ${idx + 1}</span></span>`).join('')}
-        </div>
-        <div class="roi-grid" style="margin-top:16px">
-          ${roiBoxes.map(([k, label]) => `<div>
-            <div class="faint" style="font-size:11px;margin-bottom:6px">${label}</div>
-            <div class="th-inline" style="gap:6px">
-              <input class="num-input roi-input" data-box="${k}" data-pos="x" type="number" step="0.1" value="${state.roi[k].x}" min="0" max="100" /><span class="faint" style="font-size:11px">%x</span>
-              <input class="num-input roi-input" data-box="${k}" data-pos="y" type="number" step="0.1" value="${state.roi[k].y}" min="0" max="100" /><span class="faint" style="font-size:11px">%y</span>
-            </div>
-            <div class="th-inline" style="gap:6px;margin-top:6px">
-              <input class="num-input roi-input" data-box="${k}" data-pos="w" type="number" step="0.1" value="${state.roi[k].w}" min="4" max="100" /><span class="faint" style="font-size:11px">宽</span>
-              <input class="num-input roi-input" data-box="${k}" data-pos="h" type="number" step="0.1" value="${state.roi[k].h}" min="4" max="100" /><span class="faint" style="font-size:11px">高</span>
-            </div>
-          </div>`).join('')}
-        </div>
-        <div class="section-head" style="margin-top:18px;margin-bottom:8px"><div><h3 style="font-size:14px">禁入区域</h3><div class="sub">猫进入这些区域会生成 zone_intrusion 事件与告警</div></div><button class="link-btn" data-action="add-forbid">${I.plus} 添加禁区</button></div>
-        ${(state.roi.forbid || []).map((b, idx) => `<div class="row wrap" style="gap:6px;align-items:center;margin-bottom:6px">
-          <span class="faint" style="font-size:11px;flex:0 0 42px">禁区 ${idx + 1}</span>
-          ${['x', 'y', 'w', 'h'].map(pos => `<input class="num-input roi-input" data-box="forbid" data-idx="${idx}" data-pos="${pos}" type="number" step="0.1" value="${b[pos]}" min="0" max="100" style="width:58px" title="${pos}" />`).join('')}
-          <button class="link-btn" data-action="del-forbid" data-idx="${idx}" style="color:#C04C5D;margin-left:4px">删除</button>
-        </div>`).join('') || '<div class="faint" style="font-size:11.5px">还没有禁区（可选）</div>'}
-        <p class="faint" style="font-size:11.5px;margin:14px 0 0">食盆区、水盆区用来判断「有没有猫在吃 / 在喝」；画面其余区域一并检测，用于识别猫的位置和活动。判定锚点取猫框底边中点（bottom_center），和 AI 的 zones 口径一致；可在监控页顶部切换已配置摄像头。</p>
-      </section>
-    </div>
-  </div>`;
-};
-
-/* ---------- 个人中心 ---------- */
+/* ---------- 时间格式化 ---------- */
 const fmtTs = ms => {
   if (!ms) return '—';
   const d = new Date(ms);
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
-
-renderers.profile = () => {
-  const me = state.me || null;
-  const info = loginInfo() || { token: authToken(), mode: 'api', at: null };
-  const name = (me && me.username) || window.__pwUser || '—';
-  const roleMap = { admin: '管理员', member: '成员', user: '成员' };
-  const role = me ? (roleMap[me.role] || me.role) : '—';
-  const store = (localStorage.getItem('pw_login') || localStorage.getItem('pw_token')) ? 'localStorage · 记住我'
-    : ((sessionStorage.getItem('pw_login') || sessionStorage.getItem('pw_token')) ? 'sessionStorage · 仅本次会话' : '—');
-  const token = info.token || '';
-  const tokenShown = token ? token.slice(0, 10) + '…' + token.slice(-6) : '未取到 token';
-  const loginAtMs = info.at || Number(localStorage.getItem('pw_login_at') || sessionStorage.getItem('pw_login_at') || 0);
-  const loginAt = loginAtMs ? fmtTs(loginAtMs) : '—';
-  const mode = info.mode === 'preview' ? '预览模式（未连后台）' : (info.mode === 'mock' ? 'MOCK 离线演示（只读）' : (info.mode === 'api' ? '账号密码登录（REAL）' : '—'));
-  const row = (k, v, cls = '') => `<div class="row-between" style="padding:11px 0;border-bottom:1px solid var(--line)">
-    <span class="faint" style="font-size:12px">${k}</span><strong style="font-size:12.5px;font-weight:700" class="${cls}">${v}</strong></div>`;
-  return `<div class="page">
-    <div class="profile-layout">
-      <section class="card card-focus profile-card">
-        <div class="profile-avatar">${esc(name.slice(0, 1).toUpperCase())}</div>
-        <strong class="profile-name">${esc(name)}</strong>
-        <span class="chip ${me ? 'chip-sage' : 'chip-rose'}">${me ? role : '未取到账号信息'}</span>
-        <div class="profile-meta">${me ? '账号 ID ' + me.id + ' · ' + fmtTs(me.created_ts_ms).slice(0, 10) + ' 创建' : '后端 /api/auth/me 未返回，点「重新校验」重试'}</div>
-        <div class="profile-kvgroup">
-          <div class="profile-kv"><span>未读告警</span><b>${unreadCount()} 条</b></div>
-          <div class="profile-kv"><span>数据同步</span><b>每 10 秒</b></div>
-        </div>
-        <div class="profile-actions">
-          <button class="btn btn-ghost btn-sm" data-action="profile-refresh">${I.shield} 重新校验</button>
-          <button class="btn btn-danger btn-sm" data-action="logout">退出登录</button>
-        </div>
-      </section>
-
-      <div class="profile-side">
-        <section class="card">
-          <div class="section-head" style="margin-bottom:6px"><div><h3>账号信息</h3><div class="sub">来自 GET /api/auth/me</div></div></div>
-          ${row('用户名', esc(name))}
-          ${row('角色', me ? role : '—')}
-          ${row('账号创建时间', me ? fmtTs(me.created_ts_ms) : '—')}
-          ${row('最近登录', loginAt)}
-          ${row('登录方式', mode)}
-        </section>
-
-        <section class="card">
-          <div class="section-head" style="margin-bottom:6px"><div><h3>登录与安全</h3><div class="sub">登录状态保存在本浏览器，换浏览器要重新登录</div></div></div>
-          ${row('登录凭证', `<span class="num" style="font-size:11.5px">${esc(tokenShown)}</span>`)}
-          ${row('保存位置', store)}
-          ${row('后台地址', 'http://127.0.0.1:8000')}
-          ${row('会话校验', me ? 'token 有效（/api/auth/me 已通过）' : '未通过，可能已过期', me ? '' : 'text-rose')}
-          <div class="row" style="margin-top:16px;gap:12px">
-            <button class="btn btn-ghost btn-sm" data-action="pwd-change">修改密码</button>
-            <span class="faint" style="font-size:11.5px">修改后旧登录会立即失效，需要使用新密码重新登录</span>
-          </div>
-        </section>
-      </div>
-    </div>
-  </div>`;
 };
 
 /* ================= 后端数据接入：页面上的猫、事件、告警、设备都来自后端 API（同源代理） ================= */
@@ -2571,7 +2585,21 @@ function applyCats(list) {
 }
 
 /* 档案待办：只按后端字段生成，不写死文案 */
+/* 勾选状态没有后端字段，按条目 id 存本机 localStorage，刷新后仍在 */
+const CARE_DONE_KEY = 'pw_care_done';
+function careDoneMap() {
+  try {
+    const raw = localStorage.getItem(CARE_DONE_KEY);
+    const obj = raw ? JSON.parse(raw) : {};
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch (e) { return {}; }
+}
+function saveCareDone(map) {
+  try { localStorage.setItem(CARE_DONE_KEY, JSON.stringify(map)); } catch (e) { /* 写不进就只在本次会话生效 */ }
+}
+
 function buildCare(list) {
+  const done = careDoneMap();
   const care = {};
   Object.keys(CATS).forEach((id, i) => {
     const c = CATS[id];
@@ -2582,9 +2610,9 @@ function buildCare(list) {
       items.push({ id: id + '-ref', title: '可补充参考图', date: `当前 ${c.refs} 张 · 仅用于档案展示与后续扩展`, done: false });
     }
     if (c.weight == null) {
-      items.push({ id: id + '-w', title: '还没记录体重', date: '档案里 weight_kg 为空', done: false });
+      items.push({ id: id + '-w', title: '还没记录体重', date: '档案里还没有体重记录', done: false });
     }
-    care[id] = items;
+    care[id] = items.map(it => ({ ...it, done: !!done[it.id] }));
   });
   state.care = care;
 }
@@ -2977,6 +3005,27 @@ function markDataState(msg) {
 }
 
 /* ---------- 渲染主流程 ---------- */
+/* 本机自定义的头像与显示名：后端 users 表只有 username/role，没有头像字段也没有改名接口，
+   所以这两项只存在 localStorage，界面上立即生效但不写库。 */
+const AVATAR_KEY = 'pw_avatar';
+const NAME_KEY = 'pw_name';
+const defaultAvatarSrc = () => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(catAvatar('cat_1'));
+const userAvatarSrc = () => localStorage.getItem(AVATAR_KEY) || defaultAvatarSrc();
+const userDisplayName = () => localStorage.getItem(NAME_KEY) || (state.me && state.me.username) || 'demo';
+
+function paintUserChrome() {
+  const src = userAvatarSrc();
+  ['#topAvatar', '#sideAvatar', '#menuAvatar'].forEach(sel => {
+    const el = $(sel);
+    if (el) el.src = src;
+  });
+  const name = userDisplayName();
+  ['#sideUserName', '#menuName', '#pwUser'].forEach(sel => {
+    const el = $(sel);
+    if (el) el.textContent = name;
+  });
+}
+
 function renderNav() {
   const pending = unreadCount();
   const modeBadge = $('#pwModeBadge');
@@ -2992,12 +3041,8 @@ function renderNav() {
   </button>`).join('');
   $('#bellBadge').textContent = pending;
   $('#bellBadge').hidden = !pending;
-  const topAvatar = $('#topAvatar');
-  if (topAvatar) topAvatar.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(catAvatar('cat_1'));
-  const sideAvatar = $('#sideAvatar');
-  if (sideAvatar) sideAvatar.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(catAvatar('cat_1'));
-  const sideUserName = $('#sideUserName');
-  if (sideUserName) sideUserName.textContent = (state.me && state.me.username) || 'demo';
+  /* 头像与显示名：优先用本机自定义的，没有就回落到账号与默认猫头像 */
+  paintUserChrome();
   const headerTime = $('#camTimecode');
   if (!headerTime) return;
 }
@@ -3043,6 +3088,7 @@ function renderPage() {
   if (state.page === 'live' && state.liveTab === 'replay') {
     syncReplayVideo();
     startReplayTick();
+    bindReplayTimeline();
   }
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
@@ -3260,35 +3306,6 @@ const actions = {
     if (state.page === 'env') ensureEnvData();
     if (backendLoaded) toast('已重新连接后端并刷新数据', '🔄');
   },
-  'profile-refresh': async () => {
-    try {
-      state.me = await apiGet('/api/auth/me');
-      renderPage();
-      toast('身份已重新校验：' + state.me.username, '✅');
-    } catch (e) {
-      toast('校验失败，登录可能已过期，请重新登录', '⚠️');
-    }
-  },
-  'pwd-change': () => openModal(`<div class="modal-head"><div><h3>修改密码</h3><div class="sub">POST /api/auth/password</div></div><button class="icon-btn" data-action="close-modal" aria-label="关闭">✕</button></div>
-    <div class="field"><label>当前密码</label><input id="pwdCurrent" type="password" autocomplete="current-password" /></div>
-    <div class="field"><label>新密码（6～128 位）</label><input id="pwdNew" type="password" autocomplete="new-password" /></div>
-    <div class="field"><label>确认新密码</label><input id="pwdConfirm" type="password" autocomplete="new-password" /></div>
-    <p class="faint" style="font-size:12px;line-height:1.7;margin:0 0 12px">修改成功后，当前登录 Token 会立即失效，需要使用新密码重新登录。</p>
-    <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="pwd-submit">保存</button></div>`),
-  'pwd-submit': async () => {
-    const currentPassword = $('#pwdCurrent')?.value || '';
-    const newPassword = $('#pwdNew')?.value || '';
-    const confirmPassword = $('#pwdConfirm')?.value || '';
-    if (!currentPassword) { toast('请输入当前密码'); return; }
-    if (newPassword.length < 6 || newPassword.length > 128) { toast('新密码长度需为 6～128 位'); return; }
-    if (newPassword !== confirmPassword) { toast('两次输入的新密码不一致'); return; }
-    try {
-      await apiSend('POST', '/api/auth/password', { current_password: currentPassword, new_password: newPassword });
-      closeModal();
-      toast('密码已修改，旧登录已失效，请重新登录');
-      setTimeout(() => actions.logout(), 700);
-    } catch (e) { apiErr(e); }
-  },
   /* 所有“看回放”入口统一落到 监控 → 回放 标签（含今天） */
   'go-replay': el => {
     state.page = 'live';
@@ -3398,7 +3415,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     const min = shiftDate(TODAY, -(state.retentionDays - 1));
     const max = replayMaxDate();
     if (next > max) { toast('今天之后还没有录像', '📅'); return; }
-    if (next < min) { toast(`只保留最近 ${state.retentionDays} 天，可在「阈值与 ROI」里调大`, '📅'); return; }
+    if (next < min) { toast(`只保留最近 ${state.retentionDays} 天，可在「事件与告警」里调大`, '📅'); return; }
     state.replayDate = next;
     state.replaySec = 12 * 3600;
     state.selectedEvent = null;
@@ -3413,7 +3430,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     const d = el.dataset.date;
     const min = shiftDate(TODAY, -(state.retentionDays - 1));
     if (d > TODAY) { toast('今天之后还没有录像', '📅'); return; }
-    if (d < min) { toast(`这天已超出保留范围（当前保留 ${state.retentionDays} 天），可在「阈值与 ROI」调大`, '📅'); return; }
+    if (d < min) { toast(`这天已超出保留范围（当前保留 ${state.retentionDays} 天），可在「事件与告警」调大`, '📅'); return; }
     state.replayDate = d; state.replaySec = 12 * 3600; state.selectedEvent = null; state.replayShowAll = false;
     snapReplayToEvent();
     renderPage();
@@ -3458,6 +3475,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     target.requestFullscreen().catch(() => toast('浏览器没允许全屏', '⚠️'));
   },
   'alert-filter': el => { state.alertFilter = el.dataset.filter; renderPage(); },
+  'alert-level': el => { state.alertLevel = el.dataset.level; state.alertFilter = 'all'; renderPage(); },
   'alert-type': el => { state.alertType = el.dataset.type; renderPage(); },
   'alert-read': async el => {
     const e = findEvent(el.dataset.id);
@@ -3490,10 +3508,54 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
   },
   pref: el => { const k = el.dataset.key; state.prefs[k] = !state.prefs[k]; renderPage(); toast(`「${k === 'dnd' ? '免打扰时段' : '提醒项'}」已${state.prefs[k] ? '开启' : '关闭'}`, '🔔'); },
   'select-cat': el => { state.selectedCat = el.dataset.id; renderPage(); },
-  'care-toggle': el => { for (const list of Object.values(state.care)) { const it = list.find(x => x.id === el.dataset.id); if (it) { it.done = !it.done; toast(it.done ? '已打勾记下 ✓' : '已取消勾选', '📋'); break; } } renderPage(); },
+  'care-toggle': el => {
+    let hit = null;
+    for (const list of Object.values(state.care)) {
+      const it = list.find(x => x.id === el.dataset.id);
+      if (it) { it.done = !it.done; hit = it; break; }
+    }
+    if (hit) {
+      const map = careDoneMap();
+      if (hit.done) map[hit.id] = true;
+      else delete map[hit.id];
+      saveCareDone(map);
+      toast(hit.done ? '已打勾记下（存在本机）' : '已取消勾选', '📋');
+    }
+    renderPage();
+  },
+  'del-ref': async el => {
+    const c = CATS[el.dataset.id];
+    const name = el.dataset.file;
+    if (!c || !name) return;
+    if (!window.confirm(`删除参考图「${name}」？后端文件会一起删掉。`)) return;
+    const path = (c.refPaths || []).find(p => String(p).split('/').pop() === name) || '';
+    if (isMockMode()) {
+      c.refPaths = (c.refPaths || []).filter(p => p !== path);
+      c.refs = c.refPaths.length;
+      buildCare(Object.values(CATS));
+      renderPage();
+      toast('已删除这张参考图（演示数据）', '🗑️');
+      return;
+    }
+    try {
+      const res = await fetch(API_BASE + '/api/cats/' + encodeURIComponent(c.rawId || c.code.replace('cat_', '')) + '/reference-images/' + encodeURIComponent(name), {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + authToken() }
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((data && (data.detail || data.message)) || 'HTTP ' + res.status);
+      if (path && state.refBlobs[path]) { URL.revokeObjectURL(state.refBlobs[path]); delete state.refBlobs[path]; }
+      await reloadCats();
+      await loadRefImages();
+      renderPage();
+      toast(`已删除参考图「${name}」`, '🗑️');
+    } catch (err) {
+      apiErr(err);
+    }
+  },
   'upload-ref': el => {
     const c = CATS[el.dataset.id];
-    openModal(`<h3>上传「${c.name}」的参考图</h3><p class="modal-sub">上传到后端 storage/reference_images/${c.rawId || c.code}/，可一次选多张；参考图仅用于档案展示与后续扩展，第一版不做个体身份识别，上传后不参与当前识别链路。</p>
+    openModal(`<h3>上传「${c.name}」的参考图</h3><p class="modal-sub">可一次选多张；参考图仅用于档案展示与后续扩展，第一版不做个体身份识别。</p>
       <div class="field"><label>选择图片（可多选 JPG/PNG）</label><input id="refFiles" type="file" accept="image/*" multiple /></div>
       <div class="field"><label>拍摄说明（仅备注，不写入后端）</label><input id="refNote" placeholder="例如：正面 · 自然光 · 手机拍摄" /></div>
       <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-ref" data-id="${c.id}">上传</button></div>`);
@@ -4116,6 +4178,7 @@ function syncReplayVideo() {
     if (label) label.textContent = `${t} / 24:00`;
     if (fill) fill.style.width = `${(state.replaySec / 86400 * 100).toFixed(2)}%`;
     if (clock) clock.textContent = t;
+    tlSyncHead();
   };
   v.onerror = () => toast('回放视频加载失败：文件缺失或无权限', '⚠️');
   v.onended = () => {
@@ -4164,8 +4227,7 @@ function startReplayTick() {
     if (fill) fill.style.width = `${(state.replaySec / 86400 * 100).toFixed(2)}%`;
     const clock = $('#replayClock');
     if (clock) clock.textContent = fmtSec(state.replaySec).slice(0, 5);
-    const mb = $('#momentBody');
-    if (mb) mb.innerHTML = momentBody(state.replayDate, dayEvents(state.replayDate, state.replayCam), state.replaySec, state.page === 'live');
+    tlSyncHead();
   }, 1000);
 }
 
@@ -4446,7 +4508,133 @@ setInterval(() => {
 
   /* 每次进入控制台（含退出后重新登录）都重新绑定外壳并拉取数据 */
 $('#bellBtn').addEventListener('click', () => { state.page = 'alerts'; location.hash = 'alerts'; renderPage(); });
-$('#avatarBtn').addEventListener('click', () => { state.page = 'profile'; location.hash = 'profile'; renderPage(); });
+
+function saveCustomAvatar(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type)) { toast('请选择图片文件', '⚠️'); return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 128;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      const side = Math.min(img.width, img.height) || 1;
+      ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      try {
+        localStorage.setItem(AVATAR_KEY, dataUrl);
+      } catch (err) {
+        toast('图片太大，换一张试试', '⚠️');
+        return;
+      }
+      paintUserChrome();
+      closeUserMenu();
+      toast('头像已更新（只在本机生效）', '✅');
+    };
+    img.onerror = () => toast('这张图读不出来，换一张试试', '⚠️');
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+const userWrap = document.querySelector('.user-wrap');
+const avatarBtnEl = $('#avatarBtn');
+const sideUserEl = $('#sideUser');
+const userMenuEl = $('#userMenu');
+const renameForm = $('#menuRenameForm');
+const closeUserMenu = () => {
+  if (!userMenuEl || userMenuEl.hidden) return;
+  userMenuEl.hidden = true;
+  userMenuEl.classList.remove('from-side');
+  userMenuEl.style.left = '';
+  userMenuEl.style.bottom = '';
+  if (renameForm) renameForm.hidden = true;
+  if (avatarBtnEl) avatarBtnEl.setAttribute('aria-expanded', 'false');
+  if (sideUserEl) sideUserEl.setAttribute('aria-expanded', 'false');
+};
+/* fromSide：从左下角头像打开，菜单贴到侧栏右侧、与头像底对齐 */
+const openUserMenu = (fromSide) => {
+  userMenuEl.classList.toggle('from-side', !!fromSide);
+  if (fromSide) {
+    const bar = document.getElementById('sidebar');
+    const anchor = sideUserEl.getBoundingClientRect();
+    const left = (bar ? bar.getBoundingClientRect().right : anchor.right) + 10;
+    userMenuEl.style.left = `${Math.round(left)}px`;
+    userMenuEl.style.bottom = `${Math.max(12, Math.round(window.innerHeight - anchor.bottom))}px`;
+  } else {
+    userMenuEl.style.left = '';
+    userMenuEl.style.bottom = '';
+  }
+  userMenuEl.hidden = false;
+  if (renameForm) renameForm.hidden = true;
+  if (avatarBtnEl) avatarBtnEl.setAttribute('aria-expanded', String(!fromSide));
+  if (sideUserEl) sideUserEl.setAttribute('aria-expanded', String(!!fromSide));
+};
+if (avatarBtnEl && userMenuEl) {
+  paintUserChrome();
+  avatarBtnEl.addEventListener('click', e => {
+    e.stopPropagation();
+    if (userMenuEl.hidden || userMenuEl.classList.contains('from-side')) openUserMenu(false);
+    else closeUserMenu();
+  });
+  if (sideUserEl) {
+    sideUserEl.addEventListener('click', e => {
+      e.stopPropagation();
+      if (userMenuEl.hidden || !userMenuEl.classList.contains('from-side')) openUserMenu(true);
+      else closeUserMenu();
+    });
+  }
+  document.addEventListener('click', e => {
+    if (sideUserEl && sideUserEl.contains(e.target)) return;
+    if (userWrap && !userWrap.contains(e.target)) closeUserMenu();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeUserMenu();
+  });
+
+  const avatarPick = $('#menuAvatarPick');
+  const avatarFile = $('#avatarFile');
+  if (avatarPick && avatarFile) {
+    avatarPick.addEventListener('click', () => avatarFile.click());
+    avatarFile.addEventListener('change', () => {
+      saveCustomAvatar(avatarFile.files && avatarFile.files[0]);
+      avatarFile.value = '';
+    });
+  }
+
+  const renameBtn = $('#menuRename');
+  const renameInput = $('#menuRenameInput');
+  if (renameBtn && renameForm && renameInput) {
+    renameBtn.addEventListener('click', () => {
+      renameForm.hidden = !renameForm.hidden;
+      if (!renameForm.hidden) {
+        renameInput.value = userDisplayName();
+        renameInput.focus();
+        renameInput.select();
+      }
+    });
+    renameForm.addEventListener('submit', e => {
+      e.preventDefault();
+      const next = (renameInput.value || '').trim();
+      if (next.length < 2 || next.length > 16) { toast('用户名需 2～16 个字', '⚠️'); return; }
+      localStorage.setItem(NAME_KEY, next);
+      paintUserChrome();
+      closeUserMenu();
+      toast('用户名已更新（只在本机显示）', '✅');
+    });
+    renameForm.addEventListener('click', e => e.stopPropagation());
+  }
+
+  const menuLogout = $('#menuLogout');
+  if (menuLogout) {
+    menuLogout.addEventListener('click', () => {
+      closeUserMenu();
+      if (window.__pwLogoutHook) window.__pwLogoutHook();
+    });
+  }
+}
 initSidebar();
 
 /* ---------- 启动 ---------- */
@@ -4484,3 +4672,4 @@ export function teardownConsole() {
   if (sensorChart) { sensorChart.dispose(); sensorChart = null; }
   if (envChart) { envChart.dispose(); envChart = null; }
 }
+

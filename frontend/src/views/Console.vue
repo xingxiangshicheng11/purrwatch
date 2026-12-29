@@ -12,14 +12,13 @@ onMounted(() => {
   initConsole()
 
   const user = document.getElementById('pwUser')
-  if (user) user.textContent = auth.user?.username || ''
+  if (user) user.textContent = localStorage.getItem('pw_name') || auth.user?.username || ''
 
   const logout = () => {
     auth.clear()
     router.replace({ name: 'login' })
   }
   window.__pwLogoutHook = logout
-  document.getElementById('pwLogout')?.addEventListener('click', logout)
 })
 
 onBeforeUnmount(() => {
