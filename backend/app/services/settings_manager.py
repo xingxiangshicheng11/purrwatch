@@ -15,6 +15,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "command_ack_timeout_s": 30,
     "recording_retention_days": 7,
     "smoke_mv_threshold": 1500.0,
+    "pir_night_enabled": True,
+    "pir_night_start": "22:00",
+    "pir_night_end": "07:00",
 }
 
 

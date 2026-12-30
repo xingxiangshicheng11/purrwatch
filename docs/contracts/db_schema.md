@@ -145,6 +145,21 @@
 | duration_s | FLOAT | 停留时长（秒），可空 |
 | created_ts_ms | INTEGER | 入库时间 |
 
+## pir_activity_records
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 自增 ID |
+| owner_id | INTEGER | 所属用户 ID |
+| node_id | TEXT | PIR 节点 ID（如 `pir-01`） |
+| start_ts_ms | INTEGER | 夜间热源活动区间开始时间 |
+| end_ts_ms | INTEGER | 活动区间结束时间，进行中为 NULL |
+| last_true_ts_ms | INTEGER | 最近一次 `pir_motion=true` 时间，用于 10 秒宽限合并 |
+| duration_s | FLOAT | 活动时长（秒），关闭时写入 |
+| alert_id | INTEGER | 本次活动区间对应的告警 ID（可空） |
+| created_ts_ms | INTEGER | 入库时间 |
+| updated_ts_ms | INTEGER | 更新时间 |
+
 ## recordings
 
 | 字段 | 类型 | 说明 |
@@ -177,7 +192,7 @@
 | value | JSON | 设置项 JSON：温湿度上下限、食水低重量提醒值、离线阈值、录像保留天数、烟感电压阈值等（每个用户独立） |
 | updated_ts_ms | INTEGER | 更新时间 |
 
-默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`command_ack_timeout_s=30`、`recording_retention_days=7`、`smoke_mv_threshold=1500.0`。
+默认值：`temp_min_c=18`、`temp_max_c=30`、`humidity_min=30`、`humidity_max=70`、`food_low_g=80`、`water_low_g=150`、`offline_threshold_s=30`、`command_ack_timeout_s=30`、`recording_retention_days=7`、`smoke_mv_threshold=1500.0`、`pir_night_enabled=true`、`pir_night_start="22:00"`、`pir_night_end="07:00"`。
 
 ## care_item_states
 
