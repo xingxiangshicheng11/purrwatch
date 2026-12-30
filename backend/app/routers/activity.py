@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
 from ..database import get_db
-from ..models import ActivityRecord, User
-from ..schemas import ActivityBucketOut, ActivityRecordOut, ActivitySummaryOut
+from ..models import ActivityRecord, PirActivityRecord, User
+from ..schemas import ActivityBucketOut, ActivityRecordOut, ActivitySummaryOut, PirActivityRecordOut
 from ..services.cat_refs import cat_id_aliases
 from ..services.time_utils import beijing_datetime
 
@@ -76,6 +76,27 @@ def list_activity_records(
     if to_ts_ms is not None:
         query = query.filter(ActivityRecord.enter_ts_ms <= to_ts_ms)
     return query.order_by(ActivityRecord.enter_ts_ms.desc(), ActivityRecord.id.desc()).offset(offset).limit(limit).all()
+
+
+@router.get("/pir-records", response_model=list[PirActivityRecordOut])
+def list_pir_activity_records(
+    node_id: Optional[str] = None,
+    from_ts_ms: Optional[int] = Query(default=None, ge=0),
+    to_ts_ms: Optional[int] = Query(default=None, ge=0),
+    limit: int = Query(default=500, ge=1, le=2000),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if from_ts_ms is not None and to_ts_ms is not None and from_ts_ms > to_ts_ms:
+        raise HTTPException(status_code=422, detail="from_ts_ms must be <= to_ts_ms")
+    query = db.query(PirActivityRecord).filter(PirActivityRecord.owner_id == current_user.id)
+    if node_id:
+        query = query.filter(PirActivityRecord.node_id == node_id)
+    if from_ts_ms is not None:
+        query = query.filter(or_(PirActivityRecord.end_ts_ms.is_(None), PirActivityRecord.end_ts_ms >= from_ts_ms))
+    if to_ts_ms is not None:
+        query = query.filter(PirActivityRecord.start_ts_ms <= to_ts_ms)
+    return query.order_by(PirActivityRecord.start_ts_ms.desc(), PirActivityRecord.id.desc()).limit(limit).all()
 
 
 @router.get("/summary", response_model=ActivitySummaryOut)

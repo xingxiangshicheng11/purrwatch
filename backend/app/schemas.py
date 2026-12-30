@@ -301,6 +301,18 @@ class CommandOut(ORMModel):
     acked_ts_ms: Optional[int] = None
 
 
+class PirActivityRecordOut(ORMModel):
+    id: int
+    node_id: str
+    start_ts_ms: int
+    end_ts_ms: Optional[int] = None
+    last_true_ts_ms: int
+    duration_s: Optional[float] = None
+    alert_id: Optional[int] = None
+    created_ts_ms: int
+    updated_ts_ms: int
+
+
 class AlertOut(ORMModel):
     id: int
     event_id: Optional[str] = None
@@ -357,6 +369,9 @@ class SettingsOut(BaseModel):
     command_ack_timeout_s: int
     recording_retention_days: int
     smoke_mv_threshold: float
+    pir_night_enabled: bool
+    pir_night_start: str
+    pir_night_end: str
 
 
 class SettingsUpdate(BaseModel):
@@ -370,6 +385,9 @@ class SettingsUpdate(BaseModel):
     command_ack_timeout_s: Optional[int] = Field(default=None, ge=1)
     recording_retention_days: Optional[int] = Field(default=None, ge=1)
     smoke_mv_threshold: Optional[float] = Field(default=None, gt=0)
+    pir_night_enabled: Optional[bool] = None
+    pir_night_start: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    pir_night_end: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 class ROIUpdate(BaseModel):

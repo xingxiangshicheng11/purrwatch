@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   buildEventIntervals,
+  buildPirIntervals,
   clipIntervalsToAvailable,
   eventIntervalCat,
   segmentBaseCat,
@@ -101,6 +102,58 @@ test('事件区间裁剪到可用录像分段，缺失分段与缺口不叠加',
     ]
   )
   assert.deepEqual(clipIntervalsToAvailable(intervals, [{ url: null, from: 0, to: 86400 }]), [])
+})
+
+test('夜间热源活动区间换算与跨午夜裁剪', () => {
+  const records = [
+    { id: 1, node_id: 'pir-01', start_ts_ms: DAY_START + 3600 * 1000, end_ts_ms: DAY_START + 4200 * 1000 },
+    { id: 2, node_id: 'pir-01', start_ts_ms: DAY_START - 30 * 1000, end_ts_ms: DAY_START + 90 * 1000 },
+    { id: 3, node_id: 'pir-02', start_ts_ms: DAY_END + 10 * 1000, end_ts_ms: DAY_END + 20 * 1000 }
+  ]
+  const intervals = buildPirIntervals(records, DAY_START, DAY_END, DAY_END + 1000)
+  assert.deepEqual(
+    intervals
+      .map((iv) => [iv.id, iv.cat, iv.kind, iv.from, iv.to])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    [
+      ['pir-1', 'night', 'night', 3600, 4200],
+      ['pir-2', 'night', 'night', 0, 90]
+    ]
+  )
+  assert.ok(intervals.every((iv) => iv.event.nodeId === 'pir-01'))
+})
+
+test('进行中的热源活动区间裁剪到当前时刻/当天结束', () => {
+  const openToday = [{ id: 4, node_id: 'pir-01', start_ts_ms: DAY_START + 1000, end_ts_ms: null }]
+  const today = buildPirIntervals(openToday, DAY_START, DAY_END, DAY_START + 5000)
+  assert.deepEqual(
+    today.map((iv) => [iv.from, iv.to]),
+    [[1, 5]]
+  )
+  const crossDay = [{ id: 5, node_id: 'pir-01', start_ts_ms: DAY_START - 30 * 1000, end_ts_ms: null }]
+  const clipped = buildPirIntervals(crossDay, DAY_START, DAY_END, DAY_START + 30 * 1000)
+  assert.deepEqual(
+    clipped.map((iv) => [iv.from, iv.to]),
+    [[0, 30]]
+  )
+})
+
+test('夜间热源区间优先级最低：与进食重叠时进食在上层', () => {
+  const night = buildPirIntervals(
+    [{ id: 6, node_id: 'pir-01', start_ts_ms: DAY_START + 1000, end_ts_ms: DAY_START + 9000 }],
+    DAY_START,
+    DAY_END,
+    DAY_END
+  )
+  const eat = buildEventIntervals(
+    [{ id: 'eat-1', type: '进食', startMs: DAY_START + 3000, endMs: DAY_START + 5000 }],
+    '2026-12-29',
+    DAY_START,
+    DAY_END
+  )
+  const combined = [...night, ...eat].sort((a, b) => (a.cat === 'night' ? 0 : 1) - (b.cat === 'night' ? 0 : 1))
+  assert.equal(topIntervalAt(combined, 4)?.cat, 'eat')
+  assert.equal(topIntervalAt(combined, 1.5)?.cat, 'night')
 })
 
 test('重叠区间悬停按 异常 > 进食 > 饮水 取优先级最高', () => {

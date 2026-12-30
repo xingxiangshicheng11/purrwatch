@@ -34,6 +34,12 @@ def write_settings(
     db: Session = Depends(get_db),
 ):
     updates = payload.model_dump(exclude_unset=True)
+    if "pir_night_start" in updates or "pir_night_end" in updates:
+        current = get_settings(db, user_id=current_user.id)
+        start = updates.get("pir_night_start", current.get("pir_night_start"))
+        end = updates.get("pir_night_end", current.get("pir_night_end"))
+        if start == end:
+            raise HTTPException(status_code=422, detail="pir_night_start and pir_night_end must differ")
     return update_settings(db, updates, int(time.time() * 1000), user_id=current_user.id)
 
 

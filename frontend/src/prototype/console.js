@@ -15,6 +15,8 @@ import Hls from 'hls.js'
 import { createPoller } from '../utils/polling.js'
 import {
   buildEventIntervals,
+  buildPirIntervals,
+  CAT_PRIORITY,
   clipIntervalsToAvailable,
   segmentBaseCat,
   topIntervalAt
@@ -489,7 +491,8 @@ function limitsModal(d) {
 /* 阈值与 ROI（默认值对齐 contracts） */
 const THRESHOLDS = {
   temp_min: 18, temp_max: 30, humi_min: 30, humi_max: 70,
-  food_low: 80, water_low: 150, offline: 30, retention: 7, smoke: 1500
+  food_low: 80, water_low: 150, offline: 30, retention: 7, smoke: 1500,
+  pir_night_enabled: true, pir_night_start: '22:00', pir_night_end: '07:00'
 };
 const ROI = {
   feeder: { x: 14, y: 66, w: 18, h: 22 },
@@ -562,6 +565,7 @@ const state = {
   refErrors: {},
   recordings: [],
   activities: [],
+  pirActivities: [],
   telemetry: [],
   sensors: [],
   sensorNodes: [],
@@ -1086,7 +1090,7 @@ function sensorCardsHtml() {
           body = `<div class="sensor-pir">
             <strong>${esc(formatPirState(latest.pir_motion))}</strong>
             <span class="faint">${esc(describeLastActivity(state.lastActivityByNode[card.node_id]))}</span>
-            <p class="sensor-note">PIR 仅表示人体/热源活动，不代表猫识别或猫在场判断。</p>
+            <p class="sensor-note">PIR 仅表示人体/热源活动，不表示猫识别或猫在场判断。夜间检测：${state.thresholds.pir_night_enabled ? `开启（${esc(state.thresholds.pir_night_start || '22:00')}–${esc(state.thresholds.pir_night_end || '07:00')}）` : '关闭'}</p>
           </div>`;
         } else if (metrics.length) {
           body = `<div class="sensor-metrics">${metrics
@@ -1923,7 +1927,8 @@ const TL_CATS = {
   present: { label: '有猫/其他事件', swatch: 'cat-present' },
   drink: { label: '疑似饮水', swatch: 'cat-drink' },
   eat: { label: '疑似进食', swatch: 'cat-eat' },
-  missing: { label: '录像缺失', swatch: 'cat-missing' }
+  missing: { label: '录像缺失', swatch: 'cat-missing' },
+  night: { label: '夜间热源活动', swatch: 'cat-night' }
 };
 const TL_ZOOMS = [
   { span: TL_DAY, label: '全天' },
@@ -2057,7 +2062,7 @@ function tlShowHover(clientX) {
   if (hit) {
     const ev = hit.event || {};
     const dur = Math.max(1, Math.round(hit.to - hit.from));
-    range = `事件 ${fmtSec(hit.from)} – ${fmtSec(hit.to)} · 持续 ${dur} 秒`;
+    range = `${hit.kind === 'night' ? '活动' : '事件'} ${fmtSec(hit.from)} – ${fmtSec(hit.to)} · 持续 ${dur} 秒`;
     note = ev.title || ev.type || ev.desc || '';
     if (seg) range += ` · 所在片段 ${fmtSec(seg.from)} – ${fmtSec(seg.to)}`;
   } else {
@@ -2099,12 +2104,16 @@ function rebuildTlModel() {
     note: s.note || ''
   }));
   const [dayStartMs, dayEndMs] = dayBoundsMs(state.replayDate);
-  tlIntervals = clipIntervalsToAvailable(
+  const eventIntervals = clipIntervalsToAvailable(
     buildEventIntervals(replayEvs, state.replayDate, dayStartMs, dayEndMs),
     tlSegs
   );
+  const pirIntervals = buildPirIntervals(state.pirActivities || [], dayStartMs, dayEndMs, Date.now());
+  tlIntervals = [...pirIntervals, ...eventIntervals].sort(
+    (a, b) => (CAT_PRIORITY[a.cat] || 0) - (CAT_PRIORITY[b.cat] || 0)
+  );
   tlSegs = tlSegs.map(s => {
-    const labels = [...new Set(tlIntervals
+    const labels = [...new Set(eventIntervals
       .filter(iv => iv.from < s.to && iv.to > s.from)
       .map(iv => iv.event.type === '进食' ? '疑似进食' : iv.event.type === '饮水' ? '疑似饮水' : '异常事件'))];
     const eventNote = labels.join(' / ');
@@ -2285,6 +2294,23 @@ renderers.settings = () => `<div class="page">
       ${thRow('offline', '设备离线判定', '', 's', 10, 300, 5)}
       ${thRow('retention', '录像保留天数', '', '天', 1, 30)}
       ${thRow('smoke', '烟雾报警阈值（MQ-2）', '', 'mV', 200, 5000, 50)}
+    </section>
+
+    <section style="margin-top:26px" id="pirNightSection">
+      <div class="section-head"><div><h2>夜间热源检测</h2><div class="sub">夜间摄像头效果差时由 pir-01 热源传感器辅助检测；检测到活动只推送一次消息并记录时段，时间轴对应时段显示红色</div></div><button class="btn btn-primary btn-sm" data-action="save-pir-night">${I.check} 保存</button></div>
+      <div class="th-row">
+        <div><strong>开启夜间热源检测</strong><span>PIR 仅检测人体/热源移动，不能区分猫或人</span></div>
+        <div class="th-inline"><input type="checkbox" id="pirNightEnabled" ${state.thresholds.pir_night_enabled ? 'checked' : ''} /></div>
+      </div>
+      <div class="th-row">
+        <div><strong>夜间开始时间</strong><span>默认 22:00，可跨午夜（开始晚于结束表示跨天）</span></div>
+        <div class="th-inline"><input type="time" id="pirNightStart" value="${esc(state.thresholds.pir_night_start || '22:00')}" /></div>
+      </div>
+      <div class="th-row">
+        <div><strong>夜间结束时间</strong><span>该时段内持续检测到热源活动时合并为一段并只通知一次</span></div>
+        <div class="th-inline"><input type="time" id="pirNightEnd" value="${esc(state.thresholds.pir_night_end || '07:00')}" /></div>
+      </div>
+      <p class="faint" style="font-size:11.5px;margin:10px 0 0">说明：夜间时段内 pir-01 检测到热源/活物活动后，会记录一段活动区间并在回放时间轴显示红色；持续活动期间只发送一次告警消息，不再重复推送。</p>
     </section>
 
     <div id="roiSection">${roiSectionHtml()}</div>
@@ -2772,7 +2798,8 @@ const RULE_CMD = { ac_cool: 'turn_on', ac_heat: 'turn_on', ac_dry: 'turn_on', fa
 const SETTINGS_MAP = {
   temp_min: 'temp_min_c', temp_max: 'temp_max_c', humi_min: 'humidity_min', humi_max: 'humidity_max',
   food_low: 'food_low_g', water_low: 'water_low_g', offline: 'offline_threshold_s',
-  retention: 'recording_retention_days', smoke: 'smoke_mv_threshold'
+  retention: 'recording_retention_days', smoke: 'smoke_mv_threshold',
+  pir_night_enabled: 'pir_night_enabled', pir_night_start: 'pir_night_start', pir_night_end: 'pir_night_end'
 };
 const CMD_ACTION = {
   feed: '手动出粮', power_on: '开启', power_off: '关闭', turn_on: '开启', turn_off: '关闭',
@@ -3210,6 +3237,9 @@ async function loadBackend() {
   if (!authToken()) return;
   const seq = ++backendSeq;
   try {
+    const nowMs = Date.now();
+    const pirFromMs = nowMs - 30 * 24 * 3600 * 1000;
+    const pirToMs = nowMs + 24 * 3600 * 1000;
     const res = await Promise.all([
       apiGet('/api/cats'),
       apiGet('/api/events?limit=200'),
@@ -3223,10 +3253,11 @@ async function loadBackend() {
       apiGet('/api/telemetry/series?hours=720').catch(() => []),
       apiGet('/api/sensor-nodes').catch(() => []),
       apiGet('/api/activity/records?limit=500').catch(() => []),
+      apiGet(`/api/activity/pir-records?from_ts_ms=${pirFromMs}&to_ts_ms=${pirToMs}&limit=500`).catch(() => []),
       apiGet('/api/care').catch(() => ({})),
       fetch(API_BASE + '/health').then(r => r.ok ? r.json() : null).catch(() => null)
     ]);
-    const [cats, events, alerts, devices, rules, settings, latest, cameras, recordings, series, sensors, activities, careDone, health] = res;
+    const [cats, events, alerts, devices, rules, settings, latest, cameras, recordings, series, sensors, activities, pirActivities, careDone, health] = res;
     if (seq !== backendSeq) return;
 
     apiGet('/api/auth/me').then(me => { syncStoredUser(me); paintUserChrome(); }).catch(() => { state.me = null; });
@@ -3257,6 +3288,7 @@ async function loadBackend() {
     state.telemetry = Array.isArray(series) ? series : [];
     state.recordings = Array.isArray(recordings) ? recordings : [];
     state.activities = Array.isArray(activities) ? activities : [];
+    state.pirActivities = Array.isArray(pirActivities) ? pirActivities : [];
     state.sensors = Array.isArray(sensors) ? sensors : [];
     state.health = health;
     state.backendAt = Date.now();
@@ -4312,6 +4344,27 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       toast(`阈值已保存到后端，回放可查最近 ${state.retentionDays} 天`, '✅');
     } catch (e) { setControlBusy(el, false); apiErr(e); }
   },
+  'save-pir-night': async el => {
+    const enabled = !!($('#pirNightEnabled')?.checked);
+    const start = ($('#pirNightStart')?.value || '').trim();
+    const end = ($('#pirNightEnd')?.value || '').trim();
+    const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!timeRe.test(start) || !timeRe.test(end)) { toast('请选择有效的开始和结束时间', '⚠️'); return; }
+    if (start === end) { toast('开始时间和结束时间不能相同', '⚠️'); return; }
+    setControlBusy(el, true, '保存中…');
+    try {
+      const out = await apiSend('PATCH', '/api/settings', {
+        pir_night_enabled: enabled,
+        pir_night_start: start,
+        pir_night_end: end
+      });
+      state.thresholds.pir_night_enabled = out.pir_night_enabled !== false;
+      state.thresholds.pir_night_start = out.pir_night_start || start;
+      state.thresholds.pir_night_end = out.pir_night_end || end;
+      setControlBusy(el, false);
+      toast(`夜间热源检测已${enabled ? '开启' : '关闭'}（${start}–${end}）`, 'OK');
+    } catch (e) { setControlBusy(el, false); apiErr(e); }
+  },
   'add-forbid': () => {
     state.roi.forbid = state.roi.forbid || [];
     state.roi.forbid.push({ x: 60, y: 20, w: 20, h: 20 });
@@ -4367,6 +4420,15 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
 /* ---------- 挂载（Vue 外壳调用） ---------- */
 /* 实时推送：/ws/events 有新事件/告警/设备状态就整体刷新一次数据（合并 1.5 s 内的多条） */
 let wsTimer = null, wsRetry = null, wsConn = null;
+function applyPirActivityUpdate(data) {
+  if (!data || data.id == null) return;
+  const list = Array.isArray(state.pirActivities) ? state.pirActivities.slice() : [];
+  const idx = list.findIndex(r => r && r.id === data.id);
+  if (idx >= 0) list[idx] = { ...list[idx], ...data };
+  else list.unshift(data);
+  state.pirActivities = list;
+  refreshReplayEventsDom();
+}
 function connectWs() {
   const token = authToken();
   if (!token || typeof WebSocket === 'undefined') return;
@@ -4408,6 +4470,10 @@ function connectWs() {
     }
     if (msg && msg.type === 'device_state') {
       applyDeviceState(data);
+      return;
+    }
+    if (msg && msg.type === 'pir_activity') {
+      applyPirActivityUpdate(data);
       return;
     }
     if (msg && msg.type === 'alert') {

@@ -146,11 +146,13 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/activity/records` | 活动记录列表，可按 `camera_id`、`cat_id`、`zone`、`from_ts_ms`、`to_ts_ms` 过滤，支持 `limit`、`offset` 分页；未知猫身份记录归入 `unknown` |
+| GET | `/api/activity/pir-records` | 夜间 PIR 热源活动区间记录，可按 `node_id`、`from_ts_ms`、`to_ts_ms` 过滤，支持 `limit`（默认 500，最大 2000）；返回 `id`、`node_id`、`start_ts_ms`、`end_ts_ms`、`last_true_ts_ms`、`duration_s`、`alert_id`、`created_ts_ms`、`updated_ts_ms` |
 | GET | `/api/activity/summary` | 活动统计/趋势汇总，支持 `from_ts_ms`、`to_ts_ms`、`bucket=day\|hour`、`camera_id`、`cat_id`、`zone`；未知猫身份归入 `counts_by_cat.unknown` |
 
 活动记录响应字段：`id`、`camera_id`、`zone`、`cat_id`、`identity`、`track_id`、`enter_ts_ms`、`leave_ts_ms`、`duration_s`、`created_ts_ms`。
 
 - `GET /api/activity/records` 时间范围按“活动时段与查询范围有交集”过滤，未离开的记录 `leave_ts_ms` 为 `null`；结果按 `enter_ts_ms` 倒序、`id` 倒序排列。
+- `GET /api/activity/pir-records` 同样按“活动时段与查询范围有交集”过滤；进行中的区间 `end_ts_ms` 为 `null`。夜间 PIR 活动按连续检测时段合并，连续无活动超过 10 秒后关闭；每个活动区间只发送一次告警，同一节点 60 秒内防抖不重复推送。
 - `GET /api/activity/summary` 不传时间范围时默认统计最近 7 天；`bucket` 默认 `day`，按 `enter_ts_ms` 落入的时间桶统计；`bucket` 数组会补齐没有活动的空桶。
 - 汇总响应字段：`from_ts_ms`、`to_ts_ms`、`bucket`、`total_count`、`total_duration_s`、`counts_by_zone`、`counts_by_cat`、`buckets`；每个桶包含 `bucket_start_ts_ms`、`bucket_end_ts_ms`、`count`、`total_duration_s`、`counts_by_zone`、`counts_by_cat`。
 - 时长 `total_duration_s` 只累加已有 `duration_s` 的记录，未结束记录不计入时长但计入次数；已确认身份的记录按猫档案 ID 归类，未知身份归入 `counts_by_cat.unknown`。
@@ -290,8 +292,8 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/settings` | 获取当前用户的提醒阈值、设备离线阈值、指令 ack 超时阈值、录像保留天数（默认 7 天）、码率上限、烟感电压阈值 `smoke_mv_threshold`（默认 1500 mV）等设置 |
-| PUT / PATCH | `/api/settings` | 修改设置（温湿度范围、食水低重量提醒值、设备离线阈值、指令 ack 超时阈值、录像保留天数、码率上限、烟感电压阈值等） |
+| GET | `/api/settings` | 获取当前用户的提醒阈值、设备离线阈值、指令 ack 超时阈值、录像保留天数（默认 7 天）、码率上限、烟感电压阈值 `smoke_mv_threshold`（默认 1500 mV）、夜间 PIR 设置 `pir_night_enabled` / `pir_night_start` / `pir_night_end` 等设置 |
+| PUT / PATCH | `/api/settings` | 修改设置（温湿度范围、食水低重量提醒值、设备离线阈值、指令 ack 超时阈值、录像保留天数、码率上限、烟感电压阈值、夜间 PIR 检测开关与 `HH:MM` 起止时间等）；夜间起止时间格式非法或起止相同返回 422 |
 | GET | `/api/settings/roi?camera_id=` | 获取指定摄像头的食盆/水盆/禁区 ROI 配置 |
 | PUT | `/api/settings/roi` | 保存 ROI 配置；持久化成功后向 `pet/ai/{camera_id}/config/roi` 发布最新 ROI，MQTT 发布失败不影响保存；AI 也可轮询 `GET /api/settings/roi` 刷新 |
 
@@ -317,7 +319,7 @@ ROI 结构约定（前后端与 AI 统一）：
 ## WebSocket
 
 - 路径：`/ws/events?token=<token>`
-- 用途：向当前登录用户推送新事件、异常提醒、设备状态变化、摄像头状态变化（`type="camera_state"`，包含 `camera_id`、`status`、`online`、`last_seen_ts_ms`）、传感器遥测（`type="telemetry"`，包含 `node_id`、`ts_ms`、各测量字段与 `sampling_mode`）、传感器节点状态（`type="sensor_state"`，包含 `node_id`、`online`、`last_seen_ts_ms`、`sampling_mode`）和实时跟踪结果；未带有效 token 的连接会被拒绝，推送按用户隔离
+- 用途：向当前登录用户推送新事件、异常提醒、设备状态变化、摄像头状态变化（`type="camera_state"`，包含 `camera_id`、`status`、`online`、`last_seen_ts_ms`）、传感器遥测（`type="telemetry"`，包含 `node_id`、`ts_ms`、各测量字段与 `sampling_mode`）、传感器节点状态（`type="sensor_state"`，包含 `node_id`、`online`、`last_seen_ts_ms`、`sampling_mode`）、夜间 PIR 活动区间（`type="pir_activity"`，包含 `id`、`node_id`、`start_ts_ms`、`end_ts_ms`、`last_true_ts_ms`、`duration_s`）和实时跟踪结果；未带有效 token 的连接会被拒绝，推送按用户隔离
 
 实时跟踪消息示例：
 

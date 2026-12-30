@@ -1786,6 +1786,9 @@ svg { display: block; }
 .tl-interval.cat-eat {
   background: #e3b161;
 }
+.tl-interval.cat-night {
+  background: #e05a5a;
+}
 .tl-cell.cat-recorded {
   background: #b9c7d8;
 }
@@ -1899,6 +1902,9 @@ svg { display: block; }
 .tl-sw.cat-eat {
   background: #e3b161;
 }
+.tl-sw.cat-night {
+  background: #e05a5a;
+}
 .tl-sw.cat-missing {
   background: repeating-linear-gradient(135deg, #f6cbd2 0 3px, #fcebee 3px 6px);
   border-color: #f0bfc8;
@@ -1948,6 +1954,9 @@ svg { display: block; }
 }
 .tl-hover.cat-missing .tl-hover-top b {
   color: #c04c5d;
+}
+.tl-hover.cat-night .tl-hover-top b {
+  color: #c94a4a;
 }
 .tl-hover-sub {
   margin-top: 5px;

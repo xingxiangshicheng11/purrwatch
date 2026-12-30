@@ -26,6 +26,7 @@ from .event_engine import (
     detect_water_bowl_tipped_in_zone,
     should_confirm_feeding,
 )
+from .pir_night import process_pir_night_activity
 from .rule_engine import execute_auto_rules
 from .settings_manager import get_settings
 from .tracking import set_latest_tracking
@@ -329,6 +330,7 @@ def ingest_telemetry(
         _broadcast_sensor_state(node, owner_id)
 
     settings = get_settings(db, owner_id)
+    process_pir_night_activity(db, reading, owner_id, settings)
     alerts: list[Alert] = []
     source = f"传感器节点 {node_id}"
     checks = [

@@ -14,6 +14,7 @@ from .event_engine import (
     detect_activity_drop,
     detect_inactivity,
 )
+from .pir_night import close_stale_pir_activities
 from .recording_manager import run_recording_cleanup
 from .settings_manager import get_settings
 
@@ -383,10 +384,12 @@ def run_monitor_cycle() -> None:
 
     with SessionLocal() as db:
         user_ids = [user.id for user in db.query(User).all()]
+        now = _now_ms()
         for user_id in user_ids:
             run_offline_checks(db, owner_id=user_id)
             run_attention_checks(db, owner_id=user_id)
             run_command_timeout_checks(db, owner_id=user_id)
+            close_stale_pir_activities(db, now, owner_id=user_id)
 
 
 async def monitor_loop(interval_s: float = 10.0) -> None:

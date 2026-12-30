@@ -185,6 +185,21 @@ class ActivityRecord(Base):
     created_ts_ms = Column(Integer, nullable=False)
 
 
+class PirActivityRecord(Base):
+    __tablename__ = "pir_activity_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, nullable=True, index=True)
+    node_id = Column(String(64), nullable=False, index=True)
+    start_ts_ms = Column(Integer, nullable=False, index=True)
+    end_ts_ms = Column(Integer, nullable=True)
+    last_true_ts_ms = Column(Integer, nullable=False)
+    duration_s = Column(Float, nullable=True)
+    alert_id = Column(Integer, nullable=True)
+    created_ts_ms = Column(Integer, nullable=False)
+    updated_ts_ms = Column(Integer, nullable=False)
+
+
 class Alert(Base):
     __tablename__ = "alerts"
 
