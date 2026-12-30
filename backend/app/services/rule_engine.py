@@ -78,6 +78,25 @@ def _cooldown_ms(condition: dict[str, Any]) -> int:
     return int(seconds * 1000)
 
 
+def _sustain_ms(condition: dict[str, Any]) -> int:
+    raw = condition.get("sustain_s", 0)
+    if isinstance(raw, bool):
+        return 0
+    try:
+        seconds = max(0.0, float(raw))
+    except (TypeError, ValueError):
+        return 0
+    return int(seconds * 1000)
+
+
+def _action_params(condition: dict[str, Any]) -> dict[str, Any]:
+    params = condition.get("params")
+    result = dict(params) if isinstance(params, dict) else {}
+    if "target_temp_c" in condition and "target_temp_c" not in result:
+        result["target_temp_c"] = condition["target_temp_c"]
+    return result
+
+
 def _has_pending_command(db: Session, device_id: str) -> bool:
     return (
         db.query(ControlCommand.id)
@@ -199,9 +218,14 @@ def execute_auto_rules(
         signature = _condition_signature(rule)
         state = _rule_state.get(rule.id)
         if state is None or state.get("signature") != signature:
-            state = {"signature": signature, "last_triggered_ts_ms": None}
+            state = {"signature": signature, "last_triggered_ts_ms": None, "met_since_ts_ms": None}
             _rule_state[rule.id] = state
         if not condition_met:
+            state["met_since_ts_ms"] = None
+            continue
+        if state.get("met_since_ts_ms") is None:
+            state["met_since_ts_ms"] = now
+        if now - int(state["met_since_ts_ms"]) < _sustain_ms(condition):
             continue
         last_triggered = state.get("last_triggered_ts_ms")
         if last_triggered is not None and now - int(last_triggered) < _cooldown_ms(condition):
@@ -210,6 +234,7 @@ def execute_auto_rules(
         if action == "notify":
             alert = _create_rule_notice(db, rule, device, now)
             state["last_triggered_ts_ms"] = now
+            state["met_since_ts_ms"] = None
             results.append(
                 {
                     "rule_id": rule.id,
@@ -223,8 +248,9 @@ def execute_auto_rules(
             continue
         if _has_pending_command(db, device.id):
             continue
-        command, ok, reason = execute_command(db, device, action, {}, source="auto", now_ms=now)
+        command, ok, reason = execute_command(db, device, action, _action_params(condition), source="auto", now_ms=now)
         state["last_triggered_ts_ms"] = now
+        state["met_since_ts_ms"] = None
         results.append(
             {
                 "rule_id": rule.id,

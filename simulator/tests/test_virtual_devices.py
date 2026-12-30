@@ -48,6 +48,13 @@ def test_apply_command_power_aliases(command, params, expected):
     assert state["power"] == expected
 
 
+def test_apply_command_turn_on_with_target_temperature_for_ac():
+    state = vd.apply_command("ac", {"power": "off", "target_temp_c": 26}, "turn_on", {"target_temp_c": 23})
+    assert state == {"power": "on", "target_temp_c": 23}
+    fan = vd.apply_command("fan", {"power": "off"}, "turn_on", {"target_temp_c": 23})
+    assert fan == {"power": "on"}
+
+
 def test_apply_command_set_temperature_only_touches_temp():
     state = vd.apply_command("ac", {"power": "off", "target_temp_c": 26}, "set_temperature", {"target_temp_c": 24})
     assert state == {"power": "off", "target_temp_c": 24}

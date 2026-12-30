@@ -236,7 +236,7 @@
 | PUT / PATCH | `/api/devices/{device_id}` | 修改设备 `name`、`device_type`、`online`、`state` |
 | DELETE | `/api/devices/{device_id}` | 删除设备，并级联删除其授权、操作限制、自动规则和指令记录 |
 | PATCH | `/api/devices/{device_id}/authorization` | 设置自动控制授权，body: `{"authorized": true}` |
-| POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；MQTT 启用时发布控制指令并先返回 `pending`，收到回执后更新为 `success`/`failed`；MQTT 未启用时保持演示模式立即成功（仅更新本地状态，未真实下发设备） |
+| POST | `/api/devices/{device_id}/commands` | 下发手动控制指令，body: `{"command": "turn_on", "params": {}}`；`ac` 支持 `turn_on`/`set_temperature` 携带 `target_temp_c`（16–30°C，超出拒绝）；MQTT 启用时发布控制指令并先返回 `pending`，收到回执后更新为 `success`/`failed`；MQTT 未启用时保持演示模式立即成功（仅更新本地状态，未真实下发设备） |
 | GET | `/api/devices/{device_id}/commands` | 查询设备控制指令记录、执行回执与失败信息；支持可选 `date=YYYY-MM-DD` 按北京时间当天筛选 `issued_ts_ms`，`limit` 默认 50、范围 1～500 |
 | GET | `/api/devices/{device_id}/limits` | 查询设备操作限制及今日已执行次数 `used_today`（按北京时间当天统计 `pending` 和 `success` 指令） |
 | PATCH | `/api/devices/{device_id}/limits` | 设置现有智能宠物设备操作限制，body 示例：`{"daily_operation_limit": 5, "single_feed_limit": 1}`；返回包含 `used_today`；超限指令拒绝并返回失败原因。`pet_feeder` 的 `single_feed_limit` 单位为份（1 份 = 15 g，前端按克展示并换算），`water_fountain` 单位为 mL |
@@ -265,7 +265,7 @@
 ```
 
 - `id` 可选，需匹配 `[A-Za-z0-9_-]{1,64}`；不填时后台生成 `dev-xxxxxxxxxx`；
-- `device_type` 不限制为预置类型，可使用任意非空字符串；通用指令 `turn_on`/`turn_off`/`toggle` 适用于任意设备，`feed`/`dispense_water`/`set_temperature` 等由设备类型和参数解释；
+- `device_type` 不限制为预置类型，可使用任意非空字符串；通用指令 `turn_on`/`turn_off`/`toggle` 适用于任意设备，`feed`/`dispense_water`/`set_temperature` 等由设备类型和参数解释；`ac` 的 `turn_on` 可同时携带 `target_temp_c` 设置目标温度（16–30°C）；风扇仅支持 `turn_on`/`turn_off`，不包含档位控制；
 - `state` 为任意 JSON 对象，可保存该设备自定义状态字段；
 - `room`、`brand`、`model` 可选，设备列表支持按 `room` 筛选；
 - 删除设备时级联删除 `device_authorizations`、`device_limits`、`auto_rules`、`control_commands` 中关联记录，返回 204。
@@ -275,6 +275,8 @@
 出粮模拟约定：`pet_feeder` 的 `feed` 指令使用 `params.portions`（份，1 份 = 15 g；默认 1 份）。MQTT 启用时设备返回 `ack status=success` 后，后台向称重模拟节点发布 `pet/sensor/{PURRWATCH_SENSOR_NODE_ID}/cmd/weight`（`{"delta_food_g": portions × 15}`，默认节点 `bowls-01`），模拟盆中重量在下一次遥测中增加对应克数；失败、超时或重复回执不增加重量。
 
 自动规则防重复触发约定：同一规则默认冷却时间为 60 秒（可在规则 `condition` 中用 `cooldown_s` 覆盖），冷却期内不重复下发指令；同一设备存在 `pending` 指令时跳过自动触发，避免温度持续超限时每秒重复控制；规则条件或描述变更后会重新计时。
+
+自动规则持续时间约定：`condition.sustain_s` 表示条件必须连续满足的秒数（缺省 0 表示立即触发）；条件中断后计时清零，触发后重新计时。后台监控循环约每 10 秒检查一次，实际触发时间约有 10 秒粒度。规则执行参数通过 `condition.params` 传递（例如空调 `{"target_temp_c": 24}`），规则引擎会把参数随指令下发给设备。
 
 手动控制优先约定：`DeviceAuthorization.authorized` 控制的是**自动控制授权**，手动控制不要求先授权（设备在线即可下发，前端不再以未授权阻止手动操作）；手动控制成功后自动控制授权会被取消并记录 `manual_override_ts_ms`；若已启用的自动规则条件仍满足，后台只生成“自动控制已暂停，请重新授权”告警提醒（同一次手动覆盖只提醒一次），不自动执行控制；用户重新调用授权接口设置为 `authorized=true` 后清除手动覆盖，自动规则恢复执行。
 

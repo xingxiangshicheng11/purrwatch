@@ -71,8 +71,6 @@ svg { display: block; }
 .sidebar::-webkit-scrollbar { width: 6px; }
 .sidebar::-webkit-scrollbar-thumb { background: #D8DFE8; border-radius: 3px; }
 .sidebar::-webkit-scrollbar-track { background: transparent; }
-/* 底部留出安全余量，头像不被系统任务栏/状态栏压住 */
-.sidebar-bottom { padding-bottom: 52px; }
 .brand { padding: 0 6px 34px; }
 .brand strong { font-size: 19px; font-weight: 700; letter-spacing: .06em; }
 .nav-caption { font-size: 10.5px; color: var(--ink-3); padding: 0 10px 12px; letter-spacing: .14em; }
@@ -95,25 +93,11 @@ svg { display: block; }
   border-radius: 99px; background: var(--rose); color: #fff;
   font-size: 10.5px; font-weight: 600; display: grid; place-items: center;
 }
-.sidebar-bottom { margin-top: auto; padding-top: 20px; display: flex; align-items: flex-end; gap: 8px; }
 .peace-card { display: flex; align-items: center; gap: 10px; padding: 18px 6px 0; border-top: 1px solid var(--line); }
 .peace-info strong { display: block; font-size: 12.5px; }
 .peace-info p { margin: 1px 0 0; font-size: 10.5px; color: var(--ink-3); }
 .sidebar-foot { display: flex; align-items: center; gap: 7px; padding: 14px 6px 0; font-size: 10.5px; color: var(--ink-3); }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--sage); box-shadow: 0 0 0 3px var(--sage-soft); }
-
-/* 侧栏底部：头像 + 用户名 */
-.side-user { display: flex; align-items: center; gap: 10px; width: 100%; padding: 16px 6px 0; border: 0; border-top: 1px solid var(--line); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.side-user:hover .side-user-name { color: var(--orange-deep); }
-.side-user[aria-expanded="true"] .side-avatar { border-color: var(--orange); box-shadow: 0 0 0 3px var(--orange-soft); }
-.side-avatar { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; object-fit: cover; background: #E7F0FA; border: 1px solid var(--line); }
-.side-user-name { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-shell.side-collapsed .side-user { justify-content: center; padding-top: 14px; }
-.app-shell.side-collapsed .side-user-name { display: none; }
-.side-settings-btn { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; color: var(--ink-2); transition: .16s; }
-.side-settings-btn svg { width: 18px; height: 18px; stroke-width: 1.7; }
-.side-settings-btn:hover { background: var(--surface-soft); color: var(--orange-deep); }
-.side-settings-btn.active { color: var(--orange-deep); background: var(--surface-soft); }
 
 /* ===== 顶栏 ===== */
 .main-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -133,6 +117,7 @@ svg { display: block; }
 .mode-switch button.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -2px; height: 2px; background: var(--orange); border-radius: 2px; }
 .icon-btn { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; color: var(--ink-2); position: relative; transition: .16s; }
 .icon-btn:hover { background: var(--surface-soft); color: var(--orange-deep); }
+.icon-btn.active { color: var(--orange-deep); background: var(--surface-soft); }
 .icon-btn svg { width: 18px; height: 18px; }
 .badge { position: absolute; top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: var(--rose); color: #fff; font-size: 10px; font-style: normal; font-weight: 700; display: grid; place-items: center; border: 2px solid var(--bg); }
 .avatar-btn { width: 34px; height: 34px; border-radius: 50%; overflow: hidden; border: 1px solid var(--line-strong); padding: 0; }
@@ -148,8 +133,6 @@ svg { display: block; }
   box-shadow: 0 12px 30px rgba(27, 43, 61, .12);
 }
 .user-menu-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-/* 从左下角头像打开时，菜单脱离顶栏、贴到侧栏右侧并与底部对齐 */
-.user-menu.from-side { position: fixed; top: auto; right: auto; z-index: 80; }
 .user-menu-avatar { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-strong); object-fit: cover; flex: 0 0 auto; }
 .user-menu-id { display: flex; flex-direction: column; min-width: 0; }
 .user-menu-id strong { font-size: 13px; font-weight: 600; color: var(--ink); line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

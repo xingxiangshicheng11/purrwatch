@@ -88,7 +88,8 @@ def test_mqtt_dispatch_three_n5_nodes_are_owner_scoped_and_field_isolated():
     pir_node = _unique("pir-01-test")
     smoke_node = _unique("smoke-01-test")
     demo_id = demo_user_id()
-    base = 1_700_700_000_000 + (uuid.uuid4().int % 100_000_000)
+    # 固定在北京时间白天窗口内，避免随机落到 22:00–07:00 触发 PIR 夜间热源告警
+    base = 1_701_734_400_000 + (uuid.uuid4().int % 21_600_000)
     nodes = (env_node, pir_node, smoke_node)
     try:
         for node_id in nodes:

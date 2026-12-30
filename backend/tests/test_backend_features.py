@@ -22,7 +22,7 @@ from app.services.event_engine import (
     should_confirm_feeding,
 )
 from app.services.rule_engine import evaluate_condition, execute_auto_rules
-from tests.helpers import authenticate_demo
+from tests.helpers import authenticate_demo, demo_user_id
 
 
 @pytest.fixture(scope="module")
@@ -220,6 +220,115 @@ def test_rule_engine_authorization_gate_and_limits(client):
         if stored_rule:
             db.delete(stored_rule)
         db.commit()
+
+
+def test_ac_temperature_manual_control_and_validation(client):
+    device_id = "test-ac-temp"
+    client.delete(f"/api/devices/{device_id}")
+    created = client.post(
+        "/api/devices",
+        json={
+            "id": device_id,
+            "name": "空调温度测试",
+            "device_type": "ac",
+            "online": True,
+            "state": {"power": "off", "target_temp_c": 26},
+        },
+    )
+    assert created.status_code == 201
+    try:
+        opened = client.post(
+            f"/api/devices/{device_id}/commands",
+            json={"command": "turn_on", "params": {"target_temp_c": 24}},
+        )
+        assert opened.status_code == 201
+        state = client.get(f"/api/devices/{device_id}").json()["state"]
+        assert state == {"power": "on", "target_temp_c": 24}
+
+        adjusted = client.post(
+            f"/api/devices/{device_id}/commands",
+            json={"command": "set_temperature", "params": {"target_temp_c": 20}},
+        )
+        assert adjusted.status_code == 201
+        assert client.get(f"/api/devices/{device_id}").json()["state"]["target_temp_c"] == 20
+
+        too_low = client.post(
+            f"/api/devices/{device_id}/commands",
+            json={"command": "set_temperature", "params": {"target_temp_c": 15}},
+        )
+        assert too_low.status_code == 409
+        assert "between 16 and 30" in too_low.json()["detail"]
+        too_high = client.post(
+            f"/api/devices/{device_id}/commands",
+            json={"command": "turn_on", "params": {"target_temp_c": 31}},
+        )
+        assert too_high.status_code == 409
+        assert client.get(f"/api/devices/{device_id}").json()["state"]["target_temp_c"] == 20
+    finally:
+        client.delete(f"/api/devices/{device_id}")
+
+
+def test_auto_rule_sustain_duration_and_action_params(client):
+    device_id = "test-rule-sustain"
+    client.delete(f"/api/devices/{device_id}")
+    created = client.post(
+        "/api/devices",
+        json={
+            "id": device_id,
+            "name": "空调规则测试",
+            "device_type": "ac",
+            "online": True,
+            "authorized": True,
+            "state": {"power": "off", "target_temp_c": 26},
+        },
+    )
+    assert created.status_code == 201
+    rule = client.post(
+        "/api/auto-rules",
+        json={
+            "device_id": device_id,
+            "description": "温度高持续2分钟开空调",
+            "condition": {
+                "metric": "temp_c",
+                "operator": ">=",
+                "value": 30,
+                "action": "turn_on",
+                "sustain_s": 120,
+                "params": {"target_temp_c": 24},
+            },
+            "enabled": True,
+        },
+    )
+    assert rule.status_code == 201
+    try:
+        now = int(time.time() * 1000)
+        with SessionLocal() as db:
+
+            def own(items):
+                return [item for item in items if item["device_id"] == device_id]
+
+            assert own(execute_auto_rules(db, {"temp_c": 31.0}, now_ms=now, owner_id=demo_user_id())) == []
+            assert own(execute_auto_rules(db, {"temp_c": 31.0}, now_ms=now + 60_000, owner_id=demo_user_id())) == []
+            # 条件中断后重新计时
+            assert own(execute_auto_rules(db, {"temp_c": 29.0}, now_ms=now + 70_000, owner_id=demo_user_id())) == []
+            assert own(execute_auto_rules(db, {"temp_c": 31.0}, now_ms=now + 80_000, owner_id=demo_user_id())) == []
+            triggered = own(execute_auto_rules(db, {"temp_c": 31.0}, now_ms=now + 200_000, owner_id=demo_user_id()))
+            assert len(triggered) == 1 and triggered[0]["ok"] is True
+            db.refresh(db.get(Device, device_id))
+            state = db.get(Device, device_id).state
+            assert state["power"] == "on"
+            assert state["target_temp_c"] == 24
+            command = (
+                db.query(ControlCommand)
+                .filter(ControlCommand.device_id == device_id)
+                .order_by(ControlCommand.id.desc())
+                .first()
+            )
+            assert command is not None
+            assert command.params.get("target_temp_c") == 24
+            assert command.params.get("source") == "auto"
+    finally:
+        client.delete(f"/api/devices/{device_id}")
 
 
 def test_event_engine_rules():
