@@ -10,6 +10,8 @@ from ..models import Alert, ControlCommand, Device, DeviceAuthorization, DeviceL
 from ..ws_manager import manager
 
 FEEDER_GRAMS_PER_PORTION = 15.0
+AC_TARGET_TEMP_MIN_C = 16.0
+AC_TARGET_TEMP_MAX_C = 30.0
 
 
 def feed_weight_delta_g(params: Optional[dict[str, Any]] = None) -> float:
@@ -36,6 +38,8 @@ def apply_device_command(
     params = params or {}
     if command in {"turn_on", "on", "start"}:
         new_state["power"] = "on"
+        if device_type == "ac" and "target_temp_c" in params:
+            new_state["target_temp_c"] = params["target_temp_c"]
     elif command in {"turn_off", "off", "stop"}:
         new_state["power"] = "off"
     elif command in {"set_temperature", "set_temp"}:
@@ -80,9 +84,26 @@ def validate_operation_limits(
     now_ms: int,
 ) -> tuple[bool, str]:
     limit = db.get(DeviceLimit, device.id)
+    params = params or {}
+
+    if device.device_type == "ac" and command in {"turn_on", "on", "start", "set_temperature", "set_temp"}:
+        if "target_temp_c" in params:
+            raw_temp = params.get("target_temp_c")
+            if isinstance(raw_temp, bool):
+                return False, "target temperature must be between 16 and 30"
+            try:
+                target_temp = float(raw_temp)
+            except (TypeError, ValueError):
+                return False, "target temperature must be between 16 and 30"
+            if (
+                not math.isfinite(target_temp)
+                or target_temp < AC_TARGET_TEMP_MIN_C
+                or target_temp > AC_TARGET_TEMP_MAX_C
+            ):
+                return False, "target temperature must be between 16 and 30"
+
     if limit is None:
         return True, "ok"
-    params = params or {}
 
     if limit.daily_operation_limit is not None:
         used = count_device_used_today(db, device.id, now_ms)

@@ -129,6 +129,8 @@ def apply_command(device_type: str, state: dict, command: str, params: dict | No
     params = params or {}
     if command in {"turn_on", "on", "start"}:
         new_state["power"] = "on"
+        if device_type == "ac" and "target_temp_c" in params:
+            new_state["target_temp_c"] = params["target_temp_c"]
     elif command in {"turn_off", "off", "stop"}:
         new_state["power"] = "off"
     elif command in {"set_temperature", "set_temp"}:
@@ -195,6 +197,8 @@ def _ack_for(device_type: str, command: str, params: dict, fail: bool, fail_comm
     if command in {"dispense_water", "dispense"} and device_type == "water_fountain":
         return "success", f"出水 {params.get('amount_ml', 0)} ml"
     if command in {"turn_on", "on", "start"}:
+        if device_type == "ac" and params.get("target_temp_c") is not None:
+            return "success", f"已开机，目标温度 {params.get('target_temp_c')}℃"
         return "success", "已开机"
     if command in {"turn_off", "off", "stop"}:
         return "success", "已关机"

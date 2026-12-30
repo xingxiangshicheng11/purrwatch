@@ -331,16 +331,17 @@ const CMD_LABEL = { ok: '已确认', wait: '已发送', fail: '超时', reject: 
 
 /* 自动规则：只做设备控制或提示，不做自动加粮/补水 */
 const RULE_KIND = {
-  temp: ['温度', '°C', 30, '持续 10 分钟'],
+  temp: ['温度', '°C', 30, ''],
   humi: ['湿度', '%', 70, ''],
   food: ['食盆重量', 'g', 80, ''],
   water: ['水盆重量', 'g', 150, '']
 };
+const RULE_DURATION_OPTIONS = [0, 1, 3, 5, 10, 30];
 const RULE_ACT = {
   ac_heat: ['制热', '需空调已授权'],
   ac_cool: ['制冷', '需空调已授权'],
   ac_dry: ['开启除湿', '需空调已授权'],
-  fan1: ['开启风扇 1 档', '需风扇已授权'],
+  fan1: ['开启风扇', '需风扇已授权'],
   humi_low: ['开启加湿（低档）', '需加湿器已授权'],
   dehumi: ['开启除湿机', '需除湿机已授权'],
   notice: ['仅提示，不自动执行', '不实现自动加粮/补水机构']
@@ -374,8 +375,15 @@ const condOptionsHtml = (devKind, cur) => {
 const actNeedsTemp = act => act === 'ac_cool' || act === 'ac_heat';
 /* 自动规则：来自 GET /api/auto-rules，不预置演示规则 */
 const RULES = [];
+function ruleSustainLabel(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (!s) return '';
+  if (s % 60 === 0) return `持续 ${s / 60} 分钟`;
+  return `持续 ${s} 秒`;
+}
 function ruleCond(r) {
-  const [name, unit, , extra] = RULE_KIND[r.kind] || RULE_KIND.temp;
+  const [name, unit] = RULE_KIND[r.kind] || RULE_KIND.temp;
+  const extra = ruleSustainLabel(r.sustainS);
   return `${name} ${r.op} ${r.val} ${unit}${extra ? ' ' + extra : ''}`;
 }
 function ruleAct(r) {
@@ -391,7 +399,10 @@ const AC_TEMP_MAX = 30;
 /* 弹窗内记住上次选的动作与温度，换设备/换条件来回切时不丢已填的值 */
 const actDraft = { act: 'ac_cool', temp: 26 };
 function ruleTempOf(r) {
-  /* 只认动作段里的「空调制热/制冷 XX °C」，避免误抓监测条件里的温度 */
+  const raw = r && (r.targetTemp ?? (r.params && r.params.target_temp_c));
+  const direct = raw !== undefined && raw !== null ? Number(raw) : NaN;
+  if (Number.isFinite(direct) && direct >= AC_TEMP_MIN && direct <= AC_TEMP_MAX) return Math.round(direct);
+  /* 兼容旧规则：只认动作段里的「空调制热/制冷 XX °C」，避免误抓监测条件里的温度 */
   const m = /空调(?:制热|制冷)\s*(\d+)\s*°C/.exec((r && (r.desc || r.description)) || '');
   const t = m ? Number(m[1]) : NaN;
   return t >= AC_TEMP_MIN && t <= AC_TEMP_MAX ? t : 26;
@@ -464,6 +475,11 @@ function ruleModal(rule) {
   const devOpts = state.devices.length
     ? state.devices.map(d => `<option value="${esc(d.id)}" ${devDefault === d.id ? 'selected' : ''}>${esc(d.name)}（${esc(d.kind)}）${d.online ? '' : ' · 离线'}${d.authorized ? ' · 已授权' : ' · 未授权'}</option>`).join('')
     : '<option value="">还没有设备，请先添加设备</option>';
+  const sustainMin = Math.max(0, Math.round((Number(rule && rule.sustainS) || 0) / 60));
+  const sustainOptions = Array.from(new Set([...RULE_DURATION_OPTIONS, sustainMin])).sort((a, b) => a - b);
+  const durationOpts = sustainOptions
+    .map(min => `<option value="${min}" ${sustainMin === min ? 'selected' : ''}>${min === 0 ? '立即触发' : `持续 ${min} 分钟`}</option>`)
+    .join('');
   openModal(`<h3>${rule ? '编辑自动规则' : '新增自动规则'}</h3>
     <div class="field"><label>执行设备</label><select id="ruleDevice">${devOpts}</select></div>
     <div class="row" style="gap:10px;align-items:flex-start">
@@ -471,6 +487,7 @@ function ruleModal(rule) {
       <div class="field" style="flex:0 0 86px"><label>比较</label><select id="ruleOp"><option value=">" ${r.op === '>' ? 'selected' : ''}>大于</option><option value="<" ${r.op === '<' ? 'selected' : ''}>小于</option></select></div>
       <div class="field" style="flex:0 0 104px"><label>数值<span id="ruleValUnit" class="unit-tag">${condMeta[1]}</span></label><input id="ruleVal" type="number" value="${rule ? r.val : condMeta[2]}" /></div>
     </div>
+    <div class="field"><label>持续时间</label><select id="ruleDuration">${durationOpts}</select><p class="field-hint">条件连续满足该时长后触发；后台每 10 秒检查一次，实际触发约有 10 秒误差。</p></div>
     <div class="field"><label>执行动作</label><div id="ruleActArea" data-dev="${esc(defDevKind || '')}" data-cond="${esc(initCond)}">${actHtml}</div></div>
     <div class="modal-actions">
       ${rule ? `<button class="btn btn-ghost" data-action="del-rule" data-id="${r.id}" style="margin-right:auto;color:#C04C5D">删除规则</button>` : ''}
@@ -1262,8 +1279,8 @@ async function loadSensors({ signal, manual = false } = {}) {
   }
   if (manual) state.sensorRefreshing = true;
   if (!state.sensorUpdatedAt) state.sensorLoading = true;
-  /* 监控页右栏同样展示食盆/水盆重量，两页都要取称重节点 */
-  const wantWeight = state.page === 'env' || state.page === 'live';
+  /* 首页、监控页右栏与环境页统一使用 bowls-01 称重节点口径 */
+  const wantWeight = state.page === 'home' || state.page === 'env' || state.page === 'live';
   const previousIds = (state.sensorNodes || []).map((node) => node.node_id).join(',');
   const previousSelected = state.sensorSelected;
   let nodeListChanged = false;
@@ -1502,11 +1519,11 @@ function syncSensorSummary() {
 
 function patchHomeLiveDom() {
   if (state.page !== 'home') return;
-  const latest = state.latest || null;
+  const weightLatest = envWeightLatest();
   const food = document.getElementById('homeFoodStat');
-  if (food) food.innerHTML = `${latest && latest.food_g != null ? Math.round(latest.food_g) : '—'}<small style="font-size:12px"> g</small>`;
+  if (food) food.innerHTML = `${weightLatest && weightLatest.food_g != null ? Math.round(weightLatest.food_g) : '—'}<small style="font-size:12px"> g</small>`;
   const water = document.getElementById('homeWaterStat');
-  if (water) water.innerHTML = `${latest && latest.water_g != null ? Math.round(latest.water_g) : '—'}<small style="font-size:12px"> g</small>`;
+  if (water) water.innerHTML = `${weightLatest && weightLatest.water_g != null ? Math.round(weightLatest.water_g) : '—'}<small style="font-size:12px"> g</small>`;
   patchDom('homeStatus', homeStatusHtml());
 }
 
@@ -1523,9 +1540,9 @@ function homeStatusHtml() {
 
 renderers.home = () => {
   const feed = state.events.slice().sort((a, b) => b.sec - a.sec).slice(0, 5);
-  const latest = state.latest || null;
-  const foodNow = latest && latest.food_g != null ? Math.round(latest.food_g) : null;
-  const waterNow = latest && latest.water_g != null ? Math.round(latest.water_g) : null;
+  const weightLatest = envWeightLatest();
+  const foodNow = weightLatest && weightLatest.food_g != null ? Math.round(weightLatest.food_g) : null;
+  const waterNow = weightLatest && weightLatest.water_g != null ? Math.round(weightLatest.water_g) : null;
   return `<div class="page">
     <section class="hero">
       <div class="hero-copy">
@@ -2506,7 +2523,9 @@ renderers.env = () => `<div class="page">
   </div>`;
 
 function deviceActLabel(d) {
-  return d.kind === 'pet_feeder' && state.limits[d.id] ? `手动出粮 ${state.limits[d.id].per} g` : d.action;
+  if (d.kind === 'pet_feeder' && state.limits[d.id]) return `手动出粮 ${state.limits[d.id].per} g`;
+  if (d.kind === 'ac') return d.on ? '调节温度' : '开启空调';
+  return d.action;
 }
 
 function deviceFormModal(dev) {
@@ -2529,6 +2548,28 @@ function deviceFormModal(dev) {
     </div>
     <p class="field-hint">新设备默认为离线；设备使用该 ID 上报状态后会自动在线，授权后才能下发控制。</p>
     <div class="modal-actions"><button class="btn btn-ghost" data-action="close-modal">取消</button><button class="btn btn-primary" data-action="save-device" data-edit="${editing ? '1' : '0'}" data-id="${esc(d ? d.id : '')}">${editing ? '保存' : '加入清单'}</button></div>`);
+}
+
+function acControlModal(d) {
+  const raw = Number(d.targetTemp);
+  const cur = Number.isFinite(raw) ? Math.max(AC_TEMP_MIN, Math.min(AC_TEMP_MAX, Math.round(raw))) : 26;
+  const isOn = !!d.on;
+  openModal(`<h3>「${esc(d.name)}」手动控制</h3>
+    <p class="modal-sub">当前状态：${isOn ? `已开启，目标温度 ${cur} °C` : '已关闭'}。选择目标温度后执行。</p>
+    <div class="temp-block">
+      <div class="temp-head"><span>目标温度</span><span class="temp-now"><b id="acTempShow">${cur}</b> °C</span></div>
+      <div class="temp-row">
+        <button type="button" class="temp-step" data-action="ac-temp" data-step="-1" aria-label="降低 1 度">−</button>
+        <input id="acTempRange" type="range" min="${AC_TEMP_MIN}" max="${AC_TEMP_MAX}" step="1" value="${cur}" />
+        <button type="button" class="temp-step" data-action="ac-temp" data-step="1" aria-label="升高 1 度">＋</button>
+      </div>
+      <p class="field-hint">${isOn ? '点击“应用温度”后更新目标温度。' : '点击“开启空调”后同时开机并应用目标温度。'}</p>
+    </div>
+    <div class="modal-actions">
+      ${isOn ? `<button type="button" class="btn btn-ghost" data-action="ac-power-off" data-id="${esc(d.id)}" style="margin-right:auto;color:#C04C5D">关闭空调</button>` : ''}
+      <button type="button" class="btn btn-ghost" data-action="close-modal">取消</button>
+      <button type="button" class="btn btn-primary" data-action="ac-apply" data-id="${esc(d.id)}">${isOn ? '应用温度' : '开启空调'}</button>
+    </div>`);
 }
 
 function deviceRowHtml(d) {
@@ -2777,8 +2818,8 @@ const gramsToPortions = grams => Number(grams) / FEEDER_GRAMS_PER_PORTION;
 const DEV_UI = {
   pet_feeder: { icon: '🍚', action: '手动出粮 15 g' },
   water_fountain: { icon: '💧', action: '切换流动模式' },
-  ac: { icon: '❄️', action: '开启制冷 26 °C' },
-  fan: { icon: '🌀', action: '开启 1 档' },
+  ac: { icon: '❄️', action: '开启空调' },
+  fan: { icon: '🌀', action: '开启' },
   humidifier: { icon: '💦', action: '切到低档' },
   dehumidifier: { icon: '🌫️', action: '开启除湿' }
 };
@@ -2948,10 +2989,12 @@ function mapDevice(d) {
   if (st.last_feed_portions !== undefined && st.last_feed_portions !== null) kv.push('上次出粮 ' + feedGrams(st.last_feed_portions) + ' g');
   const isPetDevice = d.device_type === 'pet_feeder' || d.device_type === 'water_fountain';
   const on = st.power === 'on';
+  const targetTemp = st.target_temp_c !== undefined && st.target_temp_c !== null ? Number(st.target_temp_c) : null;
   return {
     id: d.id, name: d.name, icon: ui.icon, room: d.room || '位置未标注',
     online: !!d.online, authorized: !!d.authorized, on,
     kind: d.device_type,
+    targetTemp: Number.isFinite(targetTemp) ? targetTemp : null,
     meta: kv.length ? kv.join(' · ') : (d.online ? '已连接，暂无状态上报' : '离线，等待设备重新上报'),
     action: isPetDevice ? ui.action : on ? '关闭' : ui.action,
     brand: d.brand || '',
@@ -2970,8 +3013,14 @@ function mapRule(r, devices) {
     else if (/除湿/.test(r.description || '')) act = 'ac_dry';
   }
   const op = cond.operator === '<' || cond.operator === '<=' ? '<' : '>';
+  const params = cond.params && typeof cond.params === 'object' && !Array.isArray(cond.params) ? cond.params : {};
+  const rawTemp = params.target_temp_c;
+  const directTemp = rawTemp !== undefined && rawTemp !== null ? Number(rawTemp) : NaN;
   return {
     id: String(r.id), devId: r.device_id, kind, op, val: cond.value, act, on: !!r.enabled,
+    sustainS: Math.max(0, Number(cond.sustain_s) || 0),
+    params,
+    targetTemp: Number.isFinite(directTemp) ? directTemp : null,
     desc: r.description, device: dev ? dev.name : r.device_id
   };
 }
@@ -3368,12 +3417,12 @@ function syncStoredUser(user) {
 
 function paintUserChrome() {
   const src = userAvatarSrc();
-  ['#topAvatar', '#sideAvatar', '#menuAvatar'].forEach(sel => {
+  ['#topAvatar', '#menuAvatar'].forEach(sel => {
     const el = $(sel);
     if (el) el.src = src;
   });
   const name = userDisplayName();
-  ['#sideUserName', '#menuName', '#pwUser'].forEach(sel => {
+  ['#menuName', '#pwUser'].forEach(sel => {
     const el = $(sel);
     if (el) el.textContent = name;
   });
@@ -3386,7 +3435,7 @@ function renderNav() {
     <span>${n.label}</span>
     ${n.id === 'alerts' && pending ? `<span class="nav-count">${pending}</span>` : ''}
   </button>`).join('');
-  const settingsBtn = $('#sideSettings');
+  const settingsBtn = $('#topSettings');
   if (settingsBtn) settingsBtn.classList.toggle('active', state.page === 'settings');
   $('#bellBadge').textContent = pending;
   $('#bellBadge').hidden = !pending;
@@ -3476,8 +3525,8 @@ const actions = {
       ensureEnvData();
       if (!sensorSeriesReady()) loadSensorSeries();
     }
-    /* 监控页右栏也展示食盆/水盆重量，进入该页时同样拉取一次 */
-    if (state.page === 'live' && state.liveTab !== 'replay') ensureEnvData();
+    /* 首页与监控页右栏同样展示食盆/水盆重量，进入这些页面时也拉取一次 */
+    if (state.page === 'home' || (state.page === 'live' && state.liveTab !== 'replay')) ensureEnvData();
   },
   'toggle-home-feed': () => {
     state.homeFeedOpen = !state.homeFeedOpen;
@@ -3658,7 +3707,7 @@ const actions = {
   },
   'reload-backend': async () => {
     await loadBackend();
-    if (state.page === 'env') ensureEnvData();
+    if (state.page === 'home' || state.page === 'env') ensureEnvData();
     if (backendLoaded) toast('已重新连接后端并刷新数据', '🔄');
   },
   /* 所有“看回放”入口统一落到 监控 → 回放 标签（含今天） */
@@ -4146,7 +4195,7 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
     const d = state.devices.find(x => x.id === el.dataset.id);
     if (!d) return;
     if (!d.online) { toast(`「${d.name}」离线，指令下发会超时`, '📵'); return; }
-    const short = d.name.replace('智能', '');
+    if (d.kind === 'ac') { acControlModal(d); return; }
     const L = state.limits[d.id];
     let command = d.on ? 'turn_off' : 'turn_on', params = {}, action = d.on ? '关闭' : d.action;
     if (d.kind === 'pet_feeder') {
@@ -4156,7 +4205,6 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       action = `出粮 ${grams} g`;
     }
     else if (d.kind === 'water_fountain') { command = 'dispense_water'; params = { amount_ml: L ? L.per : 100 }; action = `出水 ${L ? L.per : 100} mL`; }
-    else if (!d.on && d.kind === 'ac') { params = { target_temp_c: 26 }; }
     setControlBusy(el, true, '处理中…');
     try {
       const out = await apiSend('POST', '/api/devices/' + d.id + '/commands', { command, params });
@@ -4165,11 +4213,65 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       if (out && out.status === 'success') {
         toast(`已向「${d.name}」下发：${action}（已确认；手动控制后自动授权按契约收回）`, '✅');
       } else {
-        toast(`已向「${d.name}」下发：${action}（${CMD_LABEL.pending}，等回执）`, '📤');
+        toast(`已向「${d.name}」下发：${action}（${CMD_LABEL.wait}，等回执）`, '📤');
       }
     } catch (e) {
       await refreshDevicesAndCommands();
       setControlBusy(el, false);
+      apiErr(e);
+    }
+  },
+  'ac-temp': el => {
+    const box = el.closest('.temp-block');
+    const range = box && box.querySelector('#acTempRange');
+    if (!range) return;
+    const next = Math.max(AC_TEMP_MIN, Math.min(AC_TEMP_MAX, Number(range.value) + Number(el.dataset.step)));
+    range.value = String(next);
+    const show = box.querySelector('#acTempShow');
+    if (show) show.textContent = String(next);
+  },
+  'ac-apply': async el => {
+    const d = state.devices.find(x => x.id === el.dataset.id);
+    if (!d) return;
+    const range = document.querySelector('#acTempRange');
+    const temp = Math.max(AC_TEMP_MIN, Math.min(AC_TEMP_MAX, Math.round(Number(range ? range.value : 26))));
+    const command = d.on ? 'set_temperature' : 'turn_on';
+    const action = d.on ? `目标温度 ${temp} °C` : `开启空调 ${temp} °C`;
+    setControlBusy(el, true, '处理中…');
+    try {
+      const out = await apiSend('POST', '/api/devices/' + d.id + '/commands', {
+        command,
+        params: { target_temp_c: temp }
+      });
+      await refreshDevicesAndCommands();
+      closeModal();
+      if (out && out.status === 'success') {
+        toast(`已向「${d.name}」下发：${action}（已确认；手动控制后自动授权按契约收回）`, '✅');
+      } else {
+        toast(`已向「${d.name}」下发：${action}（${CMD_LABEL.wait}，等回执）`, '📤');
+      }
+    } catch (e) {
+      setControlBusy(el, false);
+      await refreshDevicesAndCommands();
+      apiErr(e);
+    }
+  },
+  'ac-power-off': async el => {
+    const d = state.devices.find(x => x.id === el.dataset.id);
+    if (!d) return;
+    setControlBusy(el, true, '处理中…');
+    try {
+      const out = await apiSend('POST', '/api/devices/' + d.id + '/commands', { command: 'turn_off', params: {} });
+      await refreshDevicesAndCommands();
+      closeModal();
+      if (out && out.status === 'success') {
+        toast(`已向「${d.name}」下发：关闭（已确认；手动控制后自动授权按契约收回）`, '✅');
+      } else {
+        toast(`已向「${d.name}」下发：关闭（${CMD_LABEL.wait}，等回执）`, '📤');
+      }
+    } catch (e) {
+      setControlBusy(el, false);
+      await refreshDevicesAndCommands();
       apiErr(e);
     }
   },
@@ -4213,21 +4315,31 @@ ${sharedText ? `<div><span>归因说明</span><strong>${sharedText}${e.trackIds.
       ? `空调${act === 'ac_heat' ? '制热' : '制冷'} ${temp} °C`
       : (RULE_ACT[act] || RULE_ACT.notice)[0];
     const val = parseFloat($('#ruleVal').value);
+    const durationMin = Number($('#ruleDuration') ? $('#ruleDuration').value : 0) || 0;
+    const sustainS = Math.max(0, Math.round(durationMin * 60));
     const def = RULE_DEVICE[kind] || RULE_DEVICE.temp;
     const picked = $('#ruleDevice') ? $('#ruleDevice').value : '';
     if (Number.isNaN(val)) { toast('请填写条件数值', '⚠️'); return; }
-    const condition = { metric: RULE_METRIC[kind], operator: op === '>' ? '>=' : '<=', value: val, action: RULE_CMD[act] };
+    const condition = {
+      metric: RULE_METRIC[kind],
+      operator: op === '>' ? '>=' : '<=',
+      value: val,
+      action: RULE_CMD[act],
+      sustain_s: sustainS
+    };
+    if (actNeedsTemp(act)) condition.params = { target_temp_c: temp };
+    const descBase = ruleCond({ kind, op, val, sustainS });
     const existing = state.rules.find(r => r.id === id);
     const device_id = (existing && existing.devId) || picked || (state.devices.find(d => d.kind === def) || {}).id || def;
     if (!existing && !picked) { toast('请先添加并选择一台执行设备', '⚠️'); return; }
     setControlBusy(el, true, '保存中…');
     try {
       if (id) {
-        await apiSend('PATCH', '/api/auto-rules/' + id, { description: ruleCond({ kind, op, val }) + ' · ' + actText, condition });
-        toast(`规则已更新：${ruleCond({ kind, op, val })}`, '⚙️');
+        await apiSend('PATCH', '/api/auto-rules/' + id, { description: descBase + ' · ' + actText, condition });
+        toast(`规则已更新：${descBase}`, '⚙️');
       } else {
-        await apiSend('POST', '/api/auto-rules', { device_id, description: ruleCond({ kind, op, val }) + ' · ' + actText, condition, enabled: true });
-        toast(`已新增规则：${ruleCond({ kind, op, val })}`, '➕');
+        await apiSend('POST', '/api/auto-rules', { device_id, description: descBase + ' · ' + actText, condition, enabled: true });
+        toast(`已新增规则：${descBase}`, '➕');
       }
       await loadRules();
       closeModal();
@@ -4996,6 +5108,11 @@ document.addEventListener('input', e => {
     if (show) show.textContent = String(actDraft.temp);
     return;
   }
+  if (e.target.id === 'acTempRange') {
+    const show = document.querySelector('#acTempShow');
+    if (show) show.textContent = String(Number(e.target.value));
+    return;
+  }
   if (e.target.id === 'catSearch') {
     state.catQuery = e.target.value;
     const q = state.catQuery.trim();
@@ -5022,6 +5139,8 @@ window.addEventListener('hashchange', () => {
     if (state.page === 'env') {
       ensureEnvData();
       if (!sensorSeriesReady()) loadSensorSeries();
+    } else if (state.page === 'home') {
+      ensureEnvData();
     }
   }
 });
@@ -5086,53 +5205,27 @@ function saveCustomAvatar(file) {
 
 const userWrap = document.querySelector('.user-wrap');
 const avatarBtnEl = $('#avatarBtn');
-const sideUserEl = $('#sideUser');
 const userMenuEl = $('#userMenu');
 const renameForm = $('#menuRenameForm');
 const closeUserMenu = () => {
   if (!userMenuEl || userMenuEl.hidden) return;
   userMenuEl.hidden = true;
-  userMenuEl.classList.remove('from-side');
-  userMenuEl.style.left = '';
-  userMenuEl.style.bottom = '';
   if (renameForm) renameForm.hidden = true;
   if (avatarBtnEl) avatarBtnEl.setAttribute('aria-expanded', 'false');
-  if (sideUserEl) sideUserEl.setAttribute('aria-expanded', 'false');
 };
-/* fromSide：从左下角头像打开，菜单贴到侧栏右侧、与头像底对齐 */
-const openUserMenu = (fromSide) => {
-  userMenuEl.classList.toggle('from-side', !!fromSide);
-  if (fromSide) {
-    const bar = document.getElementById('sidebar');
-    const anchor = sideUserEl.getBoundingClientRect();
-    const left = (bar ? bar.getBoundingClientRect().right : anchor.right) + 10;
-    userMenuEl.style.left = `${Math.round(left)}px`;
-    userMenuEl.style.bottom = `${Math.max(12, Math.round(window.innerHeight - anchor.bottom))}px`;
-  } else {
-    userMenuEl.style.left = '';
-    userMenuEl.style.bottom = '';
-  }
+const openUserMenu = () => {
   userMenuEl.hidden = false;
   if (renameForm) renameForm.hidden = true;
-  if (avatarBtnEl) avatarBtnEl.setAttribute('aria-expanded', String(!fromSide));
-  if (sideUserEl) sideUserEl.setAttribute('aria-expanded', String(!!fromSide));
+  if (avatarBtnEl) avatarBtnEl.setAttribute('aria-expanded', 'true');
 };
 if (avatarBtnEl && userMenuEl) {
   paintUserChrome();
   avatarBtnEl.addEventListener('click', e => {
     e.stopPropagation();
-    if (userMenuEl.hidden || userMenuEl.classList.contains('from-side')) openUserMenu(false);
+    if (userMenuEl.hidden) openUserMenu();
     else closeUserMenu();
   });
-  if (sideUserEl) {
-    sideUserEl.addEventListener('click', e => {
-      e.stopPropagation();
-      if (userMenuEl.hidden || !userMenuEl.classList.contains('from-side')) openUserMenu(true);
-      else closeUserMenu();
-    });
-  }
   document.addEventListener('click', e => {
-    if (sideUserEl && sideUserEl.contains(e.target)) return;
     if (userWrap && !userWrap.contains(e.target)) closeUserMenu();
   });
   document.addEventListener('keydown', e => {
@@ -5208,7 +5301,7 @@ if (state.page === 'env') {
   if (sensorPoller && !sensorPoller.isInFlight()) sensorPoller.refresh();
   loadSensorSeries();
 }
-if (state.page === 'env' || state.page === 'live') ensureEnvData();
+if (state.page === 'home' || state.page === 'env' || state.page === 'live') ensureEnvData();
 dateRolloverTimer = setInterval(() => {
   if (!syncToday()) return;
   const refresh = () => {
