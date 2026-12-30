@@ -2297,20 +2297,19 @@ renderers.settings = () => `<div class="page">
     </section>
 
     <section style="margin-top:26px" id="pirNightSection">
-      <div class="section-head"><div><h2>夜间热源检测</h2><div class="sub">夜间摄像头效果差时由 pir-01 热源传感器辅助检测；检测到活动只推送一次消息并记录时段，时间轴对应时段显示红色</div></div><button class="btn btn-primary btn-sm" data-action="save-pir-night">${I.check} 保存</button></div>
+      <div class="section-head"><div><h2>夜间热源检测</h2></div><button class="btn btn-primary btn-sm" data-action="save-pir-night">${I.check} 保存</button></div>
       <div class="th-row">
-        <div><strong>开启夜间热源检测</strong><span>PIR 仅检测人体/热源移动，不能区分猫或人</span></div>
+        <div><strong>开启夜间热源检测</strong></div>
         <div class="th-inline"><input type="checkbox" id="pirNightEnabled" ${state.thresholds.pir_night_enabled ? 'checked' : ''} /></div>
       </div>
       <div class="th-row">
-        <div><strong>夜间开始时间</strong><span>默认 22:00，可跨午夜（开始晚于结束表示跨天）</span></div>
+        <div><strong>夜间开始时间</strong></div>
         <div class="th-inline"><input type="time" id="pirNightStart" value="${esc(state.thresholds.pir_night_start || '22:00')}" /></div>
       </div>
       <div class="th-row">
-        <div><strong>夜间结束时间</strong><span>该时段内持续检测到热源活动时合并为一段并只通知一次</span></div>
+        <div><strong>夜间结束时间</strong></div>
         <div class="th-inline"><input type="time" id="pirNightEnd" value="${esc(state.thresholds.pir_night_end || '07:00')}" /></div>
       </div>
-      <p class="faint" style="font-size:11.5px;margin:10px 0 0">说明：夜间时段内 pir-01 检测到热源/活物活动后，会记录一段活动区间并在回放时间轴显示红色；持续活动期间只发送一次告警消息，不再重复推送。</p>
     </section>
 
     <div id="roiSection">${roiSectionHtml()}</div>
